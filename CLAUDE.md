@@ -19,6 +19,7 @@ Everything stays on the phone: no account, cloud or analytics.
   `Place` says what a grid shows. Thumbnails come from Android's own cache.
 - `photo-editor`: `Edit` is everything done to one photo. `EditorModel` holds the screen's state and undo `History`.
   `PhotoFiles` opens, saves and remembers the `Edit` behind each saved copy (`files/photo-edits`, by MediaStore id).
+- `updater`: `UpdateModel` checks GitHub Releases, downloads and installs. The only part that uses the internet.
 - `app`: `MainActivity` joins the parts. The stage 1 test screen is under Gallery > More > Engine test.
 
 Put each new part in its own module (next: `video-editor`), depending on
@@ -32,20 +33,26 @@ Put each new part in its own module (next: `video-editor`), depending on
 - SDR colour reaches the shader sRGB-encoded. Media3 supplies HDR as linear BT.2020 (`uLinearHdr`), which has no test yet.
 - A photo's Ultra HDR gain map must survive every edit. Crops move it, drawings cover it (`drawOnGainmap`), and
   looks that remove colour remove its colour. Other look settings leave it alone.
+  `Canvas(bitmap)` silently removes the bitmap's gain map, so put it back after drawing.
 - A look runs its `filter` first and then its own settings. New fields in `Look` and `Edit` need defaults, because
   both are saved as JSON.
 - Marks are stored in places on the original photo, so they stay put when it is cropped later.
 - The activity handles its own configuration changes, so turning the phone never stops a recording.
 - Favourites and trash are Android's own, so other apps see them. Android asks the user unless they allow "manage media".
+- Checking for updates sends nothing about the user or phone. Nothing else in the app may use the internet.
 - `EglSession` never terminates the EGL display, because Media3 shares it.
 - Versions live in `gradle/libs.versions.toml`. Stable releases only.
 - Media3's `CompositionPlayer` is experimental, so the video editor starts with one video track.
 
 ## Build and test
 
-    ./gradlew :core:test :camera:testDebugUnitTest :gallery:testDebugUnitTest :photo-editor:testDebugUnitTest :app:assembleDebug
+    python tools/build.py    # unit tests, lint and debug app; --install puts it on a phone. CI runs this too
     ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :camera:connectedDebugAndroidTest :photo-editor:connectedDebugAndroidTest    # needs a phone or emulator
 
+`tools/publish.py` signs a build and publishes it to GitHub Releases. Only run it without `--dry-run` when the user asks.
+The version is the release tag; it is not stored in the code. Only published builds know the update address.
+The release key lives in `~/.darkloom` on the user's PC. Never copy it into the repository, a log or a message.
+`tools/update_test.py` tries the updater on an emulator without publishing.
 `tools/scroll_test.py` fills an emulator with 10,000 photos and measures the gallery grid.
 `tools/check_shader.py` checks the shader without an Android SDK; its header says how to run it.
 Claude's cloud machines need `dl.google.com` allowed to build the Android modules.

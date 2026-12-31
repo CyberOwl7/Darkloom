@@ -125,6 +125,7 @@ class PhotoFilesTest {
         val original = ultraHdrPhoto()
         val copy = save(original, edit, null)
         resolver.delete(original, null, null)
+        made -= original
         val opened = files.open(copy)
         assertTrue(opened.sourceIsGone)
         assertEquals(copy, opened.source)

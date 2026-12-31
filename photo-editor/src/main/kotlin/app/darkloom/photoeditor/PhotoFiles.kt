@@ -98,7 +98,10 @@ internal class PhotoFiles(private val context: Context) {
         if (edit.marks.isNotEmpty()) {
             val placement =
                 Placement(edit.framing.placement(photo.width, photo.height), photo.width, photo.height)
+            // Android drops a bitmap's gain map as soon as a Canvas is made for it.
+            val gainmap = result.gainmap
             MarkPainter.draw(Canvas(result), edit.marks, placement)
+            result.gainmap = gainmap
             result.drawOnGainmap { canvas, colour -> MarkPainter.draw(canvas, edit.marks, placement, colour) }
         }
         photo.recycle()
