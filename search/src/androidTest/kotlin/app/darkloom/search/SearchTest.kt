@@ -52,6 +52,7 @@ class SearchTest {
                 },
             ),
         )
+        var deleted = false
         try {
             val picture = Bitmap.createBitmap(1200, 800, Bitmap.Config.ARGB_8888)
             Canvas(picture).apply {
@@ -65,10 +66,12 @@ class SearchTest {
             assertTrue(id in index.find("lighthouse"))
             assertEquals(index.state.value.total, index.state.value.read)
             resolver.delete(uri, null, null)
+            deleted = true
             index.update()
             assertTrue(id !in index.find("lighthouse"))
         } finally {
-            resolver.delete(uri, null, null)
+            // Android refuses to delete it twice, which would hide what really failed.
+            if (!deleted) resolver.delete(uri, null, null)
             index.turnOff()
         }
     }
