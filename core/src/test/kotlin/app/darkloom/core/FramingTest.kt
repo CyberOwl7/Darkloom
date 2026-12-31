@@ -21,7 +21,8 @@ class FramingTest {
 
     @Test fun noFramingIsExact() {
         assertEquals(w to h, Framing().outputSize(w, h))
-        assertEquals(listOf(1f, 0f, 0f, 0f, 1f, 0f), Framing().placement(w, h).toList())
+        // Adding zero turns -0 into 0, which lists treat as different.
+        assertEquals(listOf(1f, 0f, 0f, 0f, 1f, 0f), Framing().placement(w, h).map { it + 0f })
     }
 
     @Test fun turnMovesTheTopLeftToTheTopRight() {
