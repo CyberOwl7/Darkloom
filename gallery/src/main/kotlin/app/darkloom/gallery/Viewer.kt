@@ -210,6 +210,7 @@ private fun VideoPage(item: MediaItem, pictures: ImageLoader, active: Boolean) {
                 PlayerView(it).apply {
                     setShowNextButton(false)
                     setShowPreviousButton(false)
+                    setErrorMessageProvider { android.util.Pair(0, "This video cannot be played on this phone") }
                 }
             },
             update = { it.player = player },
