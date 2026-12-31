@@ -59,8 +59,7 @@ class MediaLibrary(private val resolver: ContentResolver) {
                 items += MediaItem(
                     id = row.getLong(0),
                     isVideo = row.getInt(1) == FileColumns.MEDIA_TYPE_VIDEO,
-                    // Downloads often have no date taken. A copied file keeps its older modified date.
-                    takenMs = row.getLong(2).takeIf { it > 0 } ?: (minOf(row.getLong(3), row.getLong(4)) * 1000),
+                    takenMs = bestDateMs(takenMs = row.getLong(2), addedS = row.getLong(3), modifiedS = row.getLong(4)),
                     modifiedS = row.getLong(4),
                     durationMs = row.getLong(5),
                     folderId = row.getLong(6),

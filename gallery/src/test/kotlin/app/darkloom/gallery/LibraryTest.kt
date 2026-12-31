@@ -46,6 +46,13 @@ class LibraryTest {
         assertNull(monthAt(emptyList(), 0))
     }
 
+    @Test fun missingDatesNeverMakeAPhotoOld() {
+        assertEquals(5_500, bestDateMs(takenMs = 5_500, addedS = 9, modifiedS = 3))
+        assertEquals(3_000, bestDateMs(takenMs = 0, addedS = 9, modifiedS = 3))
+        assertEquals(9_000, bestDateMs(takenMs = 0, addedS = 9, modifiedS = 0))
+        assertEquals(0, bestDateMs(takenMs = 0, addedS = 0, modifiedS = 0))
+    }
+
     @Test fun placesShowTheRightItems() {
         assertEquals(listOf(december), library.itemsIn(Place.Favourites))
         assertEquals(listOf(earlyDecember, may), library.itemsIn(Place.Folder(1)))

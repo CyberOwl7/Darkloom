@@ -17,6 +17,13 @@ data class MediaItem(
     val mimeType: String,
 )
 
+/**
+ * When a photo was taken, or the closest thing Android knows. Missing dates are 0. Downloads often have no
+ * date taken, a copied file keeps its older modified date, and a file saved just now has no modified date yet.
+ */
+internal fun bestDateMs(takenMs: Long, addedS: Long, modifiedS: Long): Long =
+    if (takenMs > 0) takenMs else (listOf(addedS, modifiedS).filter { it > 0 }.minOrNull() ?: 0) * 1000
+
 /** A folder on the phone, which every app sees, or an album kept only in Darkloom. */
 data class Album(val place: Place, val name: String, val cover: MediaItem?, val count: Int)
 
