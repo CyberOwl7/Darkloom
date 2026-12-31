@@ -1,0 +1,398 @@
+package app.darkloom.gallery
+
+import android.Manifest
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.MediaStore
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
+import androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+
+private enum class Access { NONE, CHOSEN_ONLY, ALL }
+
+private val PERMISSIONS = arrayOf(
+    Manifest.permission.READ_MEDIA_IMAGES,
+    Manifest.permission.READ_MEDIA_VIDEO,
+    Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+)
+
+private fun access(context: Context): Access {
+    fun has(permission: String) = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+    return when {
+        has(Manifest.permission.READ_MEDIA_IMAGES) && has(Manifest.permission.READ_MEDIA_VIDEO) -> Access.ALL
+        PERMISSIONS.any(::has) -> Access.CHOSEN_ONLY
+        else -> Access.NONE
+    }
+}
+
+/** [extraMenu] adds the app's own entries to the menu, by name. */
+@Composable
+fun GalleryScreen(onOpenCamera: () -> Unit, extraMenu: Map<String, () -> Unit> = emptyMap()) {
+    val context = LocalContext.current
+    val model = viewModel<GalleryViewModel>()
+    var access by remember { mutableStateOf(access(context)) }
+    var asked by rememberSaveable { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) {
+        val now = access(context)
+        if (now != access) {
+            access = now
+            model.accessChanged()
+        }
+        onPauseOrDispose { }
+    }
+    val permissions = rememberLauncherForActivityResult(RequestMultiplePermissions()) {
+        asked = true
+        access = access(context)
+        // The user may have picked different photos while the kind of access stayed the same.
+        model.accessChanged()
+    }
+    val change = rememberLauncherForActivityResult(StartIntentSenderForResult()) {
+        model.answered(agreed = it.resultCode == android.app.Activity.RESULT_OK)
+    }
+    LaunchedEffect(model.request) {
+        model.request?.let { change.launch(IntentSenderRequest.Builder(it.intentSender).build()) }
+    }
+
+    if (access == Access.NONE) {
+        BackHandler(onBack = onOpenCamera)
+        AskForPhotos(asked, onAsk = { permissions.launch(PERMISSIONS) }, onOpenCamera)
+    } else {
+        Browser(
+            model,
+            onChooseMore = { permissions.launch(PERMISSIONS) }.takeIf { access == Access.CHOSEN_ONLY },
+            onOpenCamera,
+            extraMenu,
+        )
+    }
+}
+
+@Composable
+private fun AskForPhotos(asked: Boolean, onAsk: () -> Unit, onOpenCamera: () -> Unit) {
+    val activity = LocalActivity.current
+    // Android stops showing the question after two refusals; only its settings can change it then.
+    val blocked = asked &&
+        activity?.shouldShowRequestPermissionRationale(Manifest.permission.READ_MEDIA_IMAGES) == false
+    Column(
+        Modifier.fillMaxSize().safeDrawingPadding().padding(32.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            "Allow Darkloom to see your photos and videos to browse them here. They stay on this phone.",
+            textAlign = TextAlign.Center,
+        )
+        Button(
+            onClick = {
+                if (blocked) {
+                    activity.startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", activity.packageName, null)),
+                    )
+                } else {
+                    onAsk()
+                }
+            },
+        ) { Text(if (blocked) "Open settings" else "Allow photos") }
+        TextButton(onClick = onOpenCamera) { Text("Go to the camera") }
+    }
+}
+
+@Composable
+private fun Browser(
+    model: GalleryViewModel,
+    onChooseMore: (() -> Unit)?,
+    onOpenCamera: () -> Unit,
+    extraMenu: Map<String, () -> Unit>,
+) {
+    val library by model.library.collectAsStateWithLifecycle()
+    val place = model.place
+    var picked by remember(place) { mutableStateOf(emptySet<Long>()) }
+    val grids = rememberSaveableStateHolder()
+    val current = library
+    val items = remember(current, place) { current?.itemsIn(place).orEmpty() }
+    // A picked photo can disappear, for example when another app deletes it.
+    val selected = remember(items, picked) { if (picked.isEmpty()) emptyList() else items.filter { it.id in picked } }
+    val selection = remember(selected) { selected.mapTo(HashSet()) { it.id } }
+
+    BackHandler {
+        when {
+            selection.isNotEmpty() -> picked = emptySet()
+            place != Place.All -> model.place = Place.All
+            model.showAlbums -> model.showAlbums = false
+            else -> onOpenCamera()
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        // The viewer covers this, so screen readers should not find it underneath.
+        val covered = if (model.viewing != null) Modifier.clearAndSetSemantics { } else Modifier
+        Column(Modifier.fillMaxSize().safeDrawingPadding().then(covered)) {
+            if (selection.isNotEmpty()) {
+                SelectionBar(model, place, selected, current) { picked = emptySet() }
+            } else {
+                TitleBar(model, place, current, items, onChooseMore, onOpenCamera, extraMenu)
+            }
+            if (place == Place.All && selection.isEmpty()) {
+                PrimaryTabRow(selectedTabIndex = if (model.showAlbums) 1 else 0) {
+                    Tab(!model.showAlbums, { model.showAlbums = false }, text = { Text("Photos") })
+                    Tab(model.showAlbums, { model.showAlbums = true }, text = { Text("Albums") })
+                }
+            }
+            if (onChooseMore != null && place == Place.All && !model.showAlbums) {
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Darkloom can see only the photos you chose.", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = onChooseMore) { Text("Choose more") }
+                }
+            }
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                when {
+                    current == null -> CircularProgressIndicator()
+                    place == Place.All && model.showAlbums ->
+                        AlbumGrid(current, model.pictures) { model.place = it }
+                    items.isEmpty() -> Text(emptyText(place), Modifier.padding(32.dp), textAlign = TextAlign.Center)
+                    else -> grids.SaveableStateProvider(place.toString()) {
+                        MediaGrid(
+                            items, model.pictures, selection,
+                            onOpen = { model.viewing = it.id },
+                            onToggle = { picked = if (it.id in picked) picked - it.id else picked + it.id },
+                        )
+                    }
+                }
+            }
+        }
+        model.viewing?.let { id ->
+            Viewer(model, place, items, current, startId = id, onClose = { model.viewing = null })
+        }
+    }
+}
+
+private fun emptyText(place: Place) = when (place) {
+    Place.All -> "No photos or videos yet"
+    Place.Favourites -> "Photos you mark with a heart appear here"
+    Place.Trash -> "The trash is empty"
+    is Place.Folder -> "This folder is empty"
+    is Place.UserAlbum -> "This album is empty. Press and hold photos to select them, then add them here."
+}
+
+@Composable
+private fun TitleBar(
+    model: GalleryViewModel,
+    place: Place,
+    library: Library?,
+    items: List<MediaItem>,
+    onChooseMore: (() -> Unit)?,
+    onOpenCamera: () -> Unit,
+    extraMenu: Map<String, () -> Unit>,
+) {
+    val context = LocalContext.current
+    var menu by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
+    var creating by remember { mutableStateOf(false) }
+    val title = when (place) {
+        Place.All -> "Gallery"
+        Place.Favourites -> "Favourites"
+        Place.Trash -> "Trash"
+        is Place.Folder -> items.firstOrNull()?.folderName ?: "Folder"
+        is Place.UserAlbum -> library?.albumNames?.get(place.id) ?: "Album"
+    }
+    val actions = buildMap<String, () -> Unit> {
+        when (place) {
+            Place.All -> {
+                put("New album") { creating = true }
+                onChooseMore?.let { put("Choose photos Darkloom can see", it) }
+                if (!MediaStore.canManageMedia(context)) {
+                    put("Stop asking before each change") {
+                        context.startActivity(
+                            Intent(Settings.ACTION_REQUEST_MANAGE_MEDIA, Uri.fromParts("package", context.packageName, null)),
+                        )
+                    }
+                }
+                putAll(extraMenu)
+            }
+            Place.Trash -> if (items.isNotEmpty()) {
+                put("Restore everything") { model.restore(items) }
+                put("Empty trash") { model.deleteForGood(items) }
+            }
+            is Place.UserAlbum -> {
+                put("Rename album") { renaming = true }
+                put("Delete album, keep photos") {
+                    model.deleteAlbum(place.id)
+                    model.place = Place.All
+                }
+            }
+            else -> Unit
+        }
+    }
+    Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (place != Place.All) BarButton(R.drawable.gallery_back, "Back") { model.place = Place.All }
+        Text(
+            title,
+            Modifier.weight(1f).padding(horizontal = 12.dp),
+            style = MaterialTheme.typography.titleLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (place == Place.All) BarButton(R.drawable.gallery_camera, "Open camera", onClick = onOpenCamera)
+        if (actions.isNotEmpty()) {
+            Box {
+                BarButton(R.drawable.gallery_more, "More") { menu = true }
+                DropdownMenu(menu, { menu = false }) {
+                    for ((name, action) in actions) {
+                        DropdownMenuItem(
+                            text = { Text(name) },
+                            onClick = {
+                                menu = false
+                                action()
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+    if (creating) {
+        NameDialog("New album", "", { creating = false }) { model.createAlbum(it, emptyList()) }
+    }
+    if (renaming && place is Place.UserAlbum) {
+        NameDialog("Rename album", title, { renaming = false }) { model.renameAlbum(place.id, it) }
+    }
+}
+
+@Composable
+private fun SelectionBar(
+    model: GalleryViewModel,
+    place: Place,
+    selected: List<MediaItem>,
+    library: Library?,
+    onClear: () -> Unit,
+) {
+    Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        BarButton(R.drawable.gallery_close, "Cancel selection", onClick = onClear)
+        Text("${selected.size}", Modifier.weight(1f).padding(horizontal = 8.dp), style = MaterialTheme.typography.titleLarge)
+        ItemActions(model, place, selected, library, onDone = onClear)
+    }
+}
+
+/** The buttons for a selection in the grid or for the one photo in the viewer. */
+@Composable
+internal fun ItemActions(
+    model: GalleryViewModel,
+    place: Place,
+    items: List<MediaItem>,
+    library: Library?,
+    onDone: () -> Unit,
+) {
+    val context = LocalContext.current
+    var adding by remember { mutableStateOf(false) }
+    val some = items.isNotEmpty()
+    if (place == Place.Trash) {
+        BarButton(R.drawable.gallery_restore, "Restore", some) { model.restore(items, onDone) }
+        BarButton(R.drawable.gallery_delete, "Delete for good", some) { model.deleteForGood(items, onDone) }
+        return
+    }
+    val favourite = some && items.all { it.isFavourite }
+    BarButton(
+        if (favourite) R.drawable.gallery_favourite else R.drawable.gallery_favourite_off,
+        if (favourite) "Remove from favourites" else "Add to favourites",
+        some,
+    ) { model.favourite(items, !favourite, onDone) }
+    BarButton(R.drawable.gallery_share, "Share", some && items.size <= SHARE_LIMIT) { share(context, items) }
+    BarButton(R.drawable.gallery_add, "Add to album", some) { adding = true }
+    if (place is Place.UserAlbum) {
+        BarButton(R.drawable.gallery_close, "Remove from this album", some) {
+            model.removeFromAlbum(place.id, items)
+            onDone()
+        }
+    }
+    BarButton(R.drawable.gallery_delete, "Move to trash", some) { model.trash(items, onDone) }
+    if (adding) {
+        AddToAlbumDialog(
+            library?.albumNames.orEmpty(),
+            onDismiss = { adding = false },
+            onPick = {
+                model.addToAlbum(it, items)
+                onDone()
+            },
+            onCreate = {
+                model.createAlbum(it, items)
+                onDone()
+            },
+        )
+    }
+}
+
+/** Android passes shared items in one message, which has a size limit. */
+private const val SHARE_LIMIT = 500
+
+private fun share(context: Context, items: List<MediaItem>) {
+    val send = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+        type = when {
+            items.size == 1 -> items[0].mimeType
+            items.none { it.isVideo } -> "image/*"
+            items.all { it.isVideo } -> "video/*"
+            else -> "*/*"
+        }
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        if (items.size == 1) {
+            action = Intent.ACTION_SEND
+            putExtra(Intent.EXTRA_STREAM, items[0].uri)
+        } else {
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, items.mapTo(ArrayList()) { it.uri })
+        }
+    }
+    // Lets Android's share sheet read the files too, so it can show them.
+    send.clipData = ClipData.newUri(context.contentResolver, null, items[0].uri).apply {
+        for (item in items.drop(1)) addItem(ClipData.Item(item.uri))
+    }
+    context.startActivity(Intent.createChooser(send, null))
+}
+
+@Composable
+internal fun BarButton(icon: Int, label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    IconButton(onClick, enabled = enabled) { Icon(painterResource(icon), label) }
+}

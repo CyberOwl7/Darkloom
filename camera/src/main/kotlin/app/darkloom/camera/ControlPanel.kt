@@ -1,0 +1,160 @@
+package app.darkloom.camera
+
+import androidx.camera.video.Quality
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
+
+private val QUALITY_NAMES = listOf(
+    Quality.UHD to "4K", Quality.FHD to "1080p", Quality.HD to "720p", Quality.SD to "480p",
+)
+
+/** Timer, grid, video size and everything that can be set by hand. Hides what the camera lacks. */
+@Composable
+internal fun ControlPanel(
+    model: CameraModel,
+    timer: Int,
+    onTimer: (Int) -> Unit,
+    grid: Boolean,
+    onGrid: (Boolean) -> Unit,
+    enabled: Boolean,
+) {
+    val features = model.features
+    val limits = features.manual
+    val manual = model.manual
+    Column(
+        Modifier.fillMaxWidth()
+            .padding(horizontal = 12.dp)
+            .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(16.dp))
+            .heightIn(max = 320.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Choices("Timer") {
+            for (seconds in listOf(0, 3, 10)) {
+                Choice(if (seconds == 0) "Off" else "$seconds s", timer == seconds, enabled) { onTimer(seconds) }
+            }
+            Choice("Grid", grid) { onGrid(!grid) }
+        }
+        if (model.mode == CameraMode.VIDEO) {
+            // The camera may lack the chosen size. CameraModel then records the next smaller one, or else larger.
+            val sizes = QUALITY_NAMES.map { it.first }
+            val chosen = sizes.indexOf(model.quality)
+            val used = sizes.drop(chosen).firstOrNull { it in features.qualities }
+                ?: sizes.take(chosen).lastOrNull { it in features.qualities }
+            Choices("Size") {
+                for ((quality, name) in QUALITY_NAMES) {
+                    if (quality in features.qualities) {
+                        Choice(name, quality == used, enabled) { model.pickQuality(quality) }
+                    }
+                }
+            }
+        }
+
+        val exposure = manual.exposure
+        val steps = features.exposureSteps
+        if (exposure == null && steps.first < steps.last) {
+            LabelledSlider(
+                "Brightness", "%+.1f".format(model.exposureStep * features.stopsPerStep),
+                model.exposureStep.toFloat(), steps.first.toFloat()..steps.last.toFloat(),
+            ) { model.setExposure(it.roundToInt()) }
+        }
+        val iso = limits.iso
+        val shutter = limits.shutterNs
+        if (iso != null && shutter != null) {
+            Choices("Exposure") {
+                Choice("Auto", exposure == null) { model.change(manual.copy(exposure = null)) }
+                Choice("Manual", exposure != null) { if (exposure == null) model.startManualExposure() }
+            }
+            if (exposure != null) {
+                LabelledSlider(
+                    "ISO", "${exposure.iso}",
+                    StopScale.toPosition(exposure.iso.toDouble(), iso.first.toDouble(), iso.last.toDouble()),
+                ) { model.change(manual.copy(exposure = exposure.copy(iso = isoAt(it, iso)))) }
+                LabelledSlider(
+                    "Shutter", shutterLabel(exposure.shutterNs),
+                    StopScale.toPosition(
+                        exposure.shutterNs.toDouble(), shutter.first.toDouble(), shutter.last.toDouble(),
+                    ),
+                ) { model.change(manual.copy(exposure = exposure.copy(shutterNs = shutterAt(it, shutter)))) }
+            }
+        }
+        limits.closestFocus?.let { closest ->
+            Choices("Focus") {
+                Choice("Auto", manual.focus == null) { model.change(manual.copy(focus = null)) }
+                Choice("Manual", manual.focus != null) {
+                    if (manual.focus == null) model.change(manual.copy(focus = 0f))
+                }
+            }
+            manual.focus?.let { focus ->
+                LabelledSlider("Distance", if (focus < 0.05f) "Far" else "%.2f m".format(1 / focus), focus, 0f..closest) {
+                    model.change(manual.copy(focus = it))
+                }
+            }
+        }
+        if (limits.whiteBalances.isNotEmpty()) {
+            Choices("White") {
+                Choice("Auto", manual.whiteBalance == null) { model.change(manual.copy(whiteBalance = null)) }
+                for ((value, name) in WHITE_BALANCES) {
+                    if (value in limits.whiteBalances) {
+                        Choice(name, manual.whiteBalance == value) { model.change(manual.copy(whiteBalance = value)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Choices(label: String, content: @Composable () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.width(80.dp), color = Color.White, style = MaterialTheme.typography.labelLarge)
+        content()
+    }
+}
+
+@Composable
+private fun Choice(label: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+    FilterChip(selected, onClick, { Text(label) }, enabled = enabled)
+}
+
+@Composable
+private fun LabelledSlider(
+    label: String,
+    value: String,
+    position: Float,
+    range: ClosedFloatingPointRange<Float> = 0f..1f,
+    onChange: (Float) -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.width(80.dp), color = Color.White, style = MaterialTheme.typography.labelLarge)
+        Slider(position, onChange, Modifier.weight(1f), valueRange = range)
+        Text(
+            value, Modifier.width(84.dp).padding(start = 8.dp),
+            color = Color.White, maxLines = 1, style = MaterialTheme.typography.labelMedium,
+        )
+    }
+}
