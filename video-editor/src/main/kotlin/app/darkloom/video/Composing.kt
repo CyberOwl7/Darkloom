@@ -4,11 +4,12 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
+import androidx.media3.common.SpeedParameters
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.ChannelMixingAudioProcessor
 import androidx.media3.common.audio.ChannelMixingMatrix
-import androidx.media3.common.audio.SpeedParameters
 import androidx.media3.common.audio.SpeedProvider
+import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
@@ -25,7 +26,7 @@ import app.darkloom.engine.LookVideoEffect
  * [look] is asked for a clip's look on every frame, which lets a slider change it during the preview.
  * The screen draws captions itself while editing, so only an export puts them in the picture.
  */
-@OptIn(UnstableApi::class)
+@OptIn(UnstableApi::class, ExperimentalApi::class)
 internal fun VideoEdit.toComposition(
     shortSide: Int = minOf(width, height),
     withCaptions: Boolean = true,

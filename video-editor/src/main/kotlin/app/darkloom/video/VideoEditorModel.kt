@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.CompositionPlayer
 import app.darkloom.core.Look
@@ -26,7 +27,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Holds one editing session: the edit, its preview player and its export. Use it on the main thread and close it. */
-@OptIn(UnstableApi::class)
+@OptIn(UnstableApi::class, ExperimentalApi::class)
 internal class VideoEditorModel(context: Context, private val original: Uri) {
     private val context = context.applicationContext
     private val files = VideoFiles(this.context)

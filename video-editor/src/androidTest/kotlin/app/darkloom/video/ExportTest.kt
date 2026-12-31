@@ -14,6 +14,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.Size
+import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.CompositionPlayer
@@ -44,7 +45,7 @@ import kotlin.math.abs
 import kotlin.math.sin
 
 /** Exports real edits of small videos made here, and looks at the frames that come out. */
-@OptIn(UnstableApi::class)
+@OptIn(UnstableApi::class, ExperimentalApi::class)
 @RunWith(AndroidJUnit4::class)
 class ExportTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
