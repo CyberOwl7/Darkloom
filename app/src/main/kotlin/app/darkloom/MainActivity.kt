@@ -12,6 +12,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -19,11 +20,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.viewmodel.compose.viewModel
 import app.darkloom.camera.CameraModel
 import app.darkloom.camera.CameraScreen
 import app.darkloom.gallery.GalleryScreen
 import app.darkloom.gallery.PhotoSearch
 import app.darkloom.search.PhotoIndex
+import app.darkloom.updater.UpdateDialog
+import app.darkloom.updater.UpdateModel
 import kotlinx.coroutines.flow.map
 
 class MainActivity : ComponentActivity() {
@@ -47,14 +51,27 @@ private fun Darkloom() {
     val context = LocalContext.current
     val camera = remember { CameraModel(context.applicationContext) }
     val search = remember { InsidePhotos(PhotoIndex.get(context)) }
+    val updates = viewModel<UpdateModel>()
     var screen by rememberSaveable { mutableStateOf(Screen.CAMERA) }
     when (screen) {
         Screen.CAMERA -> CameraScreen(camera, onOpenGallery = { screen = Screen.GALLERY })
-        Screen.GALLERY -> GalleryScreen(
-            search = search,
-            onOpenCamera = { screen = Screen.CAMERA },
-            extraMenu = mapOf("Engine test" to { screen = Screen.ENGINE_TEST }),
-        )
+        Screen.GALLERY -> {
+            GalleryScreen(
+                search = search,
+                onOpenCamera = { screen = Screen.CAMERA },
+                extraMenu = buildMap {
+                    if (BuildConfig.UPDATE_URL.isNotEmpty()) {
+                        put("Check for updates") { updates.check(BuildConfig.UPDATE_URL) }
+                    }
+                    put("Engine test") { screen = Screen.ENGINE_TEST }
+                },
+            )
+            // Not over the camera, where a message could cost the user a shot.
+            if (BuildConfig.UPDATE_URL.isNotEmpty()) {
+                LaunchedEffect(Unit) { updates.checkQuietly(BuildConfig.UPDATE_URL) }
+                UpdateDialog(updates)
+            }
+        }
         Screen.ENGINE_TEST -> {
             BackHandler { screen = Screen.GALLERY }
             EngineLab()
