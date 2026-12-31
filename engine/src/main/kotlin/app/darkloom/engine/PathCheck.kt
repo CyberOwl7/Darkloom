@@ -44,7 +44,17 @@ class PathCheck(private val context: Context) {
         TestChart.worstError(PhotoRenderer(tileSize = 150).render(chart(), look).toPixels(), look)
 
     /** Draws the chart where a camera would, then reads back what the preview would show. */
-    fun camera(look: Look): Int {
+    fun camera(look: Look): Int = camera(look) {}
+
+    /** The small copy of a camera frame that automatic looks are chosen from. */
+    internal fun cameraSample(): IntArray {
+        var sample = IntArray(0)
+        // A strong look on screen must not reach the sample.
+        camera(Look.TEST) { sample = it.sample() }
+        return sample
+    }
+
+    private fun camera(look: Look, afterFrame: (LiveRenderer.Input) -> Unit): Int {
         val thread = HandlerThread("PathCheck").apply { start() }
         val handler = Handler(thread.looper)
         val reader = ImageReader.newInstance(
@@ -66,6 +76,7 @@ class PathCheck(private val context: Context) {
                 input.texture.setOnFrameAvailableListener({
                     try {
                         input.drawFrame()
+                        afterFrame(input)
                     } catch (e: Exception) {
                         failure = e
                     }

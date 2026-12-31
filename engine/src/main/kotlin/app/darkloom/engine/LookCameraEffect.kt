@@ -13,7 +13,8 @@ import java.util.concurrent.Executor
 
 /**
  * Applies the look to the live camera preview. [look] is read on every frame. Call [close] once the
- * camera has been unbound for good.
+ * camera has been unbound for good. [onSample] gets a small copy of a frame before the look, a few
+ * times a second, on the effect's own thread.
  */
 class LookCameraEffect private constructor(
     private val processor: Processor,
@@ -23,14 +24,16 @@ class LookCameraEffect private constructor(
     constructor(
         look: () -> Look,
         onFrameStats: (FrameStats) -> Unit = {},
+        onSample: ((IntArray) -> Unit)? = null,
         onError: (Throwable) -> Unit = { Log.e("LookCameraEffect", "Camera look failed", it) },
-    ) : this(Processor(look, onFrameStats), onError)
+    ) : this(Processor(look, onFrameStats, onSample), onError)
 
     override fun close() = processor.close()
 
     private class Processor(
         look: () -> Look,
         private val onFrameStats: (FrameStats) -> Unit,
+        private val onSample: ((IntArray) -> Unit)?,
     ) : SurfaceProcessor {
         private val thread = HandlerThread("LookCamera").apply { start() }
         private val handler = Handler(thread.looper)
@@ -42,6 +45,7 @@ class LookCameraEffect private constructor(
         private var openInputs = 0
         private var closed = false
         private val meter = FrameMeter()
+        private var frame = 0
 
         override fun onInputSurface(request: SurfaceRequest) {
             if (closed) {
@@ -54,6 +58,7 @@ class LookCameraEffect private constructor(
                 if (!closed) {
                     val start = SystemClock.elapsedRealtimeNanos()
                     input.drawFrame()
+                    if (onSample != null && frame++ % FRAMES_PER_SAMPLE == 0) onSample(input.sample())
                     meter.add(start, SystemClock.elapsedRealtimeNanos())?.let(onFrameStats)
                 }
             }, handler)
@@ -98,6 +103,10 @@ class LookCameraEffect private constructor(
                 renderer.close()
                 thread.quitSafely()
             }
+        }
+
+        private companion object {
+            const val FRAMES_PER_SAMPLE = 6
         }
     }
 }

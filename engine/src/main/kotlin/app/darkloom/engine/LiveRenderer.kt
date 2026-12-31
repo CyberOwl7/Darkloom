@@ -1,5 +1,6 @@
 package app.darkloom.engine
 
+import android.graphics.Color
 import android.graphics.SurfaceTexture
 import android.opengl.EGLSurface
 import android.opengl.GLES11Ext
@@ -7,6 +8,7 @@ import android.opengl.GLES30
 import android.view.Surface
 import app.darkloom.core.Look
 import app.darkloom.core.LookShader
+import java.nio.ByteBuffer
 
 /**
  * Draws live frames through the look, from input surfaces to any number of output surfaces. It
@@ -18,6 +20,7 @@ internal class LiveRenderer(private val look: () -> Look) : AutoCloseable {
     private val outputs = mutableMapOf<Any, Output>()
     private val inputMatrix = FloatArray(16)
     private val outputMatrix = FloatArray(16)
+    private var sampler: Sampler? = null
 
     class Output(
         val surface: EGLSurface,
@@ -63,6 +66,13 @@ internal class LiveRenderer(private val look: () -> Look) : AutoCloseable {
             lost.forEach(::removeOutput)
         }
 
+        /** A small copy of the newest frame before the look, as ARGB pixels in no particular direction. */
+        fun sample(): IntArray {
+            egl.makeOffscreenCurrent()
+            val ready = sampler ?: Sampler().also { sampler = it }
+            return ready.read(textureId, inputMatrix)
+        }
+
         fun release() {
             texture.setOnFrameAvailableListener(null)
             surface.release()
@@ -89,10 +99,56 @@ internal class LiveRenderer(private val look: () -> Look) : AutoCloseable {
         outputs.remove(key)?.let { egl.destroy(it.surface) }
     }
 
+    private inner class Sampler {
+        private val target = IntArray(1)
+        private val framebuffer = IntArray(1)
+        private val bytes = ByteBuffer.allocateDirect(SAMPLE_WIDTH * SAMPLE_HEIGHT * 4)
+        private val unchanged = Look.NEUTRAL.uniforms()
+
+        init {
+            GLES30.glGenTextures(1, target, 0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, target[0])
+            GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D, 1, GLES30.GL_RGBA8, SAMPLE_WIDTH, SAMPLE_HEIGHT)
+            GLES30.glGenFramebuffers(1, framebuffer, 0)
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffer[0])
+            GLES30.glFramebufferTexture2D(
+                GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, target[0], 0,
+            )
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        }
+
+        fun read(textureId: Int, matrix: FloatArray): IntArray {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffer[0])
+            GLES30.glViewport(0, 0, SAMPLE_WIDTH, SAMPLE_HEIGHT)
+            program.draw(textureId, matrix, unchanged)
+            bytes.clear()
+            GLES30.glReadPixels(
+                0, 0, SAMPLE_WIDTH, SAMPLE_HEIGHT, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, bytes,
+            )
+            // Frames for the screen go to the default framebuffer.
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+            checkGl("sample frame")
+            return IntArray(SAMPLE_WIDTH * SAMPLE_HEIGHT) {
+                Color.rgb(bytes[it * 4].toInt() and 0xFF, bytes[it * 4 + 1].toInt() and 0xFF, bytes[it * 4 + 2].toInt() and 0xFF)
+            }
+        }
+
+        fun release() {
+            GLES30.glDeleteFramebuffers(1, framebuffer, 0)
+            GLES30.glDeleteTextures(1, target, 0)
+        }
+    }
+
     override fun close() {
         outputs.keys.toList().forEach(::removeOutput)
         egl.makeOffscreenCurrent()
+        sampler?.release()
         program.release()
         egl.close()
+    }
+
+    private companion object {
+        const val SAMPLE_WIDTH = 64
+        const val SAMPLE_HEIGHT = 48
     }
 }

@@ -6,10 +6,12 @@ import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
+import android.hardware.camera2.params.TonemapCurve
 import androidx.camera.camera2.interop.applyCamera2InteropAsync
 import androidx.camera.camera2.interop.cameraCharacteristics
 import androidx.camera.core.CameraControl
 import androidx.camera.core.CameraInfo
+import app.darkloom.core.LookMath
 
 /** The only file that reaches past CameraX to Camera2, for controls CameraX does not have. */
 
@@ -43,12 +45,63 @@ internal fun manualLimits(info: CameraInfo): ManualLimits {
     )
 }
 
-/** Replaces everything set by hand before, so an empty [ManualSettings] is fully automatic. */
-internal fun CameraControl.applyManual(manual: ManualSettings, watcher: ExposureWatcher) {
+/**
+ * What the phone's own processing can be asked to leave out. A standard curve switches off the
+ * maker's extra contrast and colour, which is where one phone's photos differ most from the scene.
+ * Noise reduction is never switched off, because grain is no truer to the scene than its absence.
+ */
+internal data class PlainProcessing(val curve: Curve? = null, val canSkipSharpening: Boolean = false) {
+    enum class Curve { PRESET, POINTS }
+}
+
+internal fun plainProcessing(info: CameraInfo): PlainProcessing {
+    val camera = info.cameraCharacteristics
+    val curves = camera.get(CameraCharacteristics.TONEMAP_AVAILABLE_TONE_MAP_MODES)?.toSet().orEmpty()
+    val edges = camera.get(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES)?.toSet().orEmpty()
+    return PlainProcessing(
+        curve = when {
+            CameraMetadata.TONEMAP_MODE_PRESET_CURVE in curves -> PlainProcessing.Curve.PRESET
+            CameraMetadata.TONEMAP_MODE_CONTRAST_CURVE in curves -> PlainProcessing.Curve.POINTS
+            else -> null
+        },
+        canSkipSharpening = CameraMetadata.EDGE_MODE_OFF in edges,
+    )
+}
+
+/** The sRGB curve as in and out pairs. Dark tones bend most, so the points sit closer together there. */
+internal fun standardCurve(): FloatArray {
+    val points = 32 // Every phone that takes a curve takes at least 64.
+    return FloatArray(points * 2) { i ->
+        val position = (i / 2) / (points - 1f)
+        val linear = position * position
+        if (i % 2 == 0) linear else LookMath.toEncoded(linear).coerceAtMost(1f)
+    }
+}
+
+/**
+ * Replaces everything set before, so an empty [ManualSettings] is fully automatic. [plain] is null
+ * when the phone may process the picture its own way.
+ */
+internal fun CameraControl.applySettings(manual: ManualSettings, plain: PlainProcessing?, watcher: ExposureWatcher) {
     applyCamera2InteropAsync {
         // Without this, CameraX adds to the earlier options and nothing could return to automatic.
         clearAllCaptureRequestOptions()
         repeatingCaptureCallback = watcher
+        when (plain?.curve) {
+            PlainProcessing.Curve.PRESET -> {
+                setCaptureRequestOption(CaptureRequest.TONEMAP_MODE, CameraMetadata.TONEMAP_MODE_PRESET_CURVE)
+                setCaptureRequestOption(CaptureRequest.TONEMAP_PRESET_CURVE, CameraMetadata.TONEMAP_PRESET_CURVE_SRGB)
+            }
+            PlainProcessing.Curve.POINTS -> {
+                val curve = standardCurve()
+                setCaptureRequestOption(CaptureRequest.TONEMAP_MODE, CameraMetadata.TONEMAP_MODE_CONTRAST_CURVE)
+                setCaptureRequestOption(CaptureRequest.TONEMAP_CURVE, TonemapCurve(curve, curve, curve))
+            }
+            null -> {}
+        }
+        if (plain?.canSkipSharpening == true) {
+            setCaptureRequestOption(CaptureRequest.EDGE_MODE, CameraMetadata.EDGE_MODE_OFF)
+        }
         manual.exposure?.let {
             setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
             setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, it.iso)

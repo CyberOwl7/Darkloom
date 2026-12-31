@@ -9,6 +9,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.darkloom.core.Framing
 import app.darkloom.core.Look
+import app.darkloom.core.Scene
 import app.darkloom.core.TestChart
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -25,6 +26,17 @@ class PathCheckTest {
     @Test fun cameraMatchesReference() = expect("camera", check.camera(Look.TEST), PathCheck.CAMERA_LIMIT)
 
     @Test fun videoMatchesReference() = expect("video", check.video(Look.TEST), PathCheck.VIDEO_LIMIT)
+
+    @Test fun cameraSampleShowsTheSceneBeforeTheLook() {
+        val sample = check.cameraSample()
+        val chart = TestChart.pixels().toSet()
+        // Where two patches meet, a sample can be a mix of both.
+        val matching = sample.count { pixel -> chart.any { TestChart.difference(it, pixel) <= 2 } }
+        assertTrue("$matching of ${sample.size} match", matching > sample.size * 0.8)
+        assertEquals(
+            Scene.of(TestChart.pixels()).colourfulness, Scene.of(sample).colourfulness, 0.05f,
+        )
+    }
 
     /** Shows how much of the video error comes from the encoder rather than the look. */
     @Test fun unchangedVideoMatchesReference() =

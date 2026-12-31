@@ -6,12 +6,14 @@ Everything stays on the phone: no account, cloud or analytics.
 ## Modules
 
 - `core`: plain Kotlin, no Android. `Look` (settings), `look.glsl` (GPU), `LookMath` (CPU reference), `TestChart`.
-  Also `Filters` (built in), `Curves` and `Framing` (turn, straighten, crop).
+  `Scene` measures a picture and `AutoLook` picks a flattering look for it. Also `Filters` (built in), `Curves` and `Framing` (turn, straighten, crop).
 - `engine`: Android library that runs the look. `PhotoRenderer` (bitmaps, tiled), `PhotoPreview` (follows a slider),
   `GainMaps` (Ultra HDR), `LookStore` (the user's saved looks), `LookVideoEffect`
   (Media3 playback and export), `LookCameraEffect` (CameraX preview), `PathCheck` (compares all three).
 - `camera`: `CameraModel` runs CameraX and holds the screen's state. `ManualControls` is the only file using Camera2.
-  It has no looks yet, so preview and saved photo match.
+  `PhotoStyle.NATURAL` asks the phone for the standard sRGB curve and no sharpening. `ENHANCED` keeps the phone's
+  processing and adds `AutoLook`: live through `LookCameraEffect`, and on the saved photo through `PhotoDeveloper`,
+  which measures the photo itself because it can differ from the preview (flash, HDR). Video has no look yet.
 - `gallery`: `MediaLibrary` reads MediaStore, `GalleryViewModel` joins it with the user's albums (Room, ids only),
   `Place` says what a grid shows. Thumbnails come from Android's own cache.
 - `photo-editor`: `Edit` is everything done to one photo. `EditorModel` holds the screen's state and undo `History`.
@@ -41,7 +43,7 @@ Put each new part in its own module (next: `video-editor`), depending on
 ## Build and test
 
     ./gradlew :core:test :camera:testDebugUnitTest :gallery:testDebugUnitTest :photo-editor:testDebugUnitTest :app:assembleDebug
-    ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :photo-editor:connectedDebugAndroidTest    # needs a phone or emulator
+    ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :camera:connectedDebugAndroidTest :photo-editor:connectedDebugAndroidTest    # needs a phone or emulator
 
 `tools/scroll_test.py` fills an emulator with 10,000 photos and measures the gallery grid.
 `tools/check_shader.py` checks the shader without an Android SDK; its header says how to run it.

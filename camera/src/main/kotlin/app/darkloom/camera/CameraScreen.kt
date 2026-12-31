@@ -138,7 +138,7 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
     var countdownJob by remember { mutableStateOf<Job?>(null) }
     val recording = model.recordingState != RecordingState.IDLE
 
-    LaunchedEffect(owner, model.mode, model.facing, model.quality) { model.run(owner) }
+    LaunchedEffect(owner, model.mode, model.style, model.facing, model.quality) { model.run(owner) }
     LaunchedEffect(model.lastSaved) { model.loadLastCapture() }
     LaunchedEffect(model.message) {
         if (model.message != null) {
@@ -195,6 +195,21 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
             )
         }
         ZoomButtons(model)
+        if (model.mode == CameraMode.PHOTO) {
+            Row(
+                Modifier.background(SHADE, RoundedCornerShape(12.dp)).padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (style in PhotoStyle.entries) {
+                    FilterChip(
+                        selected = model.style == style,
+                        enabled = countdown == 0 && !model.takingPhoto,
+                        onClick = { model.pickStyle(style) },
+                        label = { Text(if (style == PhotoStyle.NATURAL) "Natural" else "Enhanced") },
+                    )
+                }
+            }
+        }
         if (!recording) {
             Row(
                 Modifier.background(SHADE, RoundedCornerShape(12.dp)).padding(horizontal = 8.dp),
