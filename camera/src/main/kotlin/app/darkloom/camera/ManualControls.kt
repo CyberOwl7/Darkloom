@@ -74,7 +74,11 @@ internal fun standardCurve(): FloatArray {
     return FloatArray(points * 2) { i ->
         val position = (i / 2) / (points - 1f)
         val linear = position * position
-        if (i % 2 == 0) linear else LookMath.toEncoded(linear).coerceAtMost(1f)
+        when {
+            i % 2 == 0 -> linear
+            linear == 1f -> 1f // Rounding would leave white just below 1.
+            else -> LookMath.toEncoded(linear)
+        }
     }
 }
 
