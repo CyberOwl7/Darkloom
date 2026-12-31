@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Lets a debug build read updates from this computer. See tools/update_test.py. -->
+    <application android:networkSecurityConfig="@xml/debug_network" />
+</manifest>

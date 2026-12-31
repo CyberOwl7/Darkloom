@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "Darkloom"
-include(":core", ":engine", ":camera", ":gallery", ":app")
+include(":core", ":engine", ":camera", ":gallery", ":updater", ":app")
