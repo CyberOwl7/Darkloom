@@ -181,7 +181,13 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
         }
         (model.problem ?: model.message)?.let { Notice(it) }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            if (countdown > 0) Text("$countdown", fontSize = 96.sp, color = Color.White)
+            if (countdown > 0) {
+                // The dark circle keeps the number readable over a bright scene.
+                Box(
+                    Modifier.size(160.dp).background(Color.Black.copy(alpha = 0.4f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) { Text("$countdown", fontSize = 96.sp, color = Color.White) }
+            }
         }
         if (showPanel) {
             ControlPanel(
