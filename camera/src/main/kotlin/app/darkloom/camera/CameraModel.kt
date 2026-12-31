@@ -13,18 +13,20 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
 import android.util.Size
+import android.view.Display
 import android.view.Surface
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraState
+import androidx.camera.core.DisplayOrientedMeteringPointFactory
 import androidx.camera.core.DynamicRange
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.core.SurfaceRequest
 import androidx.camera.core.UseCase
-import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.ZoomState
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
@@ -48,7 +50,7 @@ import androidx.lifecycle.Observer
 import app.darkloom.core.AutoLook
 import app.darkloom.core.Look
 import app.darkloom.core.Scene
-import app.darkloom.engine.LookCameraEffect
+import app.darkloom.engine.LookPreview
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -84,8 +86,16 @@ data class CameraFeatures(
     val qualities: List<Quality> = emptyList(),
 )
 
+/** The live picture with a look on it. The size is for the phone's natural position. */
+internal class LiveView(val look: LookPreview, val width: Int, val height: Int)
+
 /** Runs CameraX and holds the camera screen's state. Use it on the main thread. */
-class CameraModel(private val context: Context) {
+class CameraModel internal constructor(
+    private val context: Context,
+    private val chooseLook: (scene: Scene, keepExposure: Boolean, keepWhite: Boolean) -> Look,
+) {
+    constructor(context: Context) : this(context, AutoLook::of)
+
     private val resolver = context.contentResolver
     private val settings = context.getSharedPreferences("camera", Context.MODE_PRIVATE)
     private val mainExecutor = ContextCompat.getMainExecutor(context)
@@ -108,6 +118,9 @@ class CameraModel(private val context: Context) {
         private set
 
     var surface by mutableStateOf<SurfaceRequest?>(null)
+        private set
+    /** Set when [surface] is already taken and the screen has to show this instead. */
+    internal var live by mutableStateOf<LiveView?>(null)
         private set
     var features by mutableStateOf(CameraFeatures())
         private set
@@ -153,11 +166,11 @@ class CameraModel(private val context: Context) {
             message = "The camera could not start"
             return
         }
-        var effect: LookCameraEffect? = null
+        val look = if (mode == CameraMode.PHOTO && style == PhotoStyle.ENHANCED) liveLook() else null
         val zoomObserver = Observer<ZoomState> { zoom = it }
         val stateObserver = Observer<CameraState> { problem = it.error?.let(::explain) }
         try {
-            open(provider, owner)?.let { effect = it }
+            open(provider, owner, look)
             camera?.cameraInfo?.zoomState?.observe(owner, zoomObserver)
             camera?.cameraInfo?.cameraState?.observe(owner, stateObserver)
             awaitCancellation()
@@ -174,12 +187,13 @@ class CameraModel(private val context: Context) {
             problem = null
             recording?.stop()
             provider.unbindAll()
-            effect?.close()
+            look?.close()
             camera = null
             preview = null
             imageCapture = null
             videoCapture = null
             surface = null
+            live = null
             zoom = null
         }
     }
@@ -191,8 +205,7 @@ class CameraModel(private val context: Context) {
         else -> "The camera stopped working"
     }
 
-    /** Returns the live look if there is one. The caller closes it once the camera is unbound. */
-    private fun open(provider: ProcessCameraProvider, owner: LifecycleOwner): LookCameraEffect? {
+    private fun open(provider: ProcessCameraProvider, owner: LifecycleOwner, look: LookPreview?) {
         val hasBack = provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)
         val hasFront = provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)
         if (facing == CameraSelector.LENS_FACING_BACK && !hasBack && hasFront) {
@@ -215,7 +228,17 @@ class CameraModel(private val context: Context) {
         val preview = Preview.Builder()
             .setResolutionSelector(shape)
             .build()
-            .apply { setSurfaceProvider { surface = it } }
+            .apply {
+                setSurfaceProvider { request ->
+                    live = look?.let {
+                        it.onSurfaceRequested(request)
+                        val size = request.resolution
+                        val onItsSide = info.sensorRotationDegrees % 180 != 0
+                        if (onItsSide) LiveView(it, size.height, size.width) else LiveView(it, size.width, size.height)
+                    }
+                    surface = request
+                }
+            }
 
         val capture: UseCase = when (mode) {
             CameraMode.PHOTO -> {
@@ -250,19 +273,7 @@ class CameraModel(private val context: Context) {
         }
 
         this.preview = preview
-        var effect = if (mode == CameraMode.PHOTO && style == PhotoStyle.ENHANCED) liveLook() else null
-        val camera = try {
-            val parts = UseCaseGroup.Builder().addUseCase(preview).addUseCase(capture)
-            effect?.let(parts::addEffect)
-            provider.bindToLifecycle(owner, selector, parts.build())
-        } catch (e: Exception) {
-            // A phone that cannot show the look live can still apply it to the saved photo.
-            effect?.close()
-            if (effect == null || e !is IllegalArgumentException) throw e
-            effect = null
-            provider.unbindAll()
-            provider.bindToLifecycle(owner, selector, preview, capture)
-        }
+        val camera = provider.bindToLifecycle(owner, selector, preview, capture)
         this.camera = camera
         val exposure = camera.cameraInfo.exposureState
         features = CameraFeatures(
@@ -281,14 +292,13 @@ class CameraModel(private val context: Context) {
         change(ManualSettings())
         exposureStep = 0
         torch = false
-        return effect
     }
 
     /** Follows the scene a little at a time, as eyes do, so the picture never jumps. */
-    private fun liveLook(): LookCameraEffect {
-        // Both functions run on the effect's own thread.
+    private fun liveLook(): LookPreview {
+        // Both functions run on the preview's own thread.
         var look: Look? = null
-        return LookCameraEffect(
+        return LookPreview(
             look = { look ?: Look.NEUTRAL },
             onSample = { pixels ->
                 val wanted = lookFor(Scene.of(pixels))
@@ -298,11 +308,8 @@ class CameraModel(private val context: Context) {
     }
 
     /** Brightness and white balance set by hand are left as the user set them. */
-    private fun lookFor(scene: Scene) = AutoLook.of(
-        scene,
-        keepExposure = manual.exposure != null || exposureStep != 0,
-        keepWhite = manual.whiteBalance != null,
-    )
+    private fun lookFor(scene: Scene) =
+        chooseLook(scene, manual.exposure != null || exposureStep != 0, manual.whiteBalance != null)
 
     private val isBusy get() = recordingState != RecordingState.IDLE || takingPhoto
 
@@ -353,6 +360,14 @@ class CameraModel(private val context: Context) {
 
     fun zoomTo(ratio: Float) {
         camera?.cameraControl?.setZoomRatio(ratio)
+    }
+
+    /** The place is in pixels of the picture on [display], which is [width] by [height]. */
+    internal fun focusAt(x: Float, y: Float, width: Float, height: Float, display: Display) {
+        val camera = camera ?: return
+        val point = DisplayOrientedMeteringPointFactory(display, camera.cameraInfo, width, height).createPoint(x, y)
+        // CameraX goes back to automatic focus after five seconds.
+        camera.cameraControl.startFocusAndMetering(FocusMeteringAction.Builder(point).build())
     }
 
     fun setExposure(step: Int) {
@@ -408,7 +423,7 @@ class CameraModel(private val context: Context) {
                 }
                 // The next photo can be taken meanwhile.
                 developing.launch {
-                    val saved = developer.develop(enhanced) { AutoLook.of(it, keepExposure, keepWhite) }
+                    val saved = developer.develop(enhanced) { chooseLook(it, keepExposure, keepWhite) }
                     if (saved != null) lastSaved = saved else message = "The photo was not saved"
                 }
             }

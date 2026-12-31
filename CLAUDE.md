@@ -9,10 +9,11 @@ Everything stays on the phone: no account, cloud or analytics.
   `Scene` measures a picture and `AutoLook` picks a flattering look for it. Also `Filters` (built in), `Curves` and `Framing` (turn, straighten, crop).
 - `engine`: Android library that runs the look. `PhotoRenderer` (bitmaps, tiled), `PhotoPreview` (follows a slider),
   `GainMaps` (Ultra HDR), `LookStore` (the user's saved looks), `LookVideoEffect`
-  (Media3 playback and export), `LookCameraEffect` (CameraX preview), `PathCheck` (compares all three).
+  (Media3 playback and export), `LookPreview` (the camera screen), `LookCameraEffect` (the engine test
+  screen; CameraX refuses effects beside Ultra HDR and RAW photos), `PathCheck` (compares the paths).
 - `camera`: `CameraModel` runs CameraX and holds the screen's state. `ManualControls` is the only file using Camera2.
   `PhotoStyle.NATURAL` asks the phone for the standard sRGB curve and no sharpening. `ENHANCED` keeps the phone's
-  processing and adds `AutoLook`: live through `LookCameraEffect`, and on the saved photo through `PhotoDeveloper`,
+  processing and adds `AutoLook`: live through `LookPreview` and `LiveViewfinder`, and on the saved photo through `PhotoDeveloper`,
   which measures the photo itself because it can differ from the preview (flash, HDR). Video has no look yet.
 - `gallery`: `MediaLibrary` reads MediaStore, `GalleryViewModel` joins it with the user's albums (Room, ids only),
   `Place` says what a grid shows. Thumbnails come from Android's own cache.

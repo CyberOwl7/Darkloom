@@ -281,15 +281,20 @@ private fun Viewfinder(model: CameraModel, showGrid: Boolean) {
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val request = model.surface ?: return@Box
-        CameraXViewfinder(
-            surfaceRequest = request,
-            modifier = Modifier.fillMaxSize(),
-            alignment = Alignment.Center,
-            contentScale = ContentScale.Fit,
-            isTapToFocusEnabled = model.manual.focus == null,
-            onTapToFocus = { offset, _ -> tap = offset },
-            isPinchToZoomEnabled = true,
-        )
+        val live = model.live
+        if (live == null) {
+            CameraXViewfinder(
+                surfaceRequest = request,
+                modifier = Modifier.fillMaxSize(),
+                alignment = Alignment.Center,
+                contentScale = ContentScale.Fit,
+                isTapToFocusEnabled = model.manual.focus == null,
+                onTapToFocus = { offset, _ -> tap = offset },
+                isPinchToZoomEnabled = true,
+            )
+        } else {
+            LiveViewfinder(model, live, onTapToFocus = { tap = it })
+        }
         if (showGrid) Thirds(model.mode)
         tap?.let {
             Box(
