@@ -38,7 +38,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -50,9 +52,17 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.ZoneId
+import java.util.Locale
 
 private enum class Access { NONE, CHOSEN_ONLY, ALL }
 
@@ -73,7 +83,12 @@ private fun access(context: Context): Access {
 
 /** [onEdit] opens the editor for one item. [extraMenu] adds the app's own entries to the menu, by name. */
 @Composable
-fun GalleryScreen(onOpenCamera: () -> Unit, onEdit: (MediaItem) -> Unit, extraMenu: Map<String, () -> Unit> = emptyMap()) {
+fun GalleryScreen(
+    search: PhotoSearch,
+    onOpenCamera: () -> Unit,
+    onEdit: (MediaItem) -> Unit,
+    extraMenu: Map<String, () -> Unit> = emptyMap(),
+) {
     val context = LocalContext.current
     val model = viewModel<GalleryViewModel>()
     var access by remember { mutableStateOf(access(context)) }
@@ -105,6 +120,7 @@ fun GalleryScreen(onOpenCamera: () -> Unit, onEdit: (MediaItem) -> Unit, extraMe
     } else {
         Browser(
             model,
+            search,
             onChooseMore = { permissions.launch(PERMISSIONS) }.takeIf { access == Access.CHOSEN_ONLY },
             onOpenCamera,
             onEdit,
@@ -146,6 +162,7 @@ private fun AskForPhotos(asked: Boolean, onAsk: () -> Unit, onOpenCamera: () -> 
 @Composable
 private fun Browser(
     model: GalleryViewModel,
+    search: PhotoSearch,
     onChooseMore: (() -> Unit)?,
     onOpenCamera: () -> Unit,
     onEdit: (MediaItem) -> Unit,
@@ -153,17 +170,40 @@ private fun Browser(
 ) {
     val library by model.library.collectAsStateWithLifecycle()
     val place = model.place
-    var picked by remember(place) { mutableStateOf(emptySet<Long>()) }
+    val query = model.query
+    var picked by remember(place, query == null) { mutableStateOf(emptySet<Long>()) }
     val grids = rememberSaveableStateHolder()
+    val scope = rememberCoroutineScope()
+    val lifecycle = LocalLifecycleOwner.current
     val current = library
-    val items = remember(current, place) { current?.itemsIn(place).orEmpty() }
+    val status by search.state.collectAsStateWithLifecycle(null)
+    // Results follow the words, the library and, in steps, the photos looked at so far. The last step may be a small one.
+    val allRead = status?.let { it.read == it.total }
+    val found by produceState<List<MediaItem>?>(null, current, query, status?.isOn, (status?.read ?: 0) / 20, allRead) {
+        value = if (current == null || query == null) {
+            null
+        } else {
+            withContext(Dispatchers.Default) {
+                findItems(current.items, query, DetailMatcher(ZoneId.systemDefault(), Locale.getDefault()), search::find)
+            }
+        }
+    }
+    val inPlace = remember(current, place) { current?.itemsIn(place).orEmpty() }
+    val items = if (query == null) inPlace else found.orEmpty()
     // A picked photo can disappear, for example when another app deletes it.
     val selected = remember(items, picked) { if (picked.isEmpty()) emptyList() else items.filter { it.id in picked } }
     val selection = remember(selected) { selected.mapTo(HashSet()) { it.id } }
 
+    if (query != null && status?.isOn == true) {
+        LaunchedEffect(current, lifecycle) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { search.update() }
+        }
+    }
+
     BackHandler {
         when {
             selection.isNotEmpty() -> picked = emptySet()
+            query != null -> model.query = null
             place != Place.All -> model.place = Place.All
             model.showAlbums -> model.showAlbums = false
             else -> onOpenCamera()
@@ -176,16 +216,19 @@ private fun Browser(
         Column(Modifier.fillMaxSize().safeDrawingPadding().then(covered)) {
             if (selection.isNotEmpty()) {
                 SelectionBar(model, place, selected, current) { picked = emptySet() }
+            } else if (query != null) {
+                SearchBar(query, { model.query = it }, onClose = { model.query = null })
+                status?.let { SearchStatus(it, search::turnOn, onTurnOff = { scope.launch { search.turnOff() } }) }
             } else {
                 TitleBar(model, place, current, items, onChooseMore, onOpenCamera, extraMenu)
             }
-            if (place == Place.All && selection.isEmpty()) {
+            if (place == Place.All && selection.isEmpty() && query == null) {
                 PrimaryTabRow(selectedTabIndex = if (model.showAlbums) 1 else 0) {
                     Tab(!model.showAlbums, { model.showAlbums = false }, text = { Text("Photos") })
                     Tab(model.showAlbums, { model.showAlbums = true }, text = { Text("Albums") })
                 }
             }
-            if (onChooseMore != null && place == Place.All && !model.showAlbums) {
+            if (onChooseMore != null && place == Place.All && !model.showAlbums && query == null) {
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Darkloom can see only the photos you chose.", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = onChooseMore) { Text("Choose more") }
@@ -193,11 +236,12 @@ private fun Browser(
             }
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 when {
-                    current == null -> CircularProgressIndicator()
-                    place == Place.All && model.showAlbums ->
+                    current == null || (query != null && found == null) -> CircularProgressIndicator()
+                    query != null && items.isEmpty() -> NothingFound(query)
+                    query == null && place == Place.All && model.showAlbums ->
                         AlbumGrid(current, model.pictures) { model.place = it }
                     items.isEmpty() -> Text(emptyText(place), Modifier.padding(32.dp), textAlign = TextAlign.Center)
-                    else -> grids.SaveableStateProvider(place.toString()) {
+                    else -> grids.SaveableStateProvider(if (query == null) place.toString() else "search $query") {
                         MediaGrid(
                             items, model.pictures, selection,
                             onOpen = { model.viewing = it.id },
@@ -279,7 +323,10 @@ private fun TitleBar(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        if (place == Place.All) BarButton(R.drawable.gallery_camera, "Open camera", onClick = onOpenCamera)
+        if (place == Place.All) {
+            BarButton(R.drawable.gallery_search, "Search") { model.query = "" }
+            BarButton(R.drawable.gallery_camera, "Open camera", onClick = onOpenCamera)
+        }
         if (actions.isNotEmpty()) {
             Box {
                 BarButton(R.drawable.gallery_more, "More") { menu = true }

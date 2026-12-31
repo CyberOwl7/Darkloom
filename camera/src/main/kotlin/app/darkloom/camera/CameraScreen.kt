@@ -138,7 +138,7 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
     var countdownJob by remember { mutableStateOf<Job?>(null) }
     val recording = model.recordingState != RecordingState.IDLE
 
-    LaunchedEffect(owner, model.mode, model.style, model.facing, model.quality) { model.run(owner) }
+    LaunchedEffect(owner, model.mode, model.style, model.facing, model.quality, model.raw) { model.run(owner) }
     LaunchedEffect(model.lastSaved) { model.loadLastCapture() }
     LaunchedEffect(model.message) {
         if (model.message != null) {
@@ -202,8 +202,8 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
             ) {
                 for (style in PhotoStyle.entries) {
                     FilterChip(
-                        selected = model.style == style,
-                        enabled = countdown == 0 && !model.takingPhoto,
+                        selected = model.usedStyle == style,
+                        enabled = model.canPickStyle && countdown == 0 && !model.takingPhoto,
                         onClick = { model.pickStyle(style) },
                         label = { Text(if (style == PhotoStyle.NATURAL) "Natural" else "Enhanced") },
                     )
