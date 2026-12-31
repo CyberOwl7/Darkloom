@@ -48,9 +48,7 @@ private class ThumbnailFetcher(private val resolver: ContentResolver, private va
         val signal = CancellationSignal()
         result.invokeOnCancellation { signal.cancel() }
         try {
-            val bitmap = resolver.loadThumbnail(data.uri, Size(THUMBNAIL_PIXELS, THUMBNAIL_PIXELS), signal)
-            // Moves the picture to the GPU here, not in the middle of drawing a frame.
-            result.resume(bitmap.copy(Bitmap.Config.HARDWARE, false) ?: bitmap)
+            result.resume(resolver.loadThumbnail(data.uri, Size(THUMBNAIL_PIXELS, THUMBNAIL_PIXELS), signal))
         } catch (e: Exception) {
             result.resumeWithException(e)
         }
