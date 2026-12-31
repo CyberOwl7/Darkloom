@@ -12,6 +12,7 @@ Everything stays on the phone: no account, cloud or analytics.
   It has no looks yet, so preview and saved photo match.
 - `gallery`: `MediaLibrary` reads MediaStore, `GalleryViewModel` joins it with the user's albums (Room, ids only),
   `Place` says what a grid shows. Thumbnails come from Android's own cache.
+- `updater`: `UpdateModel` checks GitHub Releases, downloads and installs. The only part that uses the internet.
 - `app`: `MainActivity` joins the parts. The stage 1 test screen is under Gallery > More > Engine test.
 
 Put each new part in its own module (next: `photo-editor`, `video-editor`), depending on
@@ -26,15 +27,20 @@ Put each new part in its own module (next: `photo-editor`, `video-editor`), depe
 - A photo's Ultra HDR gain map must survive every edit. Today it is copied unchanged.
 - The activity handles its own configuration changes, so turning the phone never stops a recording.
 - Favourites and trash are Android's own, so other apps see them. Android asks the user unless they allow "manage media".
+- Checking for updates sends nothing about the user or phone. Nothing else in the app may use the internet.
 - `EglSession` never terminates the EGL display, because Media3 shares it.
 - Versions live in `gradle/libs.versions.toml`. Stable releases only.
 - Media3's `CompositionPlayer` is experimental, so the video editor starts with one video track.
 
 ## Build and test
 
-    ./gradlew :core:test :camera:testDebugUnitTest :gallery:testDebugUnitTest :app:assembleDebug
+    python tools/build.py    # unit tests, lint and debug app; --install puts it on a phone. CI runs this too
     ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest    # needs a phone or emulator
 
+`tools/publish.py` signs a build and publishes it to GitHub Releases. Only run it without `--dry-run` when the user asks.
+The version is the release tag; it is not stored in the code. Only published builds know the update address.
+The release key lives in `~/.darkloom` on the user's PC. Never copy it into the repository, a log or a message.
+`tools/update_test.py` tries the updater on an emulator without publishing.
 `tools/scroll_test.py` fills an emulator with 10,000 photos and measures the gallery grid.
 `tools/check_shader.py` checks the shader without an Android SDK; its header says how to run it.
 Claude's cloud machines need `dl.google.com` allowed to build the Android modules.
