@@ -30,6 +30,7 @@ Put each new part in its own module (next: `video-editor`), depending on
 - SDR colour reaches the shader sRGB-encoded. Media3 supplies HDR as linear BT.2020 (`uLinearHdr`), which has no test yet.
 - A photo's Ultra HDR gain map must survive every edit. Crops move it, drawings cover it (`drawOnGainmap`), and
   looks that remove colour remove its colour. Other look settings leave it alone.
+  `Canvas(bitmap)` silently removes the bitmap's gain map, so put it back after drawing.
 - A look runs its `filter` first and then its own settings. New fields in `Look` and `Edit` need defaults, because
   both are saved as JSON.
 - Marks are stored in places on the original photo, so they stay put when it is cropped later.
