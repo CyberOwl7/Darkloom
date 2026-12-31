@@ -317,7 +317,7 @@ class CameraModel(private val context: Context) {
     }
 
     private fun savedStyle() =
-        PhotoStyle.entries.find { it.name == settings.getString(STYLE, null) } ?: PhotoStyle.ENHANCED
+        PhotoStyle.entries.find { it.name == settings.getString(STYLE, null) } ?: PhotoStyle.NATURAL
 
     fun switchLens() {
         if (isBusy) return
