@@ -12,9 +12,11 @@ Everything stays on the phone: no account, cloud or analytics.
   It has no looks yet, so preview and saved photo match.
 - `gallery`: `MediaLibrary` reads MediaStore, `GalleryViewModel` joins it with the user's albums (Room, ids only),
   `Place` says what a grid shows. Thumbnails come from Android's own cache.
+- `video-editor`: `VideoEdit` is the whole edit and all its rules, in plain Kotlin. `toComposition` turns it into what Media3
+  previews and exports. `CaptionPainter` draws captions for both. `VideoEditorModel` holds the player, undo and saving.
 - `app`: `MainActivity` joins the parts. The stage 1 test screen is under Gallery > More > Engine test.
 
-Put each new part in its own module (next: `photo-editor`, `video-editor`), depending on
+Put each new part in its own module (next: `photo-editor`), depending on
 `engine` and never on each other. `app` joins them.
 
 ## Rules
@@ -28,12 +30,14 @@ Put each new part in its own module (next: `photo-editor`, `video-editor`), depe
 - Favourites and trash are Android's own, so other apps see them. Android asks the user unless they allow "manage media".
 - `EglSession` never terminates the EGL display, because Media3 shares it.
 - Versions live in `gradle/libs.versions.toml`. Stable releases only.
-- Media3's `CompositionPlayer` is experimental, so the video editor starts with one video track.
+- Media3's `CompositionPlayer` is experimental, so the video editor has one video track, plus music.
+- Changing the player's composition rebuilds it, so slider and trim drags wait for the finger to lift. Looks change live.
+- Edited videos are always saved as SDR. An unfinished edit is kept as JSON per original, so give new fields a default.
 
 ## Build and test
 
-    ./gradlew :core:test :camera:testDebugUnitTest :gallery:testDebugUnitTest :app:assembleDebug
-    ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest    # needs a phone or emulator
+    ./gradlew :core:test :camera:testDebugUnitTest :gallery:testDebugUnitTest :video-editor:testDebugUnitTest :app:assembleDebug
+    ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :video-editor:connectedDebugAndroidTest    # needs a phone or emulator
 
 `tools/scroll_test.py` fills an emulator with 10,000 photos and measures the gallery grid.
 `tools/check_shader.py` checks the shader without an Android SDK; its header says how to run it.

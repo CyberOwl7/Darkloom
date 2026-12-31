@@ -71,9 +71,9 @@ private fun access(context: Context): Access {
     }
 }
 
-/** [extraMenu] adds the app's own entries to the menu, by name. */
+/** [onEdit] opens an item in an editor. [extraMenu] adds the app's own entries to the menu, by name. */
 @Composable
-fun GalleryScreen(onOpenCamera: () -> Unit, extraMenu: Map<String, () -> Unit> = emptyMap()) {
+fun GalleryScreen(onOpenCamera: () -> Unit, onEdit: (MediaItem) -> Unit, extraMenu: Map<String, () -> Unit> = emptyMap()) {
     val context = LocalContext.current
     val model = viewModel<GalleryViewModel>()
     var access by remember { mutableStateOf(access(context)) }
@@ -107,6 +107,7 @@ fun GalleryScreen(onOpenCamera: () -> Unit, extraMenu: Map<String, () -> Unit> =
             model,
             onChooseMore = { permissions.launch(PERMISSIONS) }.takeIf { access == Access.CHOSEN_ONLY },
             onOpenCamera,
+            onEdit,
             extraMenu,
         )
     }
@@ -147,6 +148,7 @@ private fun Browser(
     model: GalleryViewModel,
     onChooseMore: (() -> Unit)?,
     onOpenCamera: () -> Unit,
+    onEdit: (MediaItem) -> Unit,
     extraMenu: Map<String, () -> Unit>,
 ) {
     val library by model.library.collectAsStateWithLifecycle()
@@ -206,7 +208,7 @@ private fun Browser(
             }
         }
         model.viewing?.let { id ->
-            Viewer(model, place, items, current, startId = id, onClose = { model.viewing = null })
+            Viewer(model, place, items, current, startId = id, onEdit, onClose = { model.viewing = null })
         }
     }
 }
@@ -326,6 +328,7 @@ internal fun ItemActions(
     items: List<MediaItem>,
     library: Library?,
     onDone: () -> Unit,
+    onEdit: ((MediaItem) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var adding by remember { mutableStateOf(false) }
@@ -334,6 +337,10 @@ internal fun ItemActions(
         BarButton(R.drawable.gallery_restore, "Restore", some) { model.restore(items, onDone) }
         BarButton(R.drawable.gallery_delete, "Delete for good", some) { model.deleteForGood(items, onDone) }
         return
+    }
+    // Photos follow with their own editor.
+    items.singleOrNull()?.takeIf { it.isVideo && onEdit != null }?.let { item ->
+        BarButton(R.drawable.gallery_edit, "Edit") { onEdit?.invoke(item) }
     }
     val favourite = some && items.all { it.isFavourite }
     BarButton(

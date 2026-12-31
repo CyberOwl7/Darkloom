@@ -1,6 +1,7 @@
 package app.darkloom
 
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -22,6 +23,8 @@ import androidx.compose.ui.platform.LocalContext
 import app.darkloom.camera.CameraModel
 import app.darkloom.camera.CameraScreen
 import app.darkloom.gallery.GalleryScreen
+import app.darkloom.gallery.uri
+import app.darkloom.video.VideoEditorScreen
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -36,7 +39,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { CAMERA, GALLERY, ENGINE_TEST }
+private enum class Screen { CAMERA, GALLERY, VIDEO_EDITOR, ENGINE_TEST }
 
 /** Joins the parts of the app, which do not know about each other. */
 @Composable
@@ -44,12 +47,18 @@ private fun Darkloom() {
     val context = LocalContext.current
     val camera = remember { CameraModel(context.applicationContext) }
     var screen by rememberSaveable { mutableStateOf(Screen.CAMERA) }
+    var editing by rememberSaveable { mutableStateOf<Uri?>(null) }
     when (screen) {
         Screen.CAMERA -> CameraScreen(camera, onOpenGallery = { screen = Screen.GALLERY })
         Screen.GALLERY -> GalleryScreen(
             onOpenCamera = { screen = Screen.CAMERA },
+            onEdit = {
+                editing = it.uri
+                screen = Screen.VIDEO_EDITOR
+            },
             extraMenu = mapOf("Engine test" to { screen = Screen.ENGINE_TEST }),
         )
+        Screen.VIDEO_EDITOR -> editing?.let { VideoEditorScreen(it, onClose = { screen = Screen.GALLERY }) }
         Screen.ENGINE_TEST -> {
             BackHandler { screen = Screen.GALLERY }
             EngineLab()
