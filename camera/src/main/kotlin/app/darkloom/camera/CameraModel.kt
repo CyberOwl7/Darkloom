@@ -1,0 +1,404 @@
+package app.darkloom.camera
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.ContentUris
+import android.content.ContentValues
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
+import android.provider.MediaStore.MediaColumns
+import android.util.Size
+import android.view.Surface
+import androidx.camera.core.AspectRatio
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.DynamicRange
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.Preview
+import androidx.camera.core.SurfaceRequest
+import androidx.camera.core.UseCase
+import androidx.camera.core.ZoomState
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.lifecycle.awaitInstance
+import androidx.camera.video.FallbackStrategy
+import androidx.camera.video.MediaStoreOutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.Observer
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+enum class CameraMode { PHOTO, VIDEO }
+
+enum class RecordingState { IDLE, RECORDING, PAUSED }
+
+/** What the open camera offers. Controls it lacks are hidden. */
+data class CameraFeatures(
+    val hasFlash: Boolean = false,
+    val canSwitch: Boolean = false,
+    val exposureSteps: IntRange = 0..0,
+    val stopsPerStep: Float = 0f,
+    val manual: ManualLimits = ManualLimits(),
+    val qualities: List<Quality> = emptyList(),
+)
+
+/** Runs CameraX and holds the camera screen's state. Use it on the main thread. */
+class CameraModel(private val context: Context) {
+    private val resolver = context.contentResolver
+    private val mainExecutor = ContextCompat.getMainExecutor(context)
+
+    var mode by mutableStateOf(CameraMode.PHOTO)
+        private set
+    var facing by mutableStateOf(CameraSelector.LENS_FACING_BACK)
+        private set
+    var quality by mutableStateOf(Quality.FHD)
+        private set
+    var flash by mutableStateOf(ImageCapture.FLASH_MODE_AUTO)
+        private set
+    var torch by mutableStateOf(false)
+        private set
+    var manual by mutableStateOf(ManualSettings())
+        private set
+    var exposureStep by mutableStateOf(0)
+        private set
+
+    var surface by mutableStateOf<SurfaceRequest?>(null)
+        private set
+    var features by mutableStateOf(CameraFeatures())
+        private set
+    var zoom by mutableStateOf<ZoomState?>(null)
+        private set
+    var takingPhoto by mutableStateOf(false)
+        private set
+    var recordingState by mutableStateOf(RecordingState.IDLE)
+        private set
+    var recordedNs by mutableLongStateOf(0L)
+        private set
+    /** Set after each capture so the screen refreshes the small picture that opens the gallery. */
+    var lastSaved by mutableStateOf<Uri?>(null)
+        private set
+    var lastCapture by mutableStateOf<Bitmap?>(null)
+        private set
+    var message by mutableStateOf<String?>(null)
+
+    private var camera: Camera? = null
+    private var preview: Preview? = null
+    private var imageCapture: ImageCapture? = null
+    private var videoCapture: VideoCapture<Recorder>? = null
+    private var recording: Recording? = null
+    private var deviceRotation = Surface.ROTATION_0
+    private var exposureWatcher = ExposureWatcher()
+
+    /** Keeps the camera open until cancelled. Start it again when mode, lens or quality changes. */
+    suspend fun run(owner: LifecycleOwner) {
+        val provider = try {
+            ProcessCameraProvider.awaitInstance(context)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            message = "The camera could not start"
+            return
+        }
+        val zoomObserver = Observer<ZoomState> { zoom = it }
+        try {
+            open(provider, owner)
+            camera?.cameraInfo?.zoomState?.observe(owner, zoomObserver)
+            awaitCancellation()
+        } catch (e: IllegalArgumentException) {
+            message = "This camera cannot be used"
+        } catch (e: IllegalStateException) {
+            message = "The camera could not start"
+        } finally {
+            camera?.cameraInfo?.zoomState?.removeObserver(zoomObserver)
+            recording?.stop()
+            provider.unbindAll()
+            camera = null
+            preview = null
+            imageCapture = null
+            videoCapture = null
+            surface = null
+            zoom = null
+        }
+    }
+
+    private fun open(provider: ProcessCameraProvider, owner: LifecycleOwner) {
+        val hasBack = provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)
+        val hasFront = provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)
+        if (facing == CameraSelector.LENS_FACING_BACK && !hasBack && hasFront) {
+            facing = CameraSelector.LENS_FACING_FRONT
+        }
+        val selector = CameraSelector.Builder().requireLensFacing(facing).build()
+        val info = provider.getCameraInfo(selector)
+        val videoCapabilities = Recorder.getVideoCapabilities(info)
+        val qualities = videoCapabilities.getSupportedQualities(DynamicRange.SDR)
+
+        exposureWatcher = ExposureWatcher()
+        val shape = ResolutionSelector.Builder().setAspectRatioStrategy(
+            if (mode == CameraMode.PHOTO) {
+                AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
+            } else {
+                AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
+            },
+        ).build()
+        val preview = Preview.Builder()
+            .setResolutionSelector(shape)
+            .also(exposureWatcher::attach)
+            .build()
+            .apply { setSurfaceProvider { surface = it } }
+
+        val capture: UseCase = when (mode) {
+            CameraMode.PHOTO -> {
+                val formats = ImageCapture.getImageCaptureCapabilities(info).supportedOutputFormats
+                ImageCapture.Builder()
+                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                    .setResolutionSelector(shape)
+                    .setFlashMode(flash)
+                    .setTargetRotation(deviceRotation)
+                    .apply {
+                        if (ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR in formats) {
+                            setOutputFormat(ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR)
+                        }
+                    }
+                    .build()
+                    .also { imageCapture = it }
+            }
+            CameraMode.VIDEO -> {
+                val recorder = Recorder.Builder()
+                    .setAspectRatio(AspectRatio.RATIO_16_9)
+                    .setQualitySelector(
+                        QualitySelector.from(quality, FallbackStrategy.lowerQualityOrHigherThan(quality)),
+                    )
+                    .build()
+                VideoCapture.withOutput(recorder)
+                    .apply { targetRotation = deviceRotation }
+                    .also { videoCapture = it }
+            }
+        }
+
+        this.preview = preview
+        val camera = provider.bindToLifecycle(owner, selector, preview, capture)
+        this.camera = camera
+        val exposure = camera.cameraInfo.exposureState
+        features = CameraFeatures(
+            hasFlash = camera.cameraInfo.hasFlashUnit(),
+            canSwitch = hasBack && hasFront,
+            exposureSteps = if (exposure.isExposureCompensationSupported) {
+                exposure.exposureCompensationRange.let { it.lower..it.upper }
+            } else {
+                0..0
+            },
+            stopsPerStep = exposure.exposureCompensationStep.toFloat(),
+            manual = manualLimits(camera.cameraInfo),
+            qualities = qualities,
+        )
+        // A new camera starts automatic: another lens has other limits.
+        manual = ManualSettings()
+        exposureStep = 0
+        torch = false
+    }
+
+    private val isBusy get() = recordingState != RecordingState.IDLE || takingPhoto
+
+    fun switchMode(value: CameraMode) {
+        if (!isBusy) mode = value
+    }
+
+    fun switchLens() {
+        if (isBusy) return
+        facing = if (facing == CameraSelector.LENS_FACING_BACK) {
+            CameraSelector.LENS_FACING_FRONT
+        } else {
+            CameraSelector.LENS_FACING_BACK
+        }
+    }
+
+    fun pickQuality(value: Quality) {
+        if (!isBusy) quality = value
+    }
+
+    fun nextFlash() {
+        flash = when (flash) {
+            ImageCapture.FLASH_MODE_AUTO -> ImageCapture.FLASH_MODE_ON
+            ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_OFF
+            else -> ImageCapture.FLASH_MODE_AUTO
+        }
+        imageCapture?.flashMode = flash
+    }
+
+    fun toggleTorch() {
+        torch = !torch
+        camera?.cameraControl?.enableTorch(torch)
+    }
+
+    fun zoomTo(ratio: Float) {
+        camera?.cameraControl?.setZoomRatio(ratio)
+    }
+
+    fun setExposure(step: Int) {
+        exposureStep = step
+        camera?.cameraControl?.setExposureCompensationIndex(step)
+    }
+
+    fun change(settings: ManualSettings) {
+        manual = settings
+        camera?.cameraControl?.applyManual(settings)
+    }
+
+    /** Freezes what automatic exposure is doing now, ready to adjust by hand. */
+    fun startManualExposure() {
+        val start = exposureWatcher.latest ?: ManualSettings.Exposure(iso = 200, shutterNs = 16_666_667)
+        change(manual.copy(exposure = features.manual.clamp(start)))
+    }
+
+    /** The screen may stay upright while the phone turns, so photos and videos follow the phone. */
+    fun rotate(rotation: Int) {
+        deviceRotation = rotation
+        imageCapture?.targetRotation = rotation
+        if (recordingState == RecordingState.IDLE) videoCapture?.targetRotation = rotation
+    }
+
+    fun rotateDisplay(rotation: Int) {
+        preview?.targetRotation = rotation
+    }
+
+    fun takePhoto() {
+        val capture = imageCapture ?: return
+        if (isBusy) return
+        takingPhoto = true
+        val target = ImageCapture.OutputFileOptions.Builder(
+            resolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, newFile("jpg", "image/jpeg"),
+        ).build()
+        capture.takePicture(target, mainExecutor, object : ImageCapture.OnImageSavedCallback {
+            override fun onImageSaved(results: ImageCapture.OutputFileResults) {
+                takingPhoto = false
+                lastSaved = results.savedUri
+            }
+
+            override fun onError(exception: ImageCaptureException) {
+                takingPhoto = false
+                message = "The photo was not saved"
+            }
+        })
+    }
+
+    /** Records without sound if the user has not allowed the microphone. */
+    @SuppressLint("MissingPermission")
+    fun startRecording() {
+        val capture = videoCapture ?: return
+        if (isBusy) return
+        val target = MediaStoreOutputOptions.Builder(resolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+            .setContentValues(newFile("mp4", "video/mp4"))
+            .build()
+        val pending = capture.output.prepareRecording(context, target)
+        if (isAllowed(Manifest.permission.RECORD_AUDIO)) pending.withAudioEnabled()
+        recordedNs = 0
+        recordingState = RecordingState.RECORDING
+        recording = pending.start(mainExecutor, ::onRecordEvent)
+    }
+
+    private fun onRecordEvent(event: VideoRecordEvent) {
+        recordedNs = event.recordingStats.recordedDurationNanos
+        when (event) {
+            is VideoRecordEvent.Pause -> recordingState = RecordingState.PAUSED
+            is VideoRecordEvent.Resume -> recordingState = RecordingState.RECORDING
+            is VideoRecordEvent.Finalize -> {
+                recording = null
+                recordingState = RecordingState.IDLE
+                // Leaving the app or filling the storage ends a recording early but still saves it.
+                val saved = event.outputResults.outputUri.takeIf { it != Uri.EMPTY && event.error in KEPT }
+                if (saved != null) lastSaved = saved
+                message = when {
+                    saved == null -> "The video was not saved"
+                    event.error == VideoRecordEvent.Finalize.ERROR_INSUFFICIENT_STORAGE ->
+                        "Recording stopped because storage is full"
+                    else -> message
+                }
+            }
+        }
+    }
+
+    fun togglePause() {
+        if (recordingState == RecordingState.PAUSED) recording?.resume() else recording?.pause()
+    }
+
+    fun stopRecording() {
+        recording?.stop()
+    }
+
+    fun isAllowed(permission: String) =
+        context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+    /** Shows [uri], or the newest photo or video Darkloom took if there is none yet. */
+    suspend fun loadLastCapture(uri: Uri?) {
+        lastCapture = withContext(Dispatchers.IO) {
+            (uri ?: newestOwnCapture())?.let {
+                try {
+                    resolver.loadThumbnail(it, Size(192, 192), null)
+                } catch (_: IOException) {
+                    null
+                }
+            }
+        }
+    }
+
+    private fun newestOwnCapture(): Uri? {
+        val files = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        val columns = arrayOf(MediaColumns._ID, MediaStore.Files.FileColumns.MEDIA_TYPE)
+        return resolver.query(
+            files, columns, "${MediaColumns.RELATIVE_PATH} = ?", arrayOf("$FOLDER/"),
+            "${MediaColumns.DATE_ADDED} DESC",
+        )?.use {
+            if (!it.moveToFirst()) return@use null
+            val isVideo = it.getInt(1) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
+            ContentUris.withAppendedId(
+                if (isVideo) {
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                } else {
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                },
+                it.getLong(0),
+            )
+        }
+    }
+
+    private fun newFile(extension: String, mimeType: String) = ContentValues().apply {
+        val time = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+        put(MediaColumns.DISPLAY_NAME, "Darkloom_$time.$extension")
+        put(MediaColumns.MIME_TYPE, mimeType)
+        put(MediaColumns.RELATIVE_PATH, FOLDER)
+    }
+
+    private companion object {
+        val FOLDER = "${Environment.DIRECTORY_DCIM}/Darkloom"
+        val KEPT = setOf(
+            VideoRecordEvent.Finalize.ERROR_NONE,
+            VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE,
+            VideoRecordEvent.Finalize.ERROR_INSUFFICIENT_STORAGE,
+            VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED,
+            VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED,
+        )
+    }
+}
