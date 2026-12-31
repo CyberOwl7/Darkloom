@@ -6,15 +6,19 @@ Everything stays on the phone: no account, cloud or analytics.
 ## Modules
 
 - `core`: plain Kotlin, no Android. `Look` (settings), `look.glsl` (GPU), `LookMath` (CPU reference), `TestChart`.
-- `engine`: Android library that runs the look. `PhotoRenderer` (bitmaps, tiled), `LookVideoEffect`
+  Also `Filters` (built in), `Curves` and `Framing` (turn, straighten, crop).
+- `engine`: Android library that runs the look. `PhotoRenderer` (bitmaps, tiled), `PhotoPreview` (follows a slider),
+  `GainMaps` (Ultra HDR), `LookStore` (the user's saved looks), `LookVideoEffect`
   (Media3 playback and export), `LookCameraEffect` (CameraX preview), `PathCheck` (compares all three).
 - `camera`: `CameraModel` runs CameraX and holds the screen's state. `ManualControls` is the only file using Camera2.
   It has no looks yet, so preview and saved photo match.
 - `gallery`: `MediaLibrary` reads MediaStore, `GalleryViewModel` joins it with the user's albums (Room, ids only),
   `Place` says what a grid shows. Thumbnails come from Android's own cache.
+- `photo-editor`: `Edit` is everything done to one photo. `EditorModel` holds the screen's state and undo `History`.
+  `PhotoFiles` opens, saves and remembers the `Edit` behind each saved copy (`files/photo-edits`, by MediaStore id).
 - `app`: `MainActivity` joins the parts. The stage 1 test screen is under Gallery > More > Engine test.
 
-Put each new part in its own module (next: `photo-editor`, `video-editor`), depending on
+Put each new part in its own module (next: `video-editor`), depending on
 `engine` and never on each other. `app` joins them.
 
 ## Rules
@@ -23,7 +27,11 @@ Put each new part in its own module (next: `photo-editor`, `video-editor`), depe
 - Change `look.glsl` and `LookMath.kt` together. New settings go in `Look`, and in `Look.TEST` so the tests cover them.
 - Edits are stored as settings, never as pixels. Never overwrite an original; save a copy.
 - SDR colour reaches the shader sRGB-encoded. Media3 supplies HDR as linear BT.2020 (`uLinearHdr`), which has no test yet.
-- A photo's Ultra HDR gain map must survive every edit. Today it is copied unchanged.
+- A photo's Ultra HDR gain map must survive every edit. Crops move it, drawings cover it (`drawOnGainmap`), and
+  looks that remove colour remove its colour. Other look settings leave it alone.
+- A look runs its `filter` first and then its own settings. New fields in `Look` and `Edit` need defaults, because
+  both are saved as JSON.
+- Marks are stored in places on the original photo, so they stay put when it is cropped later.
 - The activity handles its own configuration changes, so turning the phone never stops a recording.
 - Favourites and trash are Android's own, so other apps see them. Android asks the user unless they allow "manage media".
 - `EglSession` never terminates the EGL display, because Media3 shares it.
@@ -32,8 +40,8 @@ Put each new part in its own module (next: `photo-editor`, `video-editor`), depe
 
 ## Build and test
 
-    ./gradlew :core:test :camera:testDebugUnitTest :gallery:testDebugUnitTest :app:assembleDebug
-    ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest    # needs a phone or emulator
+    ./gradlew :core:test :camera:testDebugUnitTest :gallery:testDebugUnitTest :photo-editor:testDebugUnitTest :app:assembleDebug
+    ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :photo-editor:connectedDebugAndroidTest    # needs a phone or emulator
 
 `tools/scroll_test.py` fills an emulator with 10,000 photos and measures the gallery grid.
 `tools/check_shader.py` checks the shader without an Android SDK; its header says how to run it.

@@ -23,7 +23,7 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew :core:test :camera:testDebugUnitTest :gallery:testDebugUnitTest :engine:lintDebug :camera:lintDebug :gallery:lintDebug :app:lintDebug :app:assembleDebug
+      - run: ./gradlew :core:test :camera:testDebugUnitTest :gallery:testDebugUnitTest :photo-editor:testDebugUnitTest :engine:lintDebug :camera:lintDebug :gallery:lintDebug :photo-editor:lintDebug :app:lintDebug :app:assembleDebug
       - name: Compare the shader with the CPU reference
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri
@@ -55,7 +55,7 @@ jobs:
           api-level: 34
           arch: x86_64
           target: google_apis
-          script: ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest
+          script: ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :photo-editor:connectedDebugAndroidTest
       - uses: actions/upload-artifact@v4
         if: always()
         with:

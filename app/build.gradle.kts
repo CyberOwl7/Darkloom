@@ -34,6 +34,7 @@ dependencies {
     implementation(project(":engine"))
     implementation(project(":camera"))
     implementation(project(":gallery"))
+    implementation(project(":photo-editor"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.material3)

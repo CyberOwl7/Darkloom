@@ -2,6 +2,7 @@ package app.darkloom.engine
 
 import android.opengl.GLES11Ext
 import android.opengl.GLES30
+import app.darkloom.core.Curves
 import app.darkloom.core.LookShader
 import app.darkloom.core.LookUniforms
 import java.nio.ByteBuffer
@@ -20,10 +21,15 @@ internal class LookProgram(input: LookShader.Input) {
     private val position = GLES30.glGetAttribLocation(program, "aPosition")
     private val texMatrix = uniform("uTexMatrix")
     private val texture = uniform("uTexture")
+    private val stages = uniform("uStages")
     private val gain = uniform("uGain")
     private val contrast = uniform("uContrast")
     private val saturation = uniform("uSaturation")
     private val strength = uniform("uStrength")
+    private val highlights = uniform("uHighlights")
+    private val shadows = uniform("uShadows")
+    private val vibrance = uniform("uVibrance")
+    private val curve = uniform("uCurve")
     private val linearHdr = uniform("uLinearHdr")
 
     fun draw(textureId: Int, matrix: FloatArray, look: LookUniforms, isLinearHdr: Boolean = false) {
@@ -33,10 +39,18 @@ internal class LookProgram(input: LookShader.Input) {
         GLES30.glBindTexture(target, textureId)
         GLES30.glUniform1i(texture, 0)
         GLES30.glUniformMatrix4fv(texMatrix, 1, false, matrix, 0)
-        GLES30.glUniform3f(gain, look.gainR, look.gainG, look.gainB)
-        GLES30.glUniform1f(contrast, look.contrast)
-        GLES30.glUniform1f(saturation, look.saturation)
-        GLES30.glUniform1f(strength, look.strength)
+        GLES30.glUniform1i(stages, look.stages.size)
+        look.stages.forEachIndexed { i, stage ->
+            // The places of an array's items follow each other.
+            GLES30.glUniform3f(gain + i, stage.gainR, stage.gainG, stage.gainB)
+            GLES30.glUniform1f(contrast + i, stage.contrast)
+            GLES30.glUniform1f(saturation + i, stage.saturation)
+            GLES30.glUniform1f(strength + i, stage.strength)
+            GLES30.glUniform1f(highlights + i, stage.highlights)
+            GLES30.glUniform1f(shadows + i, stage.shadows)
+            GLES30.glUniform1f(vibrance + i, stage.vibrance)
+            GLES30.glUniform3fv(curve + i * Curves.STEPS, Curves.STEPS, stage.curve, 0)
+        }
         GLES30.glUniform1i(linearHdr, if (isLinearHdr) 1 else 0)
 
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)

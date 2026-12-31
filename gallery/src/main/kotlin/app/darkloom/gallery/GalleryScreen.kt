@@ -71,9 +71,9 @@ private fun access(context: Context): Access {
     }
 }
 
-/** [extraMenu] adds the app's own entries to the menu, by name. */
+/** [onEdit] opens the editor for one item. [extraMenu] adds the app's own entries to the menu, by name. */
 @Composable
-fun GalleryScreen(onOpenCamera: () -> Unit, extraMenu: Map<String, () -> Unit> = emptyMap()) {
+fun GalleryScreen(onOpenCamera: () -> Unit, onEdit: (MediaItem) -> Unit, extraMenu: Map<String, () -> Unit> = emptyMap()) {
     val context = LocalContext.current
     val model = viewModel<GalleryViewModel>()
     var access by remember { mutableStateOf(access(context)) }
@@ -107,6 +107,7 @@ fun GalleryScreen(onOpenCamera: () -> Unit, extraMenu: Map<String, () -> Unit> =
             model,
             onChooseMore = { permissions.launch(PERMISSIONS) }.takeIf { access == Access.CHOSEN_ONLY },
             onOpenCamera,
+            onEdit,
             extraMenu,
         )
     }
@@ -147,6 +148,7 @@ private fun Browser(
     model: GalleryViewModel,
     onChooseMore: (() -> Unit)?,
     onOpenCamera: () -> Unit,
+    onEdit: (MediaItem) -> Unit,
     extraMenu: Map<String, () -> Unit>,
 ) {
     val library by model.library.collectAsStateWithLifecycle()
@@ -206,7 +208,7 @@ private fun Browser(
             }
         }
         model.viewing?.let { id ->
-            Viewer(model, place, items, current, startId = id, onClose = { model.viewing = null })
+            Viewer(model, place, items, current, startId = id, onEdit, onClose = { model.viewing = null })
         }
     }
 }
@@ -325,6 +327,7 @@ internal fun ItemActions(
     place: Place,
     items: List<MediaItem>,
     library: Library?,
+    onEdit: ((MediaItem) -> Unit)? = null,
     onDone: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -334,6 +337,10 @@ internal fun ItemActions(
         BarButton(R.drawable.gallery_restore, "Restore", some) { model.restore(items, onDone) }
         BarButton(R.drawable.gallery_delete, "Delete for good", some) { model.deleteForGood(items, onDone) }
         return
+    }
+    val single = items.singleOrNull()
+    if (onEdit != null && single != null && single.canEdit) {
+        BarButton(R.drawable.gallery_edit, "Edit") { onEdit(single) }
     }
     val favourite = some && items.all { it.isFavourite }
     BarButton(
@@ -365,6 +372,9 @@ internal fun ItemActions(
         )
     }
 }
+
+/** Editing would keep only the first picture of an animation. There is no video editor yet. */
+private val MediaItem.canEdit get() = !isVideo && mimeType != "image/gif"
 
 /** Android passes shared items in one message, which has a size limit. */
 private const val SHARE_LIMIT = 500

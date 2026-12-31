@@ -3,10 +3,14 @@ package app.darkloom.engine
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Gainmap
+import android.graphics.Paint
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.darkloom.core.Framing
 import app.darkloom.core.Look
+import app.darkloom.core.TestChart
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -31,6 +35,49 @@ class PathCheckTest {
         photo.eraseColor(Color.GRAY)
         photo.gainmap = Gainmap(Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888))
         assertNotNull(PhotoRenderer().render(photo, Look.TEST).gainmap)
+    }
+
+    /** Turns, mirrors and crops in one go, across tile joins, and compares every pixel. */
+    @Test fun framingMovesEveryPixelExactly() {
+        val w = 50
+        val h = 40
+        val pixels = IntArray(w * h) { Color.rgb(it % w * 5, it / w * 6, (it * 7) % 256) }
+        val source = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+        source.gainmap = Gainmap(Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888))
+        // Mirrored after a turn, a pixel's column and row swap places. The crop drops the top fifth.
+        val framing = Framing(turns = 1, flip = true, left = 0f, top = 0.2f, right = 0.5f, bottom = 1f)
+        val result = PhotoRenderer(tileSize = 16).render(source, Look.NEUTRAL, framing)
+        assertEquals(20 to 40, result.width to result.height)
+        val gain = checkNotNull(result.gainmap).gainmapContents
+        assertEquals(20 to 40, gain.width to gain.height)
+        for (y in 0 until 40) for (x in 0 until 20) {
+            val expected = pixels[x * w + (y + 10)]
+            assertTrue("$x, $y", TestChart.difference(expected, result.getPixel(x, y)) <= 1)
+            assertTrue("gain $x, $y", TestChart.difference(expected, gain.getPixel(x, y)) <= 1)
+        }
+    }
+
+    @Test fun previewMatchesTheSavedPhoto() {
+        val chart = Bitmap.createBitmap(TestChart.pixels(), TestChart.WIDTH, TestChart.HEIGHT, Bitmap.Config.ARGB_8888)
+        val preview = PhotoPreview().use { it.render(chart, Look.TEST) }
+        assertTrue(preview.sameAs(PhotoRenderer().render(chart, Look.TEST)))
+    }
+
+    @Test fun drawingOnAnUltraHdrPhotoStopsTheGlowThere() {
+        val photo = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+        val contents = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+        photo.gainmap = Gainmap(contents).apply {
+            setRatioMin(0.5f, 0.5f, 0.5f)
+            setRatioMax(8f, 8f, 8f)
+        }
+        photo.drawOnGainmap { canvas, colour ->
+            canvas.drawRect(0f, 0f, 32f, 32f, Paint().apply { color = colour })
+        }
+        val result = checkNotNull(photo.gainmap)
+        // Half to eight times is four doublings, and "no change" is one doubling up.
+        assertEquals(64, Color.red(result.gainmapContents.getPixel(4, 4)))
+        assertEquals(255, Color.red(result.gainmapContents.getPixel(12, 12)))
+        assertEquals(8f, result.ratioMax[0])
     }
 
     private fun expect(path: String, error: Int, limit: Int) {
