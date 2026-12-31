@@ -16,8 +16,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.launch
 import java.util.ArrayDeque
 
@@ -50,10 +50,10 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun items(): Flow<Pair<List<MediaItem>, List<MediaItem>>> = access.flatMapLatest {
-        media.changes().map {
-            // Saving one photo sends several changes. Waiting a moment reads the list once for all.
+        media.changes().transform {
+            emit(media.load(trashed = false) to media.load(trashed = true))
+            // Saving one photo sends several changes. Those that arrive during this wait share the next read.
             delay(200)
-            media.load(trashed = false) to media.load(trashed = true)
         }
     }.flowOn(Dispatchers.IO)
 

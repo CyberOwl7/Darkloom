@@ -16,6 +16,7 @@ import android.view.Surface
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.CameraState
 import androidx.camera.core.DynamicRange
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
@@ -102,7 +103,12 @@ class CameraModel(private val context: Context) {
         private set
     var lastCapture by mutableStateOf<Bitmap?>(null)
         private set
+    /** Something that just happened. The screen clears it after a moment. */
     var message by mutableStateOf<String?>(null)
+
+    /** Why there is no picture. It stays until the camera works again. */
+    var problem by mutableStateOf<String?>(null)
+        private set
 
     private var camera: Camera? = null
     private var preview: Preview? = null
@@ -123,9 +129,11 @@ class CameraModel(private val context: Context) {
             return
         }
         val zoomObserver = Observer<ZoomState> { zoom = it }
+        val stateObserver = Observer<CameraState> { problem = it.error?.let(::explain) }
         try {
             open(provider, owner)
             camera?.cameraInfo?.zoomState?.observe(owner, zoomObserver)
+            camera?.cameraInfo?.cameraState?.observe(owner, stateObserver)
             awaitCancellation()
         } catch (e: CancellationException) {
             // Switching mode or lens ends up here. It is an IllegalStateException too, but not a failure.
@@ -136,6 +144,8 @@ class CameraModel(private val context: Context) {
             message = "The camera could not start"
         } finally {
             camera?.cameraInfo?.zoomState?.removeObserver(zoomObserver)
+            camera?.cameraInfo?.cameraState?.removeObserver(stateObserver)
+            problem = null
             recording?.stop()
             provider.unbindAll()
             camera = null
@@ -145,6 +155,13 @@ class CameraModel(private val context: Context) {
             surface = null
             zoom = null
         }
+    }
+
+    private fun explain(error: CameraState.StateError): String = when (error.code) {
+        CameraState.ERROR_CAMERA_IN_USE, CameraState.ERROR_MAX_CAMERAS_IN_USE -> "Another app is using the camera"
+        CameraState.ERROR_CAMERA_DISABLED -> "The camera is turned off on this phone"
+        CameraState.ERROR_DO_NOT_DISTURB_MODE_ENABLED -> "Turn off Do Not Disturb to use the camera"
+        else -> "The camera stopped working"
     }
 
     private fun open(provider: ProcessCameraProvider, owner: LifecycleOwner) {
@@ -247,7 +264,12 @@ class CameraModel(private val context: Context) {
             ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_OFF
             else -> ImageCapture.FLASH_MODE_AUTO
         }
-        imageCapture?.flashMode = flash
+        updateFlash()
+    }
+
+    /** Flash depends on automatic exposure, so manual exposure turns it off without forgetting the choice. */
+    private fun updateFlash() {
+        imageCapture?.flashMode = if (manual.exposure == null) flash else ImageCapture.FLASH_MODE_OFF
     }
 
     fun toggleTorch() {
@@ -265,7 +287,10 @@ class CameraModel(private val context: Context) {
     }
 
     fun change(settings: ManualSettings) {
+        // An earlier tap to focus would otherwise keep hold of the lens.
+        if (settings.focus != null && manual.focus == null) camera?.cameraControl?.cancelFocusAndMetering()
         manual = settings
+        updateFlash()
         camera?.cameraControl?.applyManual(settings, exposureWatcher)
     }
 
@@ -353,10 +378,10 @@ class CameraModel(private val context: Context) {
     fun isAllowed(permission: String) =
         context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
-    /** Shows [uri], or the newest photo or video Darkloom took if there is none yet. */
-    suspend fun loadLastCapture(uri: Uri?) {
+    /** Always asks for the newest one, because the last photo taken may since have been trashed. */
+    suspend fun loadLastCapture() {
         lastCapture = withContext(Dispatchers.IO) {
-            (uri ?: newestOwnCapture())?.let {
+            newestOwnCapture()?.let {
                 try {
                     resolver.loadThumbnail(it, Size(192, 192), null)
                 } catch (_: IOException) {
@@ -371,7 +396,7 @@ class CameraModel(private val context: Context) {
         val columns = arrayOf(MediaColumns._ID, MediaStore.Files.FileColumns.MEDIA_TYPE)
         return resolver.query(
             files, columns, "${MediaColumns.RELATIVE_PATH} = ?", arrayOf("$FOLDER/"),
-            "${MediaColumns.DATE_ADDED} DESC",
+            "${MediaColumns.DATE_ADDED} DESC, ${MediaColumns._ID} DESC",
         )?.use {
             if (!it.moveToFirst()) return@use null
             val isVideo = it.getInt(1) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO

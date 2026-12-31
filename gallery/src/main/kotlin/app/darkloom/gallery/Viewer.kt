@@ -49,6 +49,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 
 /** Shows one photo or video at a time, full screen, with the rest of [items] a swipe away. */
@@ -168,7 +169,8 @@ private fun PhotoPage(item: MediaItem, pictures: ImageLoader, active: Boolean, o
                     ImageRequest.Builder(context)
                         .data(item.uri)
                         .size(ZOOMED_PIXELS)
-                        .memoryCacheKey("zoomed:${item.uri}:${item.modifiedS}")
+                        // Keeping a picture this large would push the grid's thumbnails out of memory.
+                        .memoryCachePolicy(CachePolicy.DISABLED)
                         .build()
                 },
                 contentDescription = null,

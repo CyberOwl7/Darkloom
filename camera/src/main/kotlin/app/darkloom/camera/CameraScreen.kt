@@ -139,11 +139,18 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
     val recording = model.recordingState != RecordingState.IDLE
 
     LaunchedEffect(owner, model.mode, model.facing, model.quality) { model.run(owner) }
-    LaunchedEffect(model.lastSaved) { model.loadLastCapture(model.lastSaved) }
+    LaunchedEffect(model.lastSaved) { model.loadLastCapture() }
     LaunchedEffect(model.message) {
         if (model.message != null) {
             delay(4_000)
             model.message = null
+        }
+    }
+    // A countdown must not go off after the user has left the app.
+    LifecycleResumeEffect(model) {
+        onPauseOrDispose {
+            countdownJob?.cancel()
+            countdown = 0
         }
     }
     KeepUpright()
@@ -172,7 +179,7 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
             if (recording) RecordingTime(model)
             RoundButton(R.drawable.camera_tune, "Camera controls") { showPanel = !showPanel }
         }
-        model.message?.let { Notice(it) }
+        (model.problem ?: model.message)?.let { Notice(it) }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             if (countdown > 0) Text("$countdown", fontSize = 96.sp, color = Color.White)
         }

@@ -69,13 +69,14 @@ sealed interface GridEntry {
     data class Photo(val item: MediaItem) : GridEntry
 }
 
-/** Puts a title before each month. [items] must be sorted by date. */
+/** Puts a title before each month. [items] must be newest first. */
 fun withMonths(items: List<MediaItem>, zone: ZoneId): List<GridEntry> = buildList(items.size + 64) {
-    var current: YearMonth? = null
+    // Working out a month is slow, so it is done once per month and not once per photo.
+    var monthStartMs = Long.MAX_VALUE
     for (item in items) {
-        val month = YearMonth.from(Instant.ofEpochMilli(item.takenMs).atZone(zone))
-        if (month != current) {
-            current = month
+        if (item.takenMs < monthStartMs) {
+            val month = YearMonth.from(Instant.ofEpochMilli(item.takenMs).atZone(zone))
+            monthStartMs = month.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
             add(GridEntry.Month(month))
         }
         add(GridEntry.Photo(item))

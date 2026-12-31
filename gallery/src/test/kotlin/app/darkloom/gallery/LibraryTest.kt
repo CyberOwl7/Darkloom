@@ -39,6 +39,19 @@ class LibraryTest {
         assertEquals(GridEntry.Month(YearMonth.of(2027, 1)), first)
     }
 
+    /** The first moment of a month belongs to it, and the moment before does not. */
+    @Test fun monthsSplitAtMidnight() {
+        val zone = ZoneId.of("America/New_York")
+        val photos = listOf(item(2, "2026-12-01T05:00:00Z"), item(1, "2026-12-01T04:59:59Z"))
+        assertEquals(
+            listOf(
+                GridEntry.Month(YearMonth.of(2026, 12)), GridEntry.Photo(photos[0]),
+                GridEntry.Month(YearMonth.of(2026, 11)), GridEntry.Photo(photos[1]),
+            ),
+            withMonths(photos, zone),
+        )
+    }
+
     @Test fun scrollerFindsTheMonthAboveAPhoto() {
         val entries = withMonths(library.items, ZoneOffset.UTC)
         assertEquals(YearMonth.of(2026, 12), monthAt(entries, 2))

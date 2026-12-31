@@ -151,15 +151,17 @@ private fun Browser(
 ) {
     val library by model.library.collectAsStateWithLifecycle()
     val place = model.place
-    var selection by remember(place) { mutableStateOf(emptySet<Long>()) }
+    var picked by remember(place) { mutableStateOf(emptySet<Long>()) }
     val grids = rememberSaveableStateHolder()
     val current = library
     val items = remember(current, place) { current?.itemsIn(place).orEmpty() }
-    val selected = remember(items, selection) { items.filter { it.id in selection } }
+    // A picked photo can disappear, for example when another app deletes it.
+    val selected = remember(items, picked) { if (picked.isEmpty()) emptyList() else items.filter { it.id in picked } }
+    val selection = remember(selected) { selected.mapTo(HashSet()) { it.id } }
 
     BackHandler {
         when {
-            selection.isNotEmpty() -> selection = emptySet()
+            selection.isNotEmpty() -> picked = emptySet()
             place != Place.All -> model.place = Place.All
             model.showAlbums -> model.showAlbums = false
             else -> onOpenCamera()
@@ -171,7 +173,7 @@ private fun Browser(
         val covered = if (model.viewing != null) Modifier.clearAndSetSemantics { } else Modifier
         Column(Modifier.fillMaxSize().safeDrawingPadding().then(covered)) {
             if (selection.isNotEmpty()) {
-                SelectionBar(model, place, selected, current) { selection = emptySet() }
+                SelectionBar(model, place, selected, current) { picked = emptySet() }
             } else {
                 TitleBar(model, place, current, items, onChooseMore, onOpenCamera, extraMenu)
             }
@@ -197,7 +199,7 @@ private fun Browser(
                         MediaGrid(
                             items, model.pictures, selection,
                             onOpen = { model.viewing = it.id },
-                            onToggle = { selection = if (it.id in selection) selection - it.id else selection + it.id },
+                            onToggle = { picked = if (it.id in picked) picked - it.id else picked + it.id },
                         )
                     }
                 }

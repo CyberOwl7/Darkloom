@@ -7,6 +7,7 @@ it and prints Android's own frame statistics. Needs Python 3 with Pillow, and ad
     python tools/scroll_test.py --fill      # first run on a device: adds the photos
     python tools/scroll_test.py             # measure again
     python tools/scroll_test.py --clean     # remove the photos
+    python tools/scroll_test.py --any-library    # use the photos already on a phone and add none
 
 Only files in DCIM/ScrollTest are added or removed.
 """
@@ -88,9 +89,9 @@ def tap(description):
     sys.exit(f"'{description}' is not on the screen")
 
 
-def measure():
+def measure(any_library):
     listed = count()
-    if listed < COUNT:
+    if listed < COUNT and not any_library:
         sys.exit(f"Only {listed} of {COUNT} photos are on the device. Run with --fill first.")
     for permission in ("CAMERA", "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO"):
         adb("shell", "pm", "grant", PACKAGE, f"android.permission.{permission}")
@@ -119,10 +120,11 @@ def measure():
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 parser.add_argument("--fill", action="store_true")
 parser.add_argument("--clean", action="store_true")
+parser.add_argument("--any-library", action="store_true")
 options = parser.parse_args()
 if options.clean:
     clean()
 else:
     if options.fill:
         fill()
-    measure()
+    measure(options.any_library)
