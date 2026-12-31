@@ -65,6 +65,7 @@ data class CameraFeatures(
     val stopsPerStep: Float = 0f,
     val manual: ManualLimits = ManualLimits(),
     val qualities: List<Quality> = emptyList(),
+    val hasRaw: Boolean = false,
 )
 
 /** Runs CameraX and holds the camera screen's state. Use it on the main thread. */
@@ -81,6 +82,9 @@ class CameraModel(private val context: Context) {
     var flash by mutableStateOf(ImageCapture.FLASH_MODE_AUTO)
         private set
     var torch by mutableStateOf(false)
+        private set
+    /** Saves the sensor's own data (DNG) beside each JPEG. The JPEG is then an ordinary one, not Ultra HDR. */
+    var raw by mutableStateOf(false)
         private set
     var manual by mutableStateOf(ManualSettings())
         private set
@@ -116,10 +120,12 @@ class CameraModel(private val context: Context) {
     private var imageCapture: ImageCapture? = null
     private var videoCapture: VideoCapture<Recorder>? = null
     private var recording: Recording? = null
+    /** Whether the open camera is set up for RAW, which it may lack even if [raw] is on. */
+    private var savesRaw = false
     private var deviceRotation = Surface.ROTATION_0
     private var exposureWatcher = ExposureWatcher()
 
-    /** Keeps the camera open until cancelled. Start it again when mode, lens or quality changes. */
+    /** Keeps the camera open until cancelled. Start it again when mode, lens, quality or raw changes. */
     suspend fun run(owner: LifecycleOwner) {
         val provider = try {
             ProcessCameraProvider.awaitInstance(context)
@@ -140,7 +146,9 @@ class CameraModel(private val context: Context) {
             // Switching mode or lens ends up here. It is an IllegalStateException too, but not a failure.
             throw e
         } catch (e: IllegalArgumentException) {
-            message = "This camera cannot be used"
+            // Some phones offer RAW but cannot run it beside the preview. Turning it off opens the camera again.
+            message = if (savesRaw) "This camera cannot save RAW" else "This camera cannot be used"
+            if (savesRaw) raw = false
         } catch (e: IllegalStateException) {
             message = "The camera could not start"
         } finally {
@@ -153,6 +161,7 @@ class CameraModel(private val context: Context) {
             preview = null
             imageCapture = null
             videoCapture = null
+            savesRaw = false
             surface = null
             zoom = null
         }
@@ -176,6 +185,10 @@ class CameraModel(private val context: Context) {
         val videoCapabilities = Recorder.getVideoCapabilities(info)
         val qualities = videoCapabilities.getSupportedQualities(DynamicRange.SDR)
 
+        val formats = ImageCapture.getImageCaptureCapabilities(info).supportedOutputFormats
+        val hasRaw = ImageCapture.OUTPUT_FORMAT_RAW_JPEG in formats
+        savesRaw = raw && hasRaw && mode == CameraMode.PHOTO
+
         exposureWatcher = ExposureWatcher()
         val shape = ResolutionSelector.Builder().setAspectRatioStrategy(
             if (mode == CameraMode.PHOTO) {
@@ -191,14 +204,15 @@ class CameraModel(private val context: Context) {
 
         val capture: UseCase = when (mode) {
             CameraMode.PHOTO -> {
-                val formats = ImageCapture.getImageCaptureCapabilities(info).supportedOutputFormats
                 ImageCapture.Builder()
                     .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
                     .setResolutionSelector(shape)
                     .setFlashMode(flash)
                     .setTargetRotation(deviceRotation)
                     .apply {
-                        if (ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR in formats) {
+                        if (savesRaw) {
+                            setOutputFormat(ImageCapture.OUTPUT_FORMAT_RAW_JPEG)
+                        } else if (ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR in formats) {
                             setOutputFormat(ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR)
                         }
                     }
@@ -235,6 +249,7 @@ class CameraModel(private val context: Context) {
             stopsPerStep = exposure.exposureCompensationStep.toFloat(),
             manual = manualLimits(camera.cameraInfo),
             qualities = qualities,
+            hasRaw = hasRaw,
         )
         // A new camera starts automatic: another lens has other limits.
         change(ManualSettings())
@@ -259,6 +274,10 @@ class CameraModel(private val context: Context) {
 
     fun pickQuality(value: Quality) {
         if (!isBusy) quality = value
+    }
+
+    fun saveRaw(value: Boolean) {
+        if (!isBusy) raw = value
     }
 
     fun nextFlash() {
@@ -318,20 +337,30 @@ class CameraModel(private val context: Context) {
         val capture = imageCapture ?: return
         if (isBusy) return
         takingPhoto = true
-        val target = ImageCapture.OutputFileOptions.Builder(
-            resolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, newFile("jpg", "image/jpeg"),
-        ).build()
-        capture.takePicture(target, mainExecutor, object : ImageCapture.OnImageSavedCallback {
+        val name = newName()
+        val images = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        fun target(extension: String, mimeType: String) =
+            ImageCapture.OutputFileOptions.Builder(resolver, images, newFile(name, extension, mimeType)).build()
+        val saved = object : ImageCapture.OnImageSavedCallback {
+            // CameraX reports the RAW file and the JPEG one by one.
+            private var left = if (savesRaw) 2 else 1
+
             override fun onImageSaved(results: ImageCapture.OutputFileResults) {
-                takingPhoto = false
+                if (--left == 0) takingPhoto = false
                 lastSaved = results.savedUri
             }
 
             override fun onError(exception: ImageCaptureException) {
                 takingPhoto = false
-                message = "The photo was not saved"
+                message = if (savesRaw && left == 1) "Only one of the two files was saved" else "The photo was not saved"
             }
-        })
+        }
+        val jpeg = target("jpg", "image/jpeg")
+        if (savesRaw) {
+            capture.takePicture(target("dng", "image/x-adobe-dng"), jpeg, mainExecutor, saved)
+        } else {
+            capture.takePicture(jpeg, mainExecutor, saved)
+        }
     }
 
     /** Records without sound if the user has not allowed the microphone. */
@@ -340,7 +369,7 @@ class CameraModel(private val context: Context) {
         val capture = videoCapture ?: return
         if (isBusy) return
         val target = MediaStoreOutputOptions.Builder(resolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
-            .setContentValues(newFile("mp4", "video/mp4"))
+            .setContentValues(newFile(newName(), "mp4", "video/mp4"))
             .build()
         val pending = capture.output.prepareRecording(context, target)
         if (isAllowed(Manifest.permission.RECORD_AUDIO)) pending.withAudioEnabled()
@@ -414,9 +443,10 @@ class CameraModel(private val context: Context) {
         }
     }
 
-    private fun newFile(extension: String, mimeType: String) = ContentValues().apply {
-        val time = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
-        put(MediaColumns.DISPLAY_NAME, "Darkloom_$time.$extension")
+    private fun newName() = "Darkloom_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+
+    private fun newFile(name: String, extension: String, mimeType: String) = ContentValues().apply {
+        put(MediaColumns.DISPLAY_NAME, "$name.$extension")
         put(MediaColumns.MIME_TYPE, mimeType)
         put(MediaColumns.RELATIVE_PATH, FOLDER)
     }

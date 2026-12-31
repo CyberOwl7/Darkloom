@@ -15,7 +15,10 @@ data class MediaItem(
     val folderName: String,
     val isFavourite: Boolean,
     val mimeType: String,
-)
+) {
+    /** The camera saves these beside a JPEG with the same name. */
+    val isRaw get() = mimeType == "image/x-adobe-dng"
+}
 
 /**
  * When a photo was taken, or the closest thing Android knows. Missing dates are 0. Downloads often have no
