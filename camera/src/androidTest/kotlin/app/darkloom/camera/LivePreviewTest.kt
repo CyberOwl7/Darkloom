@@ -81,7 +81,10 @@ class LivePreviewTest {
         for (style in PhotoStyle.entries) {
             onMain { model.pickStyle(style) }
             instrumentation.waitForIdleSync()
-            waitFor("$style does not show") { model.zoom != null && brightestOnScreen() > 60 }
+            // The last style's picture stays for a moment, so wait for the one that belongs to this style.
+            waitFor("$style does not show") {
+                (model.live != null) == (style == PhotoStyle.ENHANCED) && model.zoom != null && brightestOnScreen() > 60
+            }
             assertTrue("$style starts zoomed", checkNotNull(model.zoom).zoomRatio < 1.05f)
             pinchOpen()
             waitFor("$style did not zoom") { (model.zoom?.zoomRatio ?: 0f) > 1.3f }
