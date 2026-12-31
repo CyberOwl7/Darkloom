@@ -138,9 +138,10 @@ private fun Cell(
             modifier = Modifier.fillMaxSize().padding(if (isSelected) 10.dp else 0.dp),
             contentScale = ContentScale.Crop,
         )
-        if (item.isVideo) {
+        val note = if (item.isVideo) length(item.durationMs) else if (item.isRaw) "RAW" else null
+        if (note != null) {
             Text(
-                length(item.durationMs),
+                note,
                 Modifier.align(Alignment.BottomEnd).padding(4.dp)
                     .background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp),
                 color = Color.White,
@@ -164,7 +165,7 @@ private fun Cell(
 
 internal fun describe(item: MediaItem): String {
     val date = DAY.format(Instant.ofEpochMilli(item.takenMs).atZone(ZoneId.systemDefault()))
-    return "${if (item.isVideo) "Video" else "Photo"}, $date"
+    return "${if (item.isVideo) "Video" else if (item.isRaw) "RAW photo" else "Photo"}, $date"
 }
 
 internal fun length(ms: Long): String {

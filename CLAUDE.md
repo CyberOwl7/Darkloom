@@ -16,6 +16,8 @@ Everything stays on the phone: no account, cloud or analytics.
   `Place` says what a grid shows. Thumbnails come from Android's own cache.
 - `photo-editor`: `Edit` is everything done to one photo. `EditorModel` holds the screen's state and undo `History`.
   `PhotoFiles` opens, saves and remembers the `Edit` behind each saved copy (`files/photo-edits`, by MediaStore id).
+- `search`: `PhotoIndex` reads labels and writing in photos with ML Kit's bundled models, into its own database. Off until
+  the user turns it on. `gallery` reaches it through its own `PhotoSearch` interface, which `app` fills in.
 - `updater`: `UpdateModel` checks GitHub Releases, downloads and installs. The only part that uses the internet.
 - `app`: `MainActivity` joins the parts. The stage 1 test screen is under Gallery > More > Engine test.
 
@@ -38,13 +40,15 @@ Put each new part in its own module (next: `video-editor`), depending on
 - Favourites and trash are Android's own, so other apps see them. Android asks the user unless they allow "manage media".
 - Checking for updates sends nothing about the user or phone. Nothing else in the app may use the internet.
 - `EglSession` never terminates the EGL display, because Media3 shares it.
+- ML Kit's usage reports are cut off in `search`'s manifest. Check that before adding any other Google library.
+- RAW photos are saved as DNG beside a JPEG of the same name. That JPEG is not Ultra HDR, because CameraX cannot do both.
 - Versions live in `gradle/libs.versions.toml`. Stable releases only.
 - Media3's `CompositionPlayer` is experimental, so the video editor starts with one video track.
 
 ## Build and test
 
     python tools/build.py    # unit tests, lint and debug app; --install puts it on a phone. CI runs this too
-    ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :photo-editor:connectedDebugAndroidTest    # needs a phone or emulator
+    ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :photo-editor:connectedDebugAndroidTest :search:connectedDebugAndroidTest    # needs a phone or emulator
 
 `tools/publish.py` signs a build and publishes it to GitHub Releases. Only run it without `--dry-run` when the user asks.
 The version is the release tag; it is not stored in the code. Only published builds know the update address.
