@@ -15,6 +15,14 @@ android {
         versionCode = 1
         versionName = "0.1.0"
     }
+    buildTypes {
+        // Release speed with a debug signature, for measuring on a phone. See tools/scroll_test.py.
+        create("benchmark") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
+        }
+    }
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -24,6 +32,8 @@ android {
 
 dependencies {
     implementation(project(":engine"))
+    implementation(project(":camera"))
+    implementation(project(":gallery"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.material3)
