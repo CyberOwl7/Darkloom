@@ -50,6 +50,8 @@ class FramingTest {
             val width = (start.right - start.left) * start.zoomedFrame().first
             assertAt(width - x, y, start.flipped().map(50f, 60f))
         }
+        // A level photo stays at 0 degrees, not -0, which the screen would show.
+        assertEquals(Framing(flip = true), Framing().flipped())
     }
 
     /** The frame's size in output pixels, found from the size of the uncropped output. */
