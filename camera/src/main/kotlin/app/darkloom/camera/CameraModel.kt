@@ -7,6 +7,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.media.MediaFormat
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
@@ -206,6 +207,8 @@ class CameraModel(private val context: Context) {
             }
             CameraMode.VIDEO -> {
                 val recorder = Recorder.Builder()
+                    // With AMR sound, which some devices prefer, the sound falls behind after a pause.
+                    .setAudioMimeType(MediaFormat.MIMETYPE_AUDIO_AAC)
                     .setAspectRatio(AspectRatio.RATIO_16_9)
                     .setQualitySelector(
                         QualitySelector.from(quality, FallbackStrategy.lowerQualityOrHigherThan(quality)),
