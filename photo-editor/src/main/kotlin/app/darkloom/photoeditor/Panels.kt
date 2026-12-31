@@ -11,6 +11,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -86,12 +87,14 @@ internal fun Setting(
             onValueChange = { new -> model.drag { set(new) } },
             onValueChangeFinished = model::settle,
             valueRange = range,
-            modifier = Modifier.weight(1f).semantics { contentDescription = title },
+            // The gap keeps a finger on the far end of the slider off the reset button.
+            modifier = Modifier.weight(1f).padding(end = 12.dp).semantics { contentDescription = title },
         )
         TextButton(
             onClick = { model.change { set(neutral) } },
             enabled = value != neutral,
             modifier = Modifier.width(72.dp).semantics { contentDescription = "Reset $title" },
+            contentPadding = PaddingValues(horizontal = 4.dp),
         ) { Text(show(value), maxLines = 1) }
     }
 }
