@@ -7,7 +7,8 @@ import org.junit.Test
 class AutoLookTest {
     private fun grey(v: Int) = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
     private fun rgb(r: Int, g: Int, b: Int) = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
-    private fun look(vararg pixels: Int) = AutoLook.of(Scene.of(pixels))
+    /** A picture made of equal areas of these colours. */
+    private fun look(vararg pixels: Int) = AutoLook.of(Scene.of(IntArray(100 * pixels.size) { pixels[it / 100] }))
 
     @Test fun measuresTonesAndColour() {
         val scene = Scene.of(IntArray(100) { if (it < 40) grey(0) else if (it < 90) grey(128) else grey(255) })

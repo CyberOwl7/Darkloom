@@ -1,6 +1,7 @@
 package app.darkloom.core
 
 import kotlin.math.log2
+import kotlin.math.pow
 
 /** What a picture is like, measured from a small copy of it. Tones run from 0 to 1, sRGB-encoded. */
 data class Scene(
@@ -54,14 +55,17 @@ object AutoLook {
         val hasColour = ramp(0.02f, 0.08f, scene.colourfulness)
 
         val wanted = PULL * stops(from = scene.middle, to = IDEAL_MIDDLE)
-        val roomAbove = stops(from = scene.brightest, to = 0.97f).coerceAtLeast(0f)
-        val exposure = if (keepExposure) 0f else wanted.coerceIn(-0.1f * notBright, minOf(0.5f, roomAbove)) * daylight
         val flatness = (0.75f - (scene.brightest - scene.darkest)).coerceAtLeast(0f)
+        val contrast = 0.08f + (0.7f * flatness).coerceAtMost(0.27f)
+        // Contrast moves bright tones up as well, so leave room for that below white.
+        val highest = 0.5f + 0.47f / 2f.pow(contrast)
+        val roomAbove = stops(from = scene.brightest, to = highest).coerceAtLeast(0f)
+        val exposure = if (keepExposure) 0f else wanted.coerceIn(-0.1f * notBright, minOf(0.5f, roomAbove)) * daylight
         return Look(
             exposure = exposure,
             temperature = if (keepWhite) 0f else 0.04f * hasColour,
-            contrast = 0.08f + (0.7f * flatness).coerceAtMost(0.27f),
-            highlights = -(0.8f * scene.highlightShare).coerceAtMost(0.4f) * notBright,
+            contrast = contrast,
+            highlights = 0f - (0.8f * scene.highlightShare).coerceAtMost(0.4f) * notBright,
             shadows = (0.1f + 0.6f * scene.shadowShare).coerceAtMost(0.4f) * daylight,
             vibrance = (0.35f - 0.6f * scene.colourfulness).coerceIn(0.08f, 0.3f) * hasColour * daylight,
         )
