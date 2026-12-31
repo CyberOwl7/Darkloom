@@ -77,8 +77,8 @@ data class Framing(
         left = 1 - bottom, top = left, right = 1 - top, bottom = right,
     )
 
-    /** Mirrors what the user sees, crop box included. */
-    fun flipped() = copy(flip = !flip, angle = -angle, left = 1 - right, right = 1 - left)
+    /** Mirrors what the user sees, crop box included. Subtracting keeps a level photo at 0 instead of -0. */
+    fun flipped() = copy(flip = !flip, angle = 0f - angle, left = 1 - right, right = 1 - left)
 
     fun uncropped() = copy(left = 0f, top = 0f, right = 1f, bottom = 1f)
 

@@ -11,6 +11,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -47,6 +48,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke as Outline
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -77,18 +79,22 @@ internal fun Setting(
     set: Edit.(Float) -> Edit,
 ) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.width(84.dp), style = MaterialTheme.typography.labelLarge)
+        // Grows with the text size, so that no title is broken in the middle of a word.
+        val titleWidth = 84.dp * LocalDensity.current.fontScale
+        Text(title, Modifier.width(titleWidth), style = MaterialTheme.typography.labelLarge)
         Slider(
             value = value,
             onValueChange = { new -> model.drag { set(new) } },
             onValueChangeFinished = model::settle,
             valueRange = range,
-            modifier = Modifier.weight(1f).semantics { contentDescription = title },
+            // The gap keeps a finger on the far end of the slider off the reset button.
+            modifier = Modifier.weight(1f).padding(end = 12.dp).semantics { contentDescription = title },
         )
         TextButton(
             onClick = { model.change { set(neutral) } },
             enabled = value != neutral,
             modifier = Modifier.width(72.dp).semantics { contentDescription = "Reset $title" },
+            contentPadding = PaddingValues(horizontal = 4.dp),
         ) { Text(show(value), maxLines = 1) }
     }
 }
@@ -190,7 +196,9 @@ private enum class Channel(
 
 /** Dark tones are on the left. Dragging the line up brightens them, and dragging it down darkens them. */
 @Composable
-internal fun CurvePanel(model: EditorModel) = Column(horizontalAlignment = Alignment.CenterHorizontally) {
+internal fun CurvePanel(
+    model: EditorModel,
+) = Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
     var channel by remember { mutableStateOf(Channel.ALL) }
     var selected by remember(channel) { mutableIntStateOf(-1) }
     val curve = channel.get(model.edit.look.curves)

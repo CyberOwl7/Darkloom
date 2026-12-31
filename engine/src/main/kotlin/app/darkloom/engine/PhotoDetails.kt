@@ -8,12 +8,19 @@ import java.io.InputStream
 /** Carries when and how a photo was taken from one file to another. */
 object PhotoDetails {
 
-    /** A photo without such details is left without them. [to] is an upright JPEG or PNG. */
-    fun copy(from: () -> InputStream?, to: File) {
+    /**
+     * A photo without such details is left without them. [to] is an upright JPEG or PNG.
+     * [missingTimeZone] may supply the zone, such as "+02:00", when the photo has only a local time.
+     */
+    fun copy(from: () -> InputStream?, to: File, missingTimeZone: (localTime: String?) -> String? = { null }) {
         try {
             val source = from()?.use(::ExifInterface) ?: return
             val target = ExifInterface(to)
             for (tag in TAGS) source.getAttribute(tag)?.let { target.setAttribute(tag, it) }
+            if (source.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL) == null) {
+                missingTimeZone(source.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL))
+                    ?.let { target.setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL, it) }
+            }
             target.setAttribute(ExifInterface.TAG_SOFTWARE, "Darkloom")
             target.saveAttributes()
         } catch (_: IOException) {
@@ -23,7 +30,6 @@ object PhotoDetails {
 
     // Android hides a photo's place from apps without a separate permission, so it is not listed.
     private val TAGS = listOf(
-        ExifInterface.TAG_SOFTWARE,
         ExifInterface.TAG_DATETIME,
         ExifInterface.TAG_DATETIME_ORIGINAL,
         ExifInterface.TAG_DATETIME_DIGITIZED,

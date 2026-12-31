@@ -5,6 +5,7 @@ import app.darkloom.core.Look
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -68,6 +69,18 @@ class EditTest {
         assertEquals(90f, turned.canvasAngle(0f), 0.01f)
         val mirrored = Placement(Framing(flip = true).placement(400, 300), 400, 300)
         assertEquals(0f, mirrored.canvasAngle(0f), 0.01f)
+    }
+
+    @Test fun timeZoneComesFromTheExactMoment() {
+        val taken = 1_748_773_800_000 // 2025-06-01 10:30:00 UTC
+        assertEquals("+02:00", timeZone("2025:06:01 12:30:00", taken + 250))
+        assertEquals("-03:30", timeZone("2025:06:01 07:00:00", taken))
+        assertEquals("+00:00", timeZone("2025:06:01 10:30:00", taken))
+        assertNull(timeZone("2025:06:01 10:31:00", taken))
+        assertNull(timeZone("2025:06:03 10:30:00", taken))
+        assertNull(timeZone("    :  :     :  :  ", taken))
+        assertNull(timeZone(null, taken))
+        assertNull(timeZone("2025:06:01 10:30:00", null))
     }
 
     @Test fun distanceIsMeasuredToTheLineAndNotOnlyItsPoints() {

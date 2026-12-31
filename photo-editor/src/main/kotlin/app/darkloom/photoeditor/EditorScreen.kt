@@ -47,6 +47,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -299,18 +301,21 @@ internal fun TextDialog(
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
-    var text by rememberSaveable { mutableStateOf(start) }
+    // Typing continues at the end of words that are already there.
+    var field by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(start, TextRange(start.length)))
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = { OutlinedTextField(text, { text = it }, label = { Text(label) }, singleLine = singleLine) },
+        text = { OutlinedTextField(field, { field = it }, label = { Text(label) }, singleLine = singleLine) },
         confirmButton = {
             TextButton(
                 onClick = {
                     onDismiss()
-                    onConfirm(text.trim())
+                    onConfirm(field.text.trim())
                 },
-                enabled = text.isNotBlank(),
+                enabled = field.text.isNotBlank(),
             ) { Text(action) }
         },
         dismissButton = { TextButton(onDismiss) { Text("Cancel") } },

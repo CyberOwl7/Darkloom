@@ -22,6 +22,26 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
+
+/**
+ * The time zone of a photo that only says its local time, found from the exact moment Android has for
+ * it. Null when either is missing or they do not differ by a real time zone.
+ */
+internal fun timeZone(localTime: String?, takenMs: Long?): String? {
+    if (localTime == null || takenMs == null) return null
+    val local = try {
+        LocalDateTime.parse(localTime, DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss"))
+    } catch (_: DateTimeParseException) {
+        return null
+    }
+    val seconds = local.toEpochSecond(ZoneOffset.UTC) - Math.floorDiv(takenMs, 1000L)
+    if (seconds % (15 * 60) != 0L || seconds !in -12 * 3600L..14 * 3600L) return null
+    return DateTimeFormatter.ofPattern("xxx").format(ZoneOffset.ofTotalSeconds(seconds.toInt()))
+}
 
 /** An opened photo. [copy] is set when it was made by an earlier edit that can be changed. */
 internal class OpenedPhoto(val source: Uri, val edit: Edit, val copy: Uri?, val sourceIsGone: Boolean)
@@ -123,7 +143,11 @@ internal class PhotoFiles(private val context: Context) {
                 check(photo.compress(format, JPEG_QUALITY, it)) { "The photo could not be encoded" }
             }
             photo.recycle()
-            PhotoDetails.copy(from = { resolver.openInputStream(source) }, to = file)
+            // Without a time zone, Android would list a copy saved days later under today.
+            PhotoDetails.copy(
+                from = { resolver.openInputStream(source) }, to = file,
+                missingTimeZone = { localTime -> timeZone(localTime, takenMs(source)) },
+            )
             val target = copy?.takeIf { replace(it, file) } ?: insert(file, if (isPng) "image/png" else "image/jpeg")
             val recipe = Recipe(file.length(), source.toString(), bytes(source) ?: -1, edit)
             recipeFile(target)?.writeText(json.encodeToString(recipe))
@@ -160,6 +184,12 @@ internal class PhotoFiles(private val context: Context) {
         }
         return target
     }
+
+    /** When Android's photo library says the photo was taken, if it knows. */
+    private fun takenMs(photo: Uri): Long? =
+        resolver.query(photo, arrayOf(MediaColumns.DATE_TAKEN), null, null, null)?.use { row ->
+            if (row.moveToFirst() && !row.isNull(0)) row.getLong(0) else null
+        }
 
     // An edit in progress is kept in a file because it can be too large for Android's own saved state.
 
