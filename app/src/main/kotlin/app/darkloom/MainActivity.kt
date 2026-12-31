@@ -24,8 +24,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.darkloom.camera.CameraModel
 import app.darkloom.camera.CameraScreen
 import app.darkloom.gallery.GalleryScreen
+import app.darkloom.gallery.PhotoSearch
+import app.darkloom.search.PhotoIndex
 import app.darkloom.updater.UpdateDialog
 import app.darkloom.updater.UpdateModel
+import kotlinx.coroutines.flow.map
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -47,12 +50,14 @@ private enum class Screen { CAMERA, GALLERY, ENGINE_TEST }
 private fun Darkloom() {
     val context = LocalContext.current
     val camera = remember { CameraModel(context.applicationContext) }
+    val search = remember { InsidePhotos(PhotoIndex.get(context)) }
     val updates = viewModel<UpdateModel>()
     var screen by rememberSaveable { mutableStateOf(Screen.CAMERA) }
     when (screen) {
         Screen.CAMERA -> CameraScreen(camera, onOpenGallery = { screen = Screen.GALLERY })
         Screen.GALLERY -> {
             GalleryScreen(
+                search = search,
                 onOpenCamera = { screen = Screen.CAMERA },
                 extraMenu = buildMap {
                     if (BuildConfig.UPDATE_URL.isNotEmpty()) {
@@ -72,4 +77,13 @@ private fun Darkloom() {
             EngineLab()
         }
     }
+}
+
+/** Lets the gallery search what the index has read. */
+private class InsidePhotos(private val index: PhotoIndex) : PhotoSearch {
+    override val state = index.state.map { PhotoSearch.State(it.isOn, it.read, it.total) }
+    override fun turnOn() = index.turnOn()
+    override suspend fun turnOff() = index.turnOff()
+    override suspend fun update() = index.update()
+    override suspend fun find(word: String) = index.find(word)
 }
