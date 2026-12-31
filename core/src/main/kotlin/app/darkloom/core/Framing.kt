@@ -128,7 +128,8 @@ data class Framing(
         )
     }
 
-    private companion object {
-        const val SMALLEST = 0.05f
+    // Not private, or other modules could not save a Framing.
+    companion object {
+        private const val SMALLEST = 0.05f
     }
 }
