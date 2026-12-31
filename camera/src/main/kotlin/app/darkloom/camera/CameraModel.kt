@@ -127,6 +127,9 @@ class CameraModel(private val context: Context) {
             open(provider, owner)
             camera?.cameraInfo?.zoomState?.observe(owner, zoomObserver)
             awaitCancellation()
+        } catch (e: CancellationException) {
+            // Switching mode or lens ends up here. It is an IllegalStateException too, but not a failure.
+            throw e
         } catch (e: IllegalArgumentException) {
             message = "This camera cannot be used"
         } catch (e: IllegalStateException) {
@@ -165,7 +168,6 @@ class CameraModel(private val context: Context) {
         ).build()
         val preview = Preview.Builder()
             .setResolutionSelector(shape)
-            .also(exposureWatcher::attach)
             .build()
             .apply { setSurfaceProvider { surface = it } }
 
@@ -215,7 +217,7 @@ class CameraModel(private val context: Context) {
             qualities = qualities,
         )
         // A new camera starts automatic: another lens has other limits.
-        manual = ManualSettings()
+        change(ManualSettings())
         exposureStep = 0
         torch = false
     }
@@ -264,7 +266,7 @@ class CameraModel(private val context: Context) {
 
     fun change(settings: ManualSettings) {
         manual = settings
-        camera?.cameraControl?.applyManual(settings)
+        camera?.cameraControl?.applyManual(settings, exposureWatcher)
     }
 
     /** Freezes what automatic exposure is doing now, ready to adjust by hand. */

@@ -44,7 +44,7 @@ internal fun ControlPanel(
     Column(
         Modifier.fillMaxWidth()
             .padding(horizontal = 12.dp)
-            .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+            .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(16.dp))
             .heightIn(max = 320.dp)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -56,10 +56,15 @@ internal fun ControlPanel(
             Choice("Grid", grid) { onGrid(!grid) }
         }
         if (model.mode == CameraMode.VIDEO) {
+            // The camera may lack the chosen size. CameraModel then records the next smaller one, or else larger.
+            val sizes = QUALITY_NAMES.map { it.first }
+            val chosen = sizes.indexOf(model.quality)
+            val used = sizes.drop(chosen).firstOrNull { it in features.qualities }
+                ?: sizes.take(chosen).lastOrNull { it in features.qualities }
             Choices("Size") {
                 for ((quality, name) in QUALITY_NAMES) {
                     if (quality in features.qualities) {
-                        Choice(name, model.quality == quality, enabled) { model.pickQuality(quality) }
+                        Choice(name, quality == used, enabled) { model.pickQuality(quality) }
                     }
                 }
             }
@@ -147,6 +152,9 @@ private fun LabelledSlider(
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.width(80.dp), color = Color.White, style = MaterialTheme.typography.labelLarge)
         Slider(position, onChange, Modifier.weight(1f), valueRange = range)
-        Text(value, Modifier.width(64.dp).padding(start = 8.dp), color = Color.White, style = MaterialTheme.typography.labelMedium)
+        Text(
+            value, Modifier.width(84.dp).padding(start = 8.dp),
+            color = Color.White, maxLines = 1, style = MaterialTheme.typography.labelMedium,
+        )
     }
 }

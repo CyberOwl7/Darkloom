@@ -183,7 +183,10 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
         }
         ZoomButtons(model)
         if (!recording) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.background(SHADE, RoundedCornerShape(12.dp)).padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 for (mode in CameraMode.entries) {
                     FilterChip(
                         selected = model.mode == mode,
@@ -329,7 +332,10 @@ private fun ZoomButtons(model: CameraModel) {
     val zoom = model.zoom ?: return
     val steps = remember(zoom.minZoomRatio, zoom.maxZoomRatio) { zoomSteps(zoom.minZoomRatio, zoom.maxZoomRatio) }
     val active = steps.lastOrNull { it <= zoom.zoomRatio + 0.01f } ?: steps.first()
-    Row(Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(
+        Modifier.padding(4.dp).background(SHADE, CircleShape),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
         for (step in steps) {
             TextButton(onClick = { model.zoomTo(step) }) {
                 Text(
