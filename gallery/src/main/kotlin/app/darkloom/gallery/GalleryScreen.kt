@@ -170,8 +170,9 @@ private fun Browser(
     val lifecycle = LocalLifecycleOwner.current
     val current = library
     val status by search.state.collectAsStateWithLifecycle(null)
-    // Results follow the words, the library and, in steps, the photos looked at so far.
-    val found by produceState<List<MediaItem>?>(null, current, query, status?.isOn, (status?.read ?: 0) / 20) {
+    // Results follow the words, the library and, in steps, the photos looked at so far. The last step may be a small one.
+    val allRead = status?.let { it.read == it.total }
+    val found by produceState<List<MediaItem>?>(null, current, query, status?.isOn, (status?.read ?: 0) / 20, allRead) {
         value = if (current == null || query == null) {
             null
         } else {
