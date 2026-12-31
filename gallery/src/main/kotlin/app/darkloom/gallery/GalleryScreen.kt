@@ -1,6 +1,7 @@
 package app.darkloom.gallery
 
 import android.Manifest
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -381,6 +382,10 @@ private fun share(context: Context, items: List<MediaItem>) {
         } else {
             putParcelableArrayListExtra(Intent.EXTRA_STREAM, items.mapTo(ArrayList()) { it.uri })
         }
+    }
+    // Lets Android's share sheet read the files too, so it can show them.
+    send.clipData = ClipData.newUri(context.contentResolver, null, items[0].uri).apply {
+        for (item in items.drop(1)) addItem(ClipData.Item(item.uri))
     }
     context.startActivity(Intent.createChooser(send, null))
 }
