@@ -32,6 +32,9 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     var place by mutableStateOf<Place>(Place.All)
     var viewing by mutableStateOf<Long?>(null)
 
+    /** What is being searched for. Null while search is closed. */
+    var query by mutableStateOf<String?>(null)
+
     private val access = MutableStateFlow(0)
 
     /** Null until the first read finishes. */

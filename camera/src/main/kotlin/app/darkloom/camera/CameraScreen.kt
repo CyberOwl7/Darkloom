@@ -138,7 +138,7 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
     var countdownJob by remember { mutableStateOf<Job?>(null) }
     val recording = model.recordingState != RecordingState.IDLE
 
-    LaunchedEffect(owner, model.mode, model.facing, model.quality) { model.run(owner) }
+    LaunchedEffect(owner, model.mode, model.facing, model.quality, model.raw) { model.run(owner) }
     LaunchedEffect(model.lastSaved) { model.loadLastCapture() }
     LaunchedEffect(model.message) {
         if (model.message != null) {
