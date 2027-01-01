@@ -1,11 +1,15 @@
 package app.darkloom.core
 
+import kotlinx.serialization.Serializable
 import kotlin.math.pow
 
 /**
  * One look: the settings a user picks, never pixels. Every slider runs from -1 to 1 with 0 as
  * neutral, except [exposure], which is in stops, and [strength], which runs from 0 to 1.
+ *
+ * Edits are saved with these names, so keep them, and give every new setting a neutral default.
  */
+@Serializable
 data class Look(
     val exposure: Float = 0f,
     val temperature: Float = 0f,

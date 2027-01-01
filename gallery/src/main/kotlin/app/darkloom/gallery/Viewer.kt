@@ -60,6 +60,7 @@ internal fun Viewer(
     items: List<MediaItem>,
     library: Library?,
     startId: Long,
+    onEdit: (MediaItem) -> Unit,
     onCutOut: (MediaItem) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -98,7 +99,7 @@ internal fun Viewer(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(BAR).navigationBarsPadding().padding(4.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
-                ItemActions(model, place, listOfNotNull(current), library, onCutOut, onDone = {})
+                ItemActions(model, place, listOfNotNull(current), library, onEdit, onCutOut, onDone = {})
             }
         }
     }

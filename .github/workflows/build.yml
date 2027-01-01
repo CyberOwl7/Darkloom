@@ -61,7 +61,19 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back virtualscene
           script: |
             python3 tools/no_google_test.py
-            ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :camera:connectedDebugAndroidTest :search:connectedDebugAndroidTest :cutout:connectedDebugAndroidTest
+            ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :video-editor:connectedDebugAndroidTest :camera:connectedDebugAndroidTest :search:connectedDebugAndroidTest :cutout:connectedDebugAndroidTest
+      - name: Show failed tests and measurements
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob
+          import xml.etree.ElementTree as xml
+          for path in glob.glob("*/build/outputs/androidTest-results/**/TEST*.xml", recursive=True):
+              for test in xml.parse(path).iter("testcase"):
+                  for failure in test.iter("failure"):
+                      print(test.get("classname"), test.get("name"), (failure.text or "")[:1500], sep="\n", end="\n\n")
+          PY
+          grep -rhE " (ExportTest|PathCheck) *:" --include="logcat*" */build/outputs/androidTest-results/ | sort -u | head -50 || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
