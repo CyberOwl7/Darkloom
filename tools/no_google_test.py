@@ -1,0 +1,169 @@
+"""Uses the app on an emulator that has no Google Play services, to prove it needs none.
+
+    python tools/no_google_test.py
+
+Start an emulator with a plain Android ("AOSP") image first. This refuses to run on one with Google's services, and on
+a phone. It takes a photo and a video, opens both, searches inside photos and installs an update. It clears the app's
+data. What the search finds is checked by SearchTest, which the build runs on the same kind of emulator.
+"""
+
+import functools
+import http.server
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+
+import build
+import publish
+
+PACKAGE = "app.darkloom"
+GOOGLE = ("com.google.android.gms", "com.google.android.gsf", "com.android.vending")
+PORT = 8123
+
+
+def adb(*args):
+    return build.adb(*args, stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace").stdout
+
+
+def choose_emulator():
+    emulators = re.findall(r"^(emulator-\d+)\s+device$", adb("devices").replace("\r", ""), re.MULTILINE)
+    if len(emulators) != 1:
+        sys.exit(f"This needs exactly one running emulator, and found {len(emulators)}.")
+    # Every adb command from here on goes to the emulator, also when a phone is connected.
+    os.environ["ANDROID_SERIAL"] = emulators[0]
+    installed = {line.strip().removeprefix("package:") for line in adb("shell", "pm", "list", "packages").splitlines()}
+    found = installed.intersection(GOOGLE)
+    if found:
+        sys.exit(f"This emulator has Google's services ({', '.join(sorted(found))}), so the test would prove nothing.")
+
+
+def nodes():
+    # The dump fails while the screen is moving. The old one is removed so that it is not read again.
+    adb("shell", "rm -f /sdcard/window.xml; uiautomator dump /sdcard/window.xml >/dev/null 2>&1; true")
+    return re.findall(r"<node [^>]*>", adb("shell", "cat /sdcard/window.xml 2>/dev/null; true"))
+
+
+def wait_for(name, seconds=30, package=PACKAGE):
+    """Waits for the enabled control whose whole text or description matches, and returns its middle."""
+    end = time.monotonic() + seconds
+    while True:
+        seen = nodes()
+        for node in seen:
+            if f'package="{package}"' in node and re.search(rf' (content-desc|text)="(?:{name})"', node) and ' enabled="true"' in node:
+                x1, y1, x2, y2 = map(int, re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node).groups())
+                return str((x1 + x2) // 2), str((y1 + y2) // 2)
+        if time.monotonic() > end:
+            words = [word for node in seen for word in re.findall(r' (?:content-desc|text)="([^"]+)"', node)]
+            sys.exit(f"'{name}' is not on the screen. It shows: {words}\n{crashes()}")
+
+
+def tap(name, **options):
+    place = wait_for(name, **options)
+    adb("shell", "input", "tap", *place)
+    time.sleep(1)
+    return place
+
+
+def back():
+    adb("shell", "input", "keyevent", "BACK")
+    time.sleep(1)
+
+
+def crashes():
+    return adb("logcat", "-d", "-b", "crash")
+
+
+def wait_for_media(kind):
+    for _ in range(30):
+        query = f"content query --uri content://media/external/{kind}/media --projection _size --where \"owner_package_name='{PACKAGE}' AND is_pending=0\""
+        if re.search(r"_size=[1-9]", adb("shell", query)):
+            return
+        time.sleep(1)
+    sys.exit(f"The camera saved nothing in {kind}.\n{crashes()}")
+
+
+def version():
+    return re.search(r"versionName=(\S+)", adb("shell", "dumpsys", "package", PACKAGE))[1]
+
+
+def use_app():
+    adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
+    tap("Take photo", seconds=90)
+    wait_for_media("images")
+    print("Took a photo", flush=True)
+    tap("Video")
+    time.sleep(3)
+    button = tap("Start recording")
+    time.sleep(5)
+    # The running time keeps the screen moving, so the button is pressed where it was.
+    adb("shell", "input", "tap", *button)
+    wait_for_media("video")
+    print("Recorded a video", flush=True)
+
+    tap("Open gallery")
+    for kind in ("Photo", "Video"):
+        tap(f"{kind}, [^\"]*")
+        time.sleep(2)
+        back()
+        wait_for("Search")
+    print("Opened both in the gallery", flush=True)
+    tap("Search")
+    tap("Look inside my photos")
+    wait_for("All photos and videos can be searched", seconds=120)
+    print("Looked inside them", flush=True)
+
+
+def update():
+    """Starts afresh, because the gallery may have offered the update by itself."""
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("shell", "appops", "set", PACKAGE, "REQUEST_INSTALL_PACKAGES", "allow")
+    adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
+    tap("Open gallery", seconds=60)
+    tap("More")
+    tap("Check for updates")
+    tap("Update")
+    tap("Update|UPDATE", seconds=90, package="com.android.packageinstaller")
+    for _ in range(60):
+        if version() == "0.0.2":
+            print("Installed an update", flush=True)
+            return
+        time.sleep(1)
+    sys.exit(f"The update was not installed.\n{crashes()}")
+
+
+def main():
+    choose_emulator()
+    folder = build.ROOT / "build/no-google-test"
+    apk = build.APK_FOLDER / "debug/app-debug.apk"
+    url = f"http://localhost:{PORT}/{publish.FEED}"
+    build.gradle(":app:assembleDebug", version="0.0.2", update_url=url)
+    publish.describe(apk, "0.0.2", folder)
+    build.gradle(":app:assembleDebug", version="0.0.1", update_url=url)
+    adb("install", "-r", "-d", apk)
+    adb("shell", "pm", "clear", PACKAGE)
+    for permission in ("CAMERA", "RECORD_AUDIO", "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO"):
+        adb("shell", "pm", "grant", PACKAGE, f"android.permission.{permission}")
+    adb("logcat", "-b", "all", "-c")
+    adb("reverse", f"tcp:{PORT}", f"tcp:{PORT}")
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=folder)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        use_app()
+        update()
+        if f"Process: {PACKAGE}" in crashes():
+            sys.exit(f"The app crashed.\n{crashes()}")
+        # What libraries say when they look for Google's services. Listed for the reader; the app has worked without.
+        asked = [line for line in adb("logcat", "-d").splitlines() if re.search(r"GooglePlayServices|GoogleApiAvail|gms", line)]
+        print("Mentions of Google Play services in the log:", *asked[:20] or ["none"], sep="\n")
+    finally:
+        adb("reverse", "--remove", f"tcp:{PORT}")
+        server.shutdown()
+    print("\nDarkloom works without Google Play services.")
+
+
+if __name__ == "__main__":
+    main()
