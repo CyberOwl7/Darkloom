@@ -47,6 +47,11 @@ class MaskTest {
         assertNull(Mask(6, 5, FloatArray(30) { 0.1f }).stretched())
     }
 
+    @Test fun removesHaze() {
+        val clear = Mask(3, 1, floatArrayOf(0.04f, 0.5f, 0.96f)).withoutHaze()
+        assertArrayEquals(floatArrayOf(0f, 0.5f, 1f), clear.values, 1e-6f)
+    }
+
     @Test fun coloursAreGroupedByChannel() {
         val input = SubjectModel.toInput(intArrayOf(0xFFFF0000.toInt(), 0xFF0000FF.toInt()))
         assertEquals((1 - 0.485f) / 0.229f, input[0], 1e-5f)

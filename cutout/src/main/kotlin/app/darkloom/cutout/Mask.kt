@@ -38,6 +38,10 @@ internal class Mask(val width: Int, val height: Int, val values: FloatArray) {
         return Mask(width, height, FloatArray(values.size) { (values[it] - low) / (high - low) })
     }
 
+    /** Makes what is almost gone see-through and what is almost whole solid. */
+    fun withoutHaze() =
+        Mask(width, height, FloatArray(values.size) { ((values[it] - HAZE) / (1 - 2 * HAZE)).coerceIn(0f, 1f) })
+
     /** The smallest box around the subject, or null if there is none. */
     fun bounds(): Box? {
         var left = width
@@ -60,6 +64,7 @@ internal class Mask(val width: Int, val height: Int, val values: FloatArray) {
     private companion object {
         const val LEAST_SURE = 0.3f
         const val VISIBLE = 0.05f
+        const val HAZE = 0.05f
     }
 }
 

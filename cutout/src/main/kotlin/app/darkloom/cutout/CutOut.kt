@@ -58,7 +58,9 @@ internal object CutOut {
             val p = pixels[it]
             (0.299f * (p shr 16 and 255) + 0.587f * (p shr 8 and 255) + 0.114f * (p and 255)) / 255
         }
-        return followEdges(rough.resized(width, height), light, radius = maxOf(width, height) / 128 + 1)
+        // Just wide enough for the model's own pixels. A wider radius leaves a glow of background around the subject.
+        val radius = (maxOf(width, height) / 256).coerceAtLeast(1)
+        return followEdges(rough.resized(width, height), light, radius).withoutHaze()
     }
 
     /** Halves the picture until it is close, because one large step would skip pixels and leave jagged edges. */
