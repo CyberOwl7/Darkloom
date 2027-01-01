@@ -111,6 +111,15 @@ def tool(name):
     tap(name, which=-1)
 
 
+def drag_left(name):
+    found = places(name)
+    if not found:
+        raise RuntimeError(f"'{name}' is not on the screen")
+    x, y = found[0]
+    adb("shell", "input", "swipe", *map(str, (x + 300, y, x - 300, y, 600)))
+    time.sleep(2)
+
+
 def swipe_up(start):
     """Scrolls what is at [start], a part of the screen's height."""
     width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
@@ -222,6 +231,8 @@ def main():
     shot("32-sideways-editor", lambda: tap("Edit"), lambda: time.sleep(3), lambda: tap("Light"))
     shot("33-sideways-curves", lambda: tap("Curves"))
     shot("40-sideways-video-editor", lambda: start("video editor"), turn)
+    # Further into the video, where the clips are on both sides of the playhead.
+    shot("40b-sideways-video-later", lambda: drag_left("Timeline"))
     shot("41-sideways-video-light", lambda: tool("Light"))
     turn(0)
     adb("shell", "settings", "put", "system", "font_scale", "1.5")

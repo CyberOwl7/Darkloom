@@ -21,6 +21,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -94,6 +95,8 @@ internal fun Timeline(model: VideoEditorModel, edit: VideoEdit, modifier: Modifi
 
     Canvas(
         modifier.fillMaxWidth().height(CAPTION_TOP + CAPTION_STEP * shownRows + 4.dp)
+            // Clips that have passed the playhead would otherwise be drawn over the video beside this.
+            .clipToBounds()
             .semantics {
                 contentDescription = "Timeline"
                 stateDescription = "${clock(model.positionMs)} of ${clock(edit.durationMs)}"
