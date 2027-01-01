@@ -54,11 +54,22 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun items(): Flow<Pair<List<MediaItem>, List<MediaItem>>> = access.flatMapLatest {
         media.changes().transform {
-            emit(media.load(trashed = false) to media.load(trashed = true))
+            emit(loadWhenReady())
             // Saving one photo sends several changes. Those that arrive during this wait share the next read.
             delay(200)
         }
     }.flowOn(Dispatchers.IO)
+
+    /** Android's photo storage is briefly missing while it restarts, and reading it then fails. */
+    private suspend fun loadWhenReady(): Pair<List<MediaItem>, List<MediaItem>> {
+        while (true) {
+            try {
+                return media.load(trashed = false) to media.load(trashed = true)
+            } catch (_: IllegalArgumentException) {
+                delay(1_000)
+            }
+        }
+    }
 
     /** Android does not announce that the user allowed more photos, so the screen says so. */
     fun accessChanged() {

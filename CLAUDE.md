@@ -10,7 +10,7 @@ Everything stays on the phone: no account, cloud or analytics.
 - `engine`: Android library that runs the look. `PhotoRenderer` (bitmaps, tiled), `PhotoPreview` (follows a slider),
   `GainMaps` (Ultra HDR), `LookStore` (the user's saved looks), `LookVideoEffect`
   (Media3 playback and export), `LookCameraEffect` (CameraX preview), `PathCheck` (compares all three).
-- `camera`: `CameraModel` runs CameraX and holds the screen's state. `ManualControls` is the only file using Camera2.
+- `camera`: `CameraModel` runs CameraX and holds the screen's state. Only `ManualControls` and `RawFiles` use Camera2.
   It has no looks yet, so preview and saved photo match.
 - `gallery`: `MediaLibrary` reads MediaStore, `GalleryViewModel` joins it with the user's albums (Room, ids only),
   `Place` says what a grid shows. Thumbnails come from Android's own cache.
@@ -20,6 +20,8 @@ Everything stays on the phone: no account, cloud or analytics.
   previews and exports. `CaptionPainter` draws captions for both. `VideoEditorModel` holds the player, undo and saving.
 - `search`: `PhotoIndex` reads labels and writing in photos with ML Kit's bundled models, into its own database. Off until
   the user turns it on. `gallery` reaches it through its own `PhotoSearch` interface, which `app` fills in.
+- `cutout`: `CutOutScreen` cuts the subject out of a photo with a bundled model (LiteRT) and saves it as a PNG. Only
+  `SubjectModel` knows which model it is. `assets/README.md` has its licence.
 - `updater`: `UpdateModel` checks GitHub Releases, downloads and installs. The only part that uses the internet.
 - `app`: `MainActivity` joins the parts. The stage 1 test screen is under Gallery > More > Engine test.
 
@@ -44,10 +46,12 @@ Put each new part in its own module, depending on
 - Favourites and trash are Android's own, so other apps see them. Android asks the user unless they allow "manage media".
 - Checking for updates sends nothing about the user or phone. Nothing else in the app may use the internet.
 - `EglSession` never terminates the EGL display, because Media3 shares it.
-- ML Kit's usage reports are cut off in `search`'s manifest. Check that before adding any other Google library.
+- ML Kit's usage reports are cut off in `search`'s manifest and in `OnPhoneContext`, which keeps it away from
+  Play services. Start ML Kit only through that, and check for reports before adding any other Google library.
 - Everything must work on a phone without Google Play services. Use only libraries that carry their own
   models and code. ML Kit's two in `search` do; its `play-services-*` and `genai-*` ones do not. CI tests on plain Android.
 - RAW photos are saved as DNG beside a JPEG of the same name. That JPEG is not Ultra HDR, because CameraX cannot do both.
+  `RawFiles` writes them, because CameraX 1.7.0 gives every DNG the settings of the first photo taken.
   Android opens a DNG lying on its side, so open one through `RawPictures` in `engine`.
 - Versions live in `gradle/libs.versions.toml`. Stable releases only.
 - Media3's `CompositionPlayer` is experimental, so the video editor has one video track. Music in the preview has its own
@@ -59,7 +63,7 @@ Put each new part in its own module, depending on
 ## Build and test
 
     python tools/build.py    # unit tests, lint and debug app; --install puts it on a phone. CI runs this too
-    ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :photo-editor:connectedDebugAndroidTest :video-editor:connectedDebugAndroidTest :search:connectedDebugAndroidTest    # needs a phone or emulator
+    ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :photo-editor:connectedDebugAndroidTest :video-editor:connectedDebugAndroidTest :camera:connectedDebugAndroidTest :search:connectedDebugAndroidTest :cutout:connectedDebugAndroidTest    # needs a phone or emulator
 
 `tools/publish.py` signs a build and publishes it to GitHub Releases. Only run it without `--dry-run` when the user asks.
 The version is the release tag; it is not stored in the code. Only published builds know the update address.

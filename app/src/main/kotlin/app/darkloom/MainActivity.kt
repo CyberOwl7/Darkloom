@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.darkloom.camera.CameraModel
 import app.darkloom.camera.CameraScreen
+import app.darkloom.cutout.CutOutScreen
 import app.darkloom.gallery.GalleryScreen
 import app.darkloom.gallery.PhotoSearch
 import app.darkloom.gallery.uri
@@ -47,7 +48,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { CAMERA, GALLERY, PHOTO_EDITOR, VIDEO_EDITOR, ENGINE_TEST }
+private enum class Screen { CAMERA, GALLERY, PHOTO_EDITOR, VIDEO_EDITOR, CUT_OUT, ENGINE_TEST }
 
 /** Joins the parts of the app, which do not know about each other. */
 @Composable
@@ -58,6 +59,7 @@ private fun Darkloom() {
     val updates = viewModel<UpdateModel>()
     var screen by rememberSaveable { mutableStateOf(Screen.CAMERA) }
     var editing by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var cutting by rememberSaveable { mutableStateOf<Uri?>(null) }
     when (screen) {
         Screen.CAMERA -> CameraScreen(camera, onOpenGallery = { screen = Screen.GALLERY })
         Screen.GALLERY -> {
@@ -67,6 +69,10 @@ private fun Darkloom() {
                 onEdit = {
                     editing = it.uri
                     screen = if (it.isVideo) Screen.VIDEO_EDITOR else Screen.PHOTO_EDITOR
+                },
+                onCutOut = {
+                    cutting = it.uri
+                    screen = Screen.CUT_OUT
                 },
                 extraMenu = buildMap {
                     if (BuildConfig.UPDATE_URL.isNotEmpty()) {
@@ -83,6 +89,7 @@ private fun Darkloom() {
         }
         Screen.PHOTO_EDITOR -> editing?.let { PhotoEditorScreen(it, onClose = { screen = Screen.GALLERY }) }
         Screen.VIDEO_EDITOR -> editing?.let { VideoEditorScreen(it, onClose = { screen = Screen.GALLERY }) }
+        Screen.CUT_OUT -> cutting?.let { CutOutScreen(it, onClose = { screen = Screen.GALLERY }) }
         Screen.ENGINE_TEST -> {
             BackHandler { screen = Screen.GALLERY }
             EngineLab()
