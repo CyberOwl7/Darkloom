@@ -45,12 +45,13 @@ import app.darkloom.design.scrollSideways
 
 private enum class Panel { SPEED, VOLUME, FILTERS, LIGHT, COLOUR, MUSIC, STYLE }
 
-/** The buttons under the timeline. What they offer follows what is selected. */
+/** The buttons under the [timeline]. What they offer follows what is selected. */
 @Composable
 internal fun ColumnScope.Tools(
     model: VideoEditorModel,
     edit: VideoEdit,
     wide: Boolean,
+    timeline: @Composable () -> Unit,
     onAddVideo: () -> Unit,
     onAddMusic: () -> Unit,
 ) {
@@ -65,6 +66,8 @@ internal fun ColumnScope.Tools(
     }
 
     val open = panel?.takeIf { (it == Panel.STYLE) == (caption != null) }
+    // A screen on its side is too low for both the timeline and a panel.
+    if (!wide || open == null) timeline()
     if (open != null || wide) {
         Column(
             // On a wide screen the space is there anyway, and filling it keeps the tools at the bottom.

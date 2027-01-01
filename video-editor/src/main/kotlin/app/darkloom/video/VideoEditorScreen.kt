@@ -130,9 +130,9 @@ private fun Editor(model: VideoEditorModel, history: History<VideoEdit>, onClose
             },
         ) { wide ->
             PlayRow(model, edit)
-            Timeline(model, edit)
             Tools(
                 model, edit, wide,
+                timeline = { Timeline(model, edit) },
                 onAddVideo = { videos.launch(PickVisualMediaRequest(PickVisualMedia.VideoOnly)) },
                 onAddMusic = { music.launch(arrayOf("audio/*", "application/ogg")) },
             )
@@ -170,7 +170,9 @@ private fun PictureAndControls(
                 right.placeRelative(width - side, 0)
             }
         } else {
-            val low = controlColumn.measure(Constraints(width, width, 0, height))
+            // The video always keeps some room, also in a small window. Without any, it would grow over the controls.
+            val room = minOf(120.dp.roundToPx(), height / 3)
+            val low = controlColumn.measure(Constraints(width, width, 0, height - room))
             val top = pictureBox.measure(Constraints.fixed(width, height - low.height))
             layout(width, height) {
                 top.place(0, 0)
