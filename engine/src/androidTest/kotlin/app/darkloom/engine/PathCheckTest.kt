@@ -62,11 +62,19 @@ class PathCheckTest {
         assertEquals(20 to 40, result.width to result.height)
         val gain = checkNotNull(result.gainmap).gainmapContents
         assertEquals(20 to 40, gain.width to gain.height)
-        for (y in 0 until 40) for (x in 0 until 20) {
-            val expected = pixels[x * w + (y + 10)]
-            assertTrue("$x, $y", TestChart.difference(expected, result.getPixel(x, y)) <= 1)
-            assertTrue("gain $x, $y", TestChart.difference(expected, gain.getPixel(x, y)) <= 1)
+        // Each colour tells where it came from, so a failure shows whether places or colours are wrong.
+        val wrong = buildList {
+            for (y in 0 until 40) for (x in 0 until 20) {
+                val expected = pixels[x * w + (y + 10)]
+                for ((name, picture) in listOf("picture" to result, "gain map" to gain)) {
+                    val actual = picture.getPixel(x, y)
+                    if (TestChart.difference(expected, actual) > 1) {
+                        add("$name $x, $y: %08x instead of %08x".format(actual, expected))
+                    }
+                }
+            }
         }
+        assertTrue("${wrong.size} wrong: ${wrong.take(12)}", wrong.isEmpty())
     }
 
     @Test fun previewMatchesTheSavedPhoto() {
