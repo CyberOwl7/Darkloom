@@ -41,6 +41,7 @@ class LensMatchTest {
     private fun at(frame: Int) = 5_000_000_000L + frame * 33_333_333L
 
     private var last = IntArray(0)
+    private var whileReading = {}
 
     private fun LensMatch.see(pixels: IntArray, frame: Int): LensMatch.Correction {
         val before = last
@@ -48,12 +49,20 @@ class LensMatchTest {
         return next(object : LensMatch.Pictures {
             override fun rough() = IntArray(pixels.size / 4) { pixels[it / (WIDTH / 2) * 2 * WIDTH + it % (WIDTH / 2) * 2] }
             override fun now() = pixels
-            override fun before() = before
+            override fun before() = before.also { whileReading() }
         }, at(frame))
     }
 
+    /** How many stops brighter a middle tone is drawn. */
+    private fun LensMatch.Correction.stops(colour: Int, light: Float = 0.15f): Float {
+        val at = LookMath.toEncoded(light) * (Curves.STEPS - 1)
+        val low = at.toInt()
+        val out = curve[low * 3 + colour] + (curve[(low + 1) * 3 + colour] - curve[low * 3 + colour]) * (at - low)
+        return log2(LookMath.toLinear(out) / light)
+    }
+
     private fun assertStops(expected: FloatArray, seen: LensMatch.Correction, tolerance: Float = 0.03f) {
-        for (i in 0..2) assertEquals(expected[i], log2(seen.gain[i]), tolerance)
+        for (i in 0..2) assertEquals(expected[i], seen.stops(i), tolerance)
     }
 
     @Test fun aNewLensStartsLikeTheOldOneAndThenLetsGo() {
@@ -64,7 +73,7 @@ class LensMatchTest {
         var last = match.see(warmer, 7)
         for (i in 8..240) {
             val now = match.see(warmer, i)
-            for (c in 0..2) assertTrue("It jumped while letting go", abs(log2(now.gain[c] / last.gain[c])) < 0.02f)
+            for (c in 0..2) assertTrue("It jumped while letting go", abs(now.stops(c) - last.stops(c)) < 0.02f)
             last = now
         }
         assertStops(none, last, 0.01f)
@@ -119,8 +128,10 @@ class LensMatchTest {
     @Test fun aMovedViewIsMovedBackAndThenLetGo() {
         for (zoom in listOf(1f, 1.04f, 0.96f)) {
             val match = LensMatch().apply { isNearChange = true }
-            for (i in 0..30) match.see(same, i)
-            val seen = match.see(picture(warm, moveX = 0.006f, moveY = -0.025f, zoom = zoom), 31)
+            // The phone can report the new lens while the pictures are being compared.
+            whileReading = { match.isNearChange = false }
+            for (i in 0..60) match.see(same, i)
+            val seen = match.see(picture(warm, moveX = 0.006f, moveY = -0.025f, zoom = zoom), 61)
             assertStops(hidden, seen, 0.05f)
             assertEquals(0.006f, seen.x, 0.005f)
             assertEquals(-0.025f, seen.y, 0.005f)
@@ -129,7 +140,7 @@ class LensMatchTest {
             match.isNearChange = false
             val after = picture(warm, moveX = 0.006f, moveY = -0.025f, zoom = zoom)
             var last = seen
-            for (i in 32..260) {
+            for (i in 62..290) {
                 val now = match.see(after, i)
                 assertTrue("It jumped while letting go", abs(now.y - last.y) < 0.003f && abs(now.zoom - last.zoom) < 0.007f)
                 assertTrue("It shows more than there is", abs(now.y) <= (1 - 1 / now.zoom) / 2 + 1e-6f)
@@ -149,9 +160,9 @@ class LensMatchTest {
             }
         }
         val match = LensMatch().apply { isNearChange = true }
-        for (i in 0..30) match.see(wall(0f, 0f), i)
-        match.lensChanged(at(31))
-        val seen = match.see(wall(0.05f, -0.035f), 31)
+        for (i in 0..60) match.see(wall(0f, 0f), i)
+        match.lensChanged(at(61))
+        val seen = match.see(wall(0.05f, -0.035f), 61)
         assertStops(floatArrayOf(-0.05f, -0.05f, -0.05f), seen, 0.03f)
         assertEquals(-0.035f, seen.x, 0.006f)
     }
@@ -167,9 +178,9 @@ class LensMatchTest {
         for (isReported in listOf(true, false)) {
             val match = LensMatch().apply { isNearChange = true }
             val old = rough(none, 0f)
-            for (i in 0..30) match.see(old, i)
-            if (isReported) match.lensChanged(at(31))
-            val seen = match.see(rough(floatArrayOf(-0.4f, -0.4f, -0.4f), -0.024f), 31)
+            for (i in 0..60) match.see(old, i)
+            if (isReported) match.lensChanged(at(61))
+            val seen = match.see(rough(floatArrayOf(-0.4f, -0.4f, -0.4f), -0.024f), 61)
             assertStops(floatArrayOf(0.4f, 0.4f, 0.4f), seen, 0.06f)
             assertEquals(-0.024f, seen.y, 0.008f)
         }
@@ -183,28 +194,68 @@ class LensMatchTest {
         assertStops(none, match.see(noise, 1), 0f)
         // Unless the light is known, as it is when the exposure is set by hand.
         match.lensChanged(at(2), stops = -1.5f)
-        assertStops(floatArrayOf(1.5f, 1.5f, 1.5f), match.see(IntArray(same.size) { same[(it * 37) % same.size] }, 2), 0f)
+        assertStops(floatArrayOf(1.5f, 1.5f, 1.5f), match.see(IntArray(same.size) { same[(it * 37) % same.size] }, 2), 0.001f)
+    }
+
+    /** Up close, the view moves too far to hide. The light can still be matched. */
+    @Test fun aViewThatMovedFarKeepsItsLight() {
+        val match = LensMatch().apply { isNearChange = true }
+        for (i in 0..60) match.see(same, i)
+        match.lensChanged(at(61))
+        val seen = match.see(picture(warm, moveX = 0.02f, moveY = -0.2f, zoom = 1.03f), 61)
+        assertStops(hidden, seen, 0.06f)
+        assertEquals(0f, seen.y, 0f)
     }
 
     /** Only the lens makes the picture jump in size. The zoom itself has to go on. */
     @Test fun theZoomGoesOnThroughAChange() {
         val match = LensMatch().apply { isNearChange = true; zoomSpeed = log2(1.03f) * 30 }
-        for (i in 0..30) match.see(same, i)
-        match.lensChanged(at(31))
-        assertEquals(1.1f / 1.02f, match.see(picture(zoom = 1.05f), 31).zoom, 0.01f)
+        for (i in 0..60) match.see(same, i)
+        match.lensChanged(at(61))
+        assertEquals(1.17f / 1.02f, match.see(picture(zoom = 1.05f), 61).zoom, 0.01f)
         // Too plain to tell the size. That must not hold up the zoom.
         val other = LensMatch().apply { isNearChange = true; zoomSpeed = log2(1.03f) * 30 }
         val wall = IntArray(same.size) { 0x808080 }
-        for (i in 0..30) other.see(wall, i)
-        other.lensChanged(at(31))
-        assertEquals(1.1f, other.see(wall, 31).zoom, 0.001f)
+        for (i in 0..60) other.see(wall, i)
+        other.lensChanged(at(61))
+        assertEquals(1.17f, other.see(wall, 61).zoom, 0.001f)
     }
 
-    @Test fun aGainMultipliesLight() {
-        val plain = Look(exposure = 1f).uniforms()
-        val stage = plain.withGain(floatArrayOf(0.5f, 1f, 2f)).stages.first()
-        assertEquals(plain.stages.first().gainR * 0.5f, stage.gainR, 1e-6f)
-        assertEquals(plain.stages.first().gainB * 2f, stage.gainB, 1e-6f)
+    /** What a Pixel showed from its ultra-wide to its main lens: both the size and the place changed. */
+    @Test fun sizeAndPlaceAreHiddenTogetherWhenZoomingIn() {
+        val match = LensMatch().apply { isNearChange = true; zoomSpeed = 0.1f }
+        for (i in 0..60) match.see(same, i)
+        match.lensChanged(at(61))
+        val seen = match.see(picture(zoom = 1.049f, moveX = 0.048f), 61)
+        assertEquals(1.17f / 1.049f, seen.zoom, 0.01f)
+        assertEquals(0.048f, seen.x, 0.008f)
+    }
+
+    /** Soft scenes fit nearly as well at the wrong size. */
+    @Test fun theSizeIsFoundInASoftScene() {
+        // Shows an eighth of the scene, so that everything in it is large.
+        fun soft(zoom: Float) = picture(zoom = 8 * zoom)
+        for (zoom in listOf(0.95f, 1f, 1.05f)) {
+            assertEquals(zoom, LensStep.between(soft(1f), soft(zoom))!!.scale, 0.01f)
+        }
+    }
+
+    /** What a phone did four pictures after the telephoto lens took over: dark places changed, bright ones did not. */
+    @Test fun aChangeOfOnlyTheDarkTonesIsHidden() {
+        val match = LensMatch().apply { isNearChange = true }
+        match.see(same, 0)
+        fun brighter(light: Float) = light * 2f.pow(0.6f * (1 - light / 0.3f).coerceIn(0f, 1f))
+        val now = IntArray(same.size) { place ->
+            listOf(16, 8, 0).fold(0xFF) { argb, shift ->
+                val light = brighter(LookMath.toLinear(((same[place] shr shift) and 0xFF) / 255f))
+                (argb shl 8) or (LookMath.toEncoded(light) * 255).roundToInt()
+            }
+        }
+        val seen = match.see(now, 1)
+        for (light in listOf(0.05f, 0.1f, 0.2f)) {
+            assertEquals(log2(light / brighter(light)), seen.stops(1, brighter(light)), 0.06f)
+        }
+        assertEquals(0f, seen.stops(1, 0.4f), 0.06f)
     }
 
     private companion object {

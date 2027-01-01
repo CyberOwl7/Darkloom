@@ -1,5 +1,6 @@
 package app.darkloom.camera
 
+import android.annotation.SuppressLint
 import android.content.ContentResolver
 import android.content.ContentValues
 import android.graphics.ImageFormat
@@ -55,12 +56,25 @@ internal class RawFiles(
     /**
      * Call this while setting up the camera: a DNG needs what the camera reports about its photo. CameraX 1.7.0
      * passes the lens of a [androidx.camera.core.CameraSelector] on to the preview but not to photos, which would
-     * then come from the main lens. So [lensId], if any, is set here too, for the whole session.
+     * then come from the main lens. So [lensId], if any, is set here too, for the whole session. It also picks sizes
+     * the main lens has, and Android replaces one that [lensId] lacks by at most 1920 pixels. So the size is set too.
      */
+    @SuppressLint("RestrictedApi")
     fun listen(builder: ImageCapture.Builder, lensId: String?) {
         builder.camera2Interop {
             stillCaptureCallback = results
             if (lensId != null) physicalCameraId = lensId
+        }
+        if (lensId == null) return
+        val lens = lensCharacteristics(lensId)
+        val sizes = lens.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+        // A DNG has to cover the whole sensor.
+        val size = lens.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+        val isOffered = listOf(ImageFormat.RAW_SENSOR, ImageFormat.JPEG).all { sizes?.getOutputSizes(it)?.contains(size) == true }
+        if (size != null && isOffered) {
+            builder.setCustomOrderedResolutions(listOf(size))
+        } else {
+            Log.w(TAG, "Lens $lensId has no RAW and JPEG of $size")
         }
     }
 

@@ -92,12 +92,7 @@ class LookStage(
     val vibrance: Float,
     /** Red, green and blue out for each of [Curves.STEPS] evenly spaced inputs. */
     val curve: FloatArray,
-) {
-    fun withGain(gain: FloatArray) = LookStage(
-        gainR * gain[0], gainG * gain[1], gainB * gain[2],
-        contrast, saturation, strength, highlights, shadows, vibrance, curve,
-    )
-}
+)
 
 /** The filter, if there is one, and then the user's own settings. Never more than [MAX_STAGES]. */
 class LookUniforms(val stages: List<LookStage>) {
@@ -105,11 +100,11 @@ class LookUniforms(val stages: List<LookStage>) {
     val colourKept: Float
         get() = stages.fold(1f) { kept, s -> kept * (1f + (s.saturation - 1f) * s.strength).coerceIn(0f, 1f) }
 
-    /** The same look over a picture whose light is first multiplied by [gain]: red, green and blue. */
-    fun withGain(gain: FloatArray) = LookUniforms(stages.mapIndexed { i, s -> if (i == 0) s.withGain(gain) else s })
-
     companion object {
         const val MAX_STAGES = 2
+
+        /** Changes only the tones of a picture, with a table as in [LookStage.curve]. */
+        fun ofCurve(table: FloatArray) = LookUniforms(listOf(LookStage(1f, 1f, 1f, 1f, 1f, 1f, 0f, 0f, 0f, table)))
     }
 }
 

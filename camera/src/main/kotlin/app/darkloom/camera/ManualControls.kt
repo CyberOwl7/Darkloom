@@ -181,7 +181,8 @@ internal data class FrameReport(
     val exposure: ManualSettings.Exposure?,
     val zoom: Float?,
     /** In dioptres (1 / metres). */
-    val focus: Float? = null,
+    val focus: Float?,
+    val result: TotalCaptureResult,
 )
 
 /** Hears about every picture, on a camera thread. [lensId] is set when one lens was opened by itself. */
@@ -223,6 +224,7 @@ internal class FrameWatcher(
                 exposure = exposure,
                 zoom = result.get(CaptureResult.CONTROL_ZOOM_RATIO),
                 focus = own.get(CaptureResult.LENS_FOCUS_DISTANCE),
+                result = result,
             ),
         )
     }

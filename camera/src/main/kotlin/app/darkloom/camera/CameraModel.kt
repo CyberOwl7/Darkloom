@@ -1126,9 +1126,6 @@ class CameraModel internal constructor(
             }
             is VideoRecordEvent.Finalize -> {
                 recording = null
-                recordingState = RecordingState.IDLE
-                lifecycle?.keepOpen = false
-                RecordingService.end(context)
                 // Closing the app or filling the storage ends a recording early but still saves it.
                 val saved = event.outputResults.outputUri.takeIf { it != Uri.EMPTY && event.error in KEPT }
                 if (saved != null) lastSaved = saved
@@ -1138,6 +1135,9 @@ class CameraModel internal constructor(
                         "Recording stopped because storage is full"
                     else -> message
                 }
+                recordingState = RecordingState.IDLE
+                lifecycle?.keepOpen = false
+                RecordingService.end(context)
             }
         }
     }

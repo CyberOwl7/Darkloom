@@ -9,6 +9,7 @@ import android.view.Surface
 import app.darkloom.core.LensMatch
 import app.darkloom.core.Look
 import app.darkloom.core.LookShader
+import app.darkloom.core.LookUniforms
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -58,13 +59,12 @@ internal class LiveRenderer(private val match: LensMatch? = null, private val lo
             egl.makeOffscreenCurrent()
             texture.updateTexImage()
             texture.getTransformMatrix(inputMatrix)
-            val plain = look().uniforms()
             val correction = match?.let {
                 val pictures = matchPictures ?: MatchPictures().also { made -> matchPictures = made }
                 pictures.take(textureId, inputMatrix)
                 it.next(pictures, texture.timestamp)
             }
-            val uniforms = correction?.let { plain.withGain(it.gain) } ?: plain
+            val uniforms = correction?.let { LookUniforms.ofCurve(it.curve) } ?: look().uniforms()
             if (correction != null) moveView(correction)
             val lost = mutableListOf<Any>()
             for ((key, output) in outputs) {

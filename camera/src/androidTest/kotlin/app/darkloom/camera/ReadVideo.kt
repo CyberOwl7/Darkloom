@@ -51,21 +51,27 @@ internal fun readVideo(context: Context, video: Uri, width: Int, height: Int, on
 /** Each pixel is the average of a grid of places, so that fine detail does not flicker. */
 private fun Image.small(width: Int, height: Int, isFullRange: Boolean): IntArray {
     val area = cropRect
-    fun average(plane: Image.Plane, column: Int, row: Int, shrink: Int, grid: Int): Float {
+    val planes = planes
+    // Reading arrays is many times faster than asking the buffer for each byte.
+    val bytes = planes.map { plane -> plane.buffer.duplicate().let { ByteArray(it.remaining()).also(it::get) } }
+    fun average(plane: Int, column: Int, row: Int, shrink: Int, grid: Int): Float {
+        val source = bytes[plane]
+        val rowStride = planes[plane].rowStride
+        val pixelStride = planes[plane].pixelStride
         var sum = 0
         for (i in 0 until grid) for (j in 0 until grid) {
             val x = (area.left + (column * grid + i) * area.width() / (width * grid)) / shrink
             val y = (area.top + (row * grid + j) * area.height() / (height * grid)) / shrink
-            sum += plane.buffer.get(y * plane.rowStride + x * plane.pixelStride).toInt() and 0xFF
+            sum += source[y * rowStride + x * pixelStride].toInt() and 0xFF
         }
         return sum / (grid * grid).toFloat()
     }
     return IntArray(width * height) {
         val stretch = if (isFullRange) 1f else 255f / 224
-        val brightness = average(planes[0], it % width, it / width, 1, 4)
+        val brightness = average(0, it % width, it / width, 1, 4)
         val luma = if (isFullRange) brightness else (brightness - 16) * 255 / 219
-        val blue = (average(planes[1], it % width, it / width, 2, 2) - 128) * stretch
-        val red = (average(planes[2], it % width, it / width, 2, 2) - 128) * stretch
+        val blue = (average(1, it % width, it / width, 2, 2) - 128) * stretch
+        val red = (average(2, it % width, it / width, 2, 2) - 128) * stretch
         fun level(value: Float) = value.toInt().coerceIn(0, 255)
         Color.rgb(level(luma + 1.5748f * red), level(luma - 0.1873f * blue - 0.4681f * red), level(luma + 1.8556f * blue))
     }

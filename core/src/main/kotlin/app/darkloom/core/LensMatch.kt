@@ -30,8 +30,8 @@ class LensMatch(private val onHidden: (String) -> Unit = {}, private val clockGa
 
     /** How to draw one picture. */
     class Correction(
-        /** What to multiply linear red, green and blue by. */
-        val gain: FloatArray,
+        /** What becomes of each sRGB level, as in [LookStage.curve]. */
+        val curve: FloatArray,
         /** How much to enlarge the picture around its middle. Never below 1. */
         val zoom: Float,
         /** Where to move the view, as a share of the picture's width and height. */
@@ -61,8 +61,7 @@ class LensMatch(private val onHidden: (String) -> Unit = {}, private val clockGa
     private var beforeNs = Long.MIN_VALUE
     private var roughBefore: IntArray? = null
     private var alertUntilNs = Long.MIN_VALUE
-    /** Red, green and blue, in stops. */
-    private val match = FloatArray(3)
+    private val match = STRAIGHT.copyOf()
     private var enlarged = 0f
     /** What undoes the change in size, as a power of e. Over 0 shows more of the scene. */
     private var wider = 0f
@@ -101,47 +100,61 @@ class LensMatch(private val onHidden: (String) -> Unit = {}, private val clockGa
         val room = (1 - shown) / 2
         x = x.coerceIn(-room, room)
         y = y.coerceIn(-room, room)
-        return Correction(FloatArray(3) { 2f.pow(match[it]) }, 1 / shown, x, y)
+        return Correction(match.copyOf(), 1 / shown, x, y)
     }
 
     private fun compare(pictures: Pictures, change: Change?, seconds: Float) {
+        // Read before comparing, which takes long enough for the zoom to go on or end.
+        val zoomed = zoomSpeed * ln(2f) * seconds
+        val near = isNearChange
         val started = System.nanoTime()
         val before = pictures.before()
         val now = pictures.now()
         val read = System.nanoTime()
         val step = LensStep.between(before, now)
         val ended = System.nanoTime()
-        if (change == null && step?.isSudden != true) return
+        val isLens = near && step?.looksLikeLens == true && abs(ln(step.scale) - zoomed) > 0.02f
+        if (change == null && step?.isSudden != true && !isLens) return
         if (step != null) {
-            x += step.x
-            y += step.y
-            // A smaller change is the zoom itself, or could not be told.
-            if (isNearChange && abs(step.scale - 1) > 0.015f) wider += ln(step.scale) - zoomSpeed * ln(2f) * seconds
+            // A view that moved further than can be hidden would only drift on top of the jump.
+            val room = enlarged / (1 + enlarged) / 2
+            if (abs(step.x) < 2 * room && abs(step.y) < 2 * room) {
+                x += step.x
+                y += step.y
+                // A smaller change is the zoom itself, or could not be told.
+                if (abs(step.scale - 1) > 0.015f) wider += ln(step.scale) - zoomed
+            }
         }
-        val seen = step?.stops?.takeIf { stops -> stops.any { it != 0f } }
-        (seen ?: change?.stops?.let { known -> FloatArray(3) { known } })?.let(::hide)
+        (if (step?.helps == true) step.curve else change?.stops?.let(::darkened))?.let(::hide)
         val how = if (change != null) "reported" else "seen"
         onHidden("$how: ${step ?: "cannot tell, expected ${change?.stops}"}, enlarged %.3f, reading took %.1f ms, comparing %.1f ms"
             .format(enlarged, (read - started) / 1e6, (ended - read) / 1e6))
     }
 
     private fun relax(seconds: Float) {
-        for (i in match.indices) match[i] *= exp(-seconds / LIGHT_FADE)
+        for (i in match.indices) match[i] = STRAIGHT[i] + (match[i] - STRAIGHT[i]) * exp(-seconds / LIGHT_FADE)
         x *= exp(-seconds / PLACE_FADE)
         y *= exp(-seconds / PLACE_FADE)
         wider *= exp(-seconds / PLACE_FADE)
-        val wanted = if (isNearChange) ROOM else 0f
-        enlarged += (wanted - enlarged) * (1 - exp(-seconds / if (isNearChange) ENLARGE_TIME else SHRINK_TIME))
+        val wanted = if (!isNearChange) 0f else if (zoomSpeed > 0) ROOM_CLOSER else ROOM
+        enlarged += (wanted - enlarged) * (1 - exp(-seconds / if (wanted > enlarged) ENLARGE_TIME else SHRINK_TIME))
     }
 
-    private fun hide(stops: FloatArray) {
-        for (i in match.indices) match[i] -= stops[i]
-        val brightness = match.average().toFloat()
+    /** The new picture first gets the tones of the last one, and then what was done to that one. */
+    private fun hide(curve: FloatArray) {
+        val last = match.copyOf()
         for (i in match.indices) {
-            val colour = (match[i] - brightness).coerceIn(-MOST_COLOUR, MOST_COLOUR)
-            match[i] = brightness.coerceIn(-MOST_BRIGHTNESS, MOST_BRIGHTNESS) + colour
+            val colour = i % 3
+            val at = curve[i] * (Curves.STEPS - 1)
+            val low = minOf(at.toInt(), Curves.STEPS - 2)
+            val from = last[low * 3 + colour]
+            match[i] = from + (last[(low + 1) * 3 + colour] - from) * (at - low)
         }
     }
+
+    /** The curve for a picture that is known to be [stops] brighter. */
+    private fun darkened(stops: Float) =
+        FloatArray(STRAIGHT.size) { LookMath.toEncoded(LookMath.toLinear(STRAIGHT[it]) * 2f.pow(-stops)).coerceAtMost(1f) }
 
     /**
      * The change if another lens took this picture and not the one before. News that comes too late is dropped,
@@ -168,13 +181,14 @@ class LensMatch(private val onHidden: (String) -> Unit = {}, private val clockGa
         /** Seconds for most of each correction to go away. */
         private const val LIGHT_FADE = 1.2f
         private const val PLACE_FADE = 0.5f
-        private const val ENLARGE_TIME = 0.15f
+        private const val ENLARGE_TIME = 0.25f
         private const val SHRINK_TIME = 1.2f
         private const val ROOM = 0.1f
+        /** A longer lens shows things larger than expected, and undoing that takes about 0.05 of the room. */
+        private const val ROOM_CLOSER = 0.17f
         private const val ALERT_NS = 1_000_000_000L
         private const val CLOCKS_AGREE_NS = 2_000_000_000L
         private const val TIMESTAMP_SLACK_NS = 1_000_000L
-        private const val MOST_BRIGHTNESS = 2f
-        private const val MOST_COLOUR = 0.4f
+        private val STRAIGHT = Curves().table()
     }
 }
