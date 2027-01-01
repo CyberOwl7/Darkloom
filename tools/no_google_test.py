@@ -22,6 +22,7 @@ import publish
 PACKAGE = "app.darkloom"
 GOOGLE = ("com.google.android.gms", "com.google.android.gsf", "com.android.vending")
 PORT = 8123
+PICTURE = build.ROOT / "build/no-google-failure.png"
 
 
 def adb(*args):
@@ -50,14 +51,12 @@ def wait_for(name, seconds=30, package=PACKAGE):
     """Waits for the enabled control whose whole text or description matches, and returns its middle."""
     end = time.monotonic() + seconds
     while True:
-        seen = nodes()
-        for node in seen:
+        for node in nodes():
             if f'package="{package}"' in node and re.search(rf' (content-desc|text)="(?:{name})"', node) and ' enabled="true"' in node:
                 x1, y1, x2, y2 = map(int, re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node).groups())
                 return str((x1 + x2) // 2), str((y1 + y2) // 2)
         if time.monotonic() > end:
-            words = [word for node in seen for word in re.findall(r' (?:content-desc|text)="([^"]+)"', node)]
-            sys.exit(f"'{name}' is not on the screen. It shows: {words}\n{crashes()}")
+            fail(f"'{name}' is not on the screen.")
 
 
 def tap(name, **options):
@@ -77,6 +76,20 @@ def crashes():
     return adb("logcat", "-d", "-b", "crash")
 
 
+def fail(problem):
+    """Stops the test with everything that helps to explain it."""
+    words = [word for node in nodes() for word in re.findall(r' (?:content-desc|text)="([^"]+)"', node)]
+    windows = [line.strip() for line in adb("shell", "dumpsys", "window").splitlines() if "mCurrentFocus" in line]
+    log = adb("logcat", "-d").splitlines()
+    process = adb("shell", f"pidof {PACKAGE}; true").strip()
+    app = [line for line in log if process and f" {process} " in line]
+    system = [line for line in log if re.search(r"Input(Dispatcher|Reader|Manager)|ANR|not responding|WindowManager", line)]
+    with open(PICTURE, "wb") as file:
+        build.adb("exec-out", "screencap", "-p", stdout=file)
+    print(*app[-150:], "", *system[-60:], "", crashes(), sep="\n")
+    sys.exit(f"{problem}\nIn front: {windows}\nThe screen shows: {words}\nA picture of it is in {PICTURE}.")
+
+
 def wait_for_media(kind):
     # Not by owner: Android hides from the shell which app saved a file.
     query = f"content query --uri content://media/external/{kind}/media --projection relative_path:_size:is_pending"
@@ -86,10 +99,7 @@ def wait_for_media(kind):
         if re.search(r"relative_path=DCIM/Darkloom/, _size=[1-9]\d*, is_pending=0", listed):
             return
         time.sleep(1)
-    words = [word for node in nodes() for word in re.findall(r' (?:content-desc|text)="([^"]+)"', node)]
-    process = adb("shell", f"pidof {PACKAGE}; true").strip()
-    log = "\n".join(adb("logcat", "-d", f"--pid={process}").splitlines()[-250:]) if process else "The app is not running."
-    sys.exit(f"The camera saved nothing in {kind}. Listed: {listed}\nThe screen shows: {words}\n{crashes()}\n{log}")
+    fail(f"The camera saved nothing in {kind}. Listed: {listed}")
 
 
 def version():
@@ -98,7 +108,10 @@ def version():
 
 def use_app():
     adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
-    tap("Take photo", seconds=90)
+    wait_for("Take photo", seconds=90)
+    # The first picture from a fresh emulator's camera takes a while.
+    time.sleep(10)
+    tap("Take photo")
     wait_for_media("images")
     print("Took a photo", flush=True)
     tap("Video")
@@ -138,7 +151,7 @@ def update():
             print("Installed an update", flush=True)
             return
         time.sleep(1)
-    sys.exit(f"The update was not installed.\n{crashes()}")
+    fail("The update was not installed.")
 
 
 def main():

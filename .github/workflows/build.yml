@@ -66,4 +66,6 @@ jobs:
         if: always()
         with:
           name: emulator-test-results
-          path: "*/build/outputs/androidTest-results/"
+          path: |
+            */build/outputs/androidTest-results/
+            build/no-google-failure.png
