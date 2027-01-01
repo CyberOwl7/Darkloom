@@ -188,6 +188,10 @@ private fun LookPanel(model: VideoEditorModel, edit: VideoEdit, clip: Clip) {
     val look = clip.look
     fun set(new: Look, name: String?) =
         model.change(edit.change(clip.id) { it.copy(look = new) }, gesture = name?.let { "$it ${clip.id}" })
+    FilterRow(clip, model::frame) { set(it, null) }
+    look.filter?.let { filter ->
+        PercentSlider("Strength", filter.strength, model::endGesture) { set(look.copy(filter = filter.copy(strength = it)), "strength") }
+    }
     Row {
         TextButton(onClick = { set(Look.NEUTRAL, null) }, enabled = look != Look.NEUTRAL) { Text("Reset") }
         if (edit.clips.size > 1) {
@@ -198,7 +202,10 @@ private fun LookPanel(model: VideoEditorModel, edit: VideoEdit, clip: Clip) {
     }
     LabelledSlider("Exposure", look.exposure, -2f..2f, model::endGesture) { set(look.copy(exposure = it), "exposure") }
     LabelledSlider("Contrast", look.contrast, -1f..1f, model::endGesture) { set(look.copy(contrast = it), "contrast") }
+    LabelledSlider("Highlights", look.highlights, -1f..1f, model::endGesture) { set(look.copy(highlights = it), "highlights") }
+    LabelledSlider("Shadows", look.shadows, -1f..1f, model::endGesture) { set(look.copy(shadows = it), "shadows") }
     LabelledSlider("Colour", look.saturation, -1f..1f, model::endGesture) { set(look.copy(saturation = it), "saturation") }
+    LabelledSlider("Vibrance", look.vibrance, -1f..1f, model::endGesture) { set(look.copy(vibrance = it), "vibrance") }
     LabelledSlider("Warmth", look.temperature, -1f..1f, model::endGesture) { set(look.copy(temperature = it), "temperature") }
     LabelledSlider("Tint", look.tint, -1f..1f, model::endGesture) { set(look.copy(tint = it), "tint") }
 }
