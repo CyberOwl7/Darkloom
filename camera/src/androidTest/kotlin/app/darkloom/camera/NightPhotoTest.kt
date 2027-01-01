@@ -82,7 +82,12 @@ class NightPhotoTest {
     /** Six or more pictures merged into one at full size. The photo is checked, not how good it looks. */
     @Test fun ourOwnBurstBecomesOnePhoto() {
         openCamera { it.mergesOwn = true }
-        assumeTrue("This camera cannot be set by hand", SceneMode.NIGHT in model.sceneModes)
+        // An emulator's two cameras can differ in what they allow.
+        if (SceneMode.NIGHT !in model.sceneModes && model.features.canSwitch) {
+            onMain { model.switchLens() }
+            SystemClock.sleep(4_000)
+        }
+        assumeTrue("No camera can be set by hand", SceneMode.NIGHT in model.sceneModes)
         for (style in PhotoStyle.entries) {
             onMain { model.pickStyle(style) }
             SystemClock.sleep(3_000)

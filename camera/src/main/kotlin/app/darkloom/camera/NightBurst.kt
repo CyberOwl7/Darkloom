@@ -47,9 +47,11 @@ internal class BurstStart(
         /** Whether the camera lets an app set everything a burst needs. */
         fun isPossible(info: CameraInfo): Boolean {
             val abilities = info.cameraCharacteristics.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: return false
-            return CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in abilities &&
+            val isPossible = CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in abilities &&
                 CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_POST_PROCESSING in abilities &&
                 plainProcessing(info).curve != null && largestYuv(info) != null
+            if (!isPossible) Log.i("NightBurst", "Not possible: abilities ${abilities.toList()}, ${plainProcessing(info)}, ${largestYuv(info)}")
+            return isPossible
         }
 
         /** Returns null if the camera did not say enough about its last picture. */
