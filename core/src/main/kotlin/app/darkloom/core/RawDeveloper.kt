@@ -92,13 +92,24 @@ class RawDeveloper(private val dng: Dng) {
         val planes = patch.planes.mapIndexed { plane, from ->
             val to = FloatArray(width * height)
             val grid = grids[plane]
-            for (py in 0 until height) for (px in 0 until width) {
-                to[py * width + px] = if (isStraight) {
-                    from[py * patch.width + px]
-                } else {
-                    val gx = grid.x(x + px, y + py) - patch.x
-                    val gy = grid.y(x + px, y + py) - patch.y
-                    smooth(from, patch.width, patch.height, gx.toFloat(), gy.toFloat())
+            for (py in 0 until height) {
+                if (isStraight) {
+                    System.arraycopy(from, py * patch.width, to, py * width, width)
+                    continue
+                }
+                var gx = (grid.x(x, y + py) - patch.x).toFloat()
+                var gy = (grid.y(x, y + py) - patch.y).toFloat()
+                // No lens bends so much that a straight line between places this close is visibly wrong.
+                for (start in 0 until width step BEND_STEP) {
+                    val nextX = (grid.x(x + start + BEND_STEP, y + py) - patch.x).toFloat()
+                    val nextY = (grid.y(x + start + BEND_STEP, y + py) - patch.y).toFloat()
+                    for (i in 0 until min(BEND_STEP, width - start)) {
+                        val part = i / BEND_STEP.toFloat()
+                        to[py * width + start + i] =
+                            smooth(from, patch.width, patch.height, gx + (nextX - gx) * part, gy + (nextY - gy) * part)
+                    }
+                    gx = nextX
+                    gy = nextY
                 }
             }
             to
@@ -274,14 +285,18 @@ class RawDeveloper(private val dng: Dng) {
         if (amount > 0) {
             val redPart = FloatArray(size) { red[it] * gain[0] - light[it] }
             val bluePart = FloatArray(size) { blue[it] * gain[2] - light[it] }
-            fun variance(colour: Int, light: Float): Float {
-                val (scale, offset) = dng.noise[colour]
-                return (scale * max(light, 0f) / gain[colour] + offset) * gain[colour] * gain[colour]
+            // The noise of the brightness, which is a quarter red, half green and a quarter blue.
+            var scale = 0f
+            var offset = 0f
+            for ((colour, part) in listOf(1, 4, 1).withIndex()) {
+                val (own, fixed) = dng.noise[colour]
+                scale += amount * part / 16 * own * gain[colour]
+                offset += amount * part / 16 * fixed * gain[colour] * gain[colour]
             }
-            fun lightNoise(l: Float) = amount * (variance(0, l) + 4 * variance(1, l) + variance(2, l)) / 16
-            newLight = boxes.follow(light, light, reach / 3) { lightNoise(it) }
-            val newRed = boxes.follow(redPart, light, reach) { 4 * lightNoise(it) }
-            val newBlue = boxes.follow(bluePart, light, reach) { 4 * lightNoise(it) }
+            newLight = boxes.follow(light, boxes.Guide(light, reach / 3), scale, offset)
+            val guide = boxes.Guide(light, reach)
+            val newRed = boxes.follow(redPart, guide, 4 * scale, 4 * offset)
+            val newBlue = boxes.follow(bluePart, guide, 4 * scale, 4 * offset)
             // Zero noise reduction leaves the colours alone, and half already smooths them fully.
             val mix = min(1f, 2 * settings.noise)
             for (i in 0 until size) {
@@ -328,33 +343,39 @@ class RawDeveloper(private val dng: Dng) {
             val sums = FloatArray(width)
             for (y in 0 until min(reach, height)) for (x in 0 until width) sums[x] += across[y * width + x]
             for (y in 0 until height) {
-                val count = min(y + reach, height - 1) - max(y - reach, 0) + 1
-                for (x in 0 until width) {
-                    if (y + reach < height) sums[x] += across[(y + reach) * width + x]
-                    if (y - reach - 1 >= 0) sums[x] -= across[(y - reach - 1) * width + x]
-                    result[y * width + x] = sums[x] / count
-                }
+                val row = y * width
+                val share = 1f / (min(y + reach, height - 1) - max(y - reach, 0) + 1)
+                if (y + reach < height) for (x in 0 until width) sums[x] += across[row + reach * width + x]
+                if (y - reach - 1 >= 0) for (x in 0 until width) sums[x] -= across[row - (reach + 1) * width + x]
+                for (x in 0 until width) result[row + x] = sums[x] * share
             }
             return result
         }
 
+        /** What [follow] needs to know about the picture it follows, so that two colours can share it. */
+        inner class Guide(val values: FloatArray, val reach: Int) {
+            val mean = average(values, reach)
+            val squares = average(FloatArray(values.size) { values[it] * values[it] }, reach)
+        }
+
         /**
-         * Smooths [values] except where they change together with [guide] by more than [noise] explains: the guided
-         * filter of He, Sun and Tang (2010), with the camera's own noise as its threshold. Inline, because [noise]
-         * would otherwise make two objects for every pixel.
+         * Smooths [values] except where they change together with the guide by more than noise explains: the guided
+         * filter of He, Sun and Tang (2010), with the camera's own noise as its threshold. That grows with the light.
          */
-        inline fun follow(values: FloatArray, guide: FloatArray, reach: Int, noise: (Float) -> Float): FloatArray {
-            val meanGuide = average(guide, reach)
-            val meanValues = if (values === guide) meanGuide else average(values, reach)
-            val both = average(FloatArray(values.size) { values[it] * guide[it] }, reach)
-            val squares = if (values === guide) both else average(FloatArray(values.size) { guide[it] * guide[it] }, reach)
+        fun follow(values: FloatArray, guide: Guide, noiseScale: Float, noiseOffset: Float): FloatArray {
+            val light = guide.values
+            val reach = guide.reach
+            val isSame = values === light
+            val meanValues = if (isSame) guide.mean else average(values, reach)
+            val both = if (isSame) guide.squares else average(FloatArray(values.size) { values[it] * light[it] }, reach)
             val slope = FloatArray(values.size) {
-                val spread = max(squares[it] - meanGuide[it] * meanGuide[it], 0f)
-                (both[it] - meanValues[it] * meanGuide[it]) / (spread + noise(meanGuide[it]) + 1e-9f)
+                val mean = guide.mean[it]
+                val spread = max(guide.squares[it] - mean * mean, 0f)
+                (both[it] - meanValues[it] * mean) / (spread + noiseScale * max(mean, 0f) + noiseOffset + 1e-9f)
             }
-            val start = average(FloatArray(values.size) { meanValues[it] - slope[it] * meanGuide[it] }, reach)
+            val start = average(FloatArray(values.size) { meanValues[it] - slope[it] * guide.mean[it] }, reach)
             val meanSlope = average(slope, reach)
-            return FloatArray(values.size) { meanSlope[it] * guide[it] + start[it] }
+            return FloatArray(values.size) { meanSlope[it] * light[it] + start[it] }
         }
     }
 
@@ -453,6 +474,7 @@ class RawDeveloper(private val dng: Dng) {
 
     private companion object {
         const val TILE = 320
+        const val BEND_STEP = 8
         const val OPAQUE = 0xFF shl 24
     }
 }
@@ -509,20 +531,15 @@ private fun smooth(from: FloatArray, width: Int, height: Int, x: Float, y: Float
     val y0 = floor(y).toInt()
     val fx = x - x0
     val fy = y - y0
-    val a = (x0 - 1).coerceIn(0, width - 1)
-    val b = x0.coerceIn(0, width - 1)
-    val c = (x0 + 1).coerceIn(0, width - 1)
-    val d = (x0 + 2).coerceIn(0, width - 1)
-    val weightA = weight(1 + fx)
-    val weightB = weight(fx)
-    val weightC = weight(1 - fx)
-    val weightD = weight(2 - fx)
-    var sum = 0f
-    for (j in -1..2) {
-        val row = (y0 + j).coerceIn(0, height - 1) * width
-        val line = from[row + a] * weightA + from[row + b] * weightB + from[row + c] * weightC + from[row + d] * weightD
-        sum += line * weight(abs(j - fy))
-    }
+    val a = weight(1 + fx)
+    val b = weight(fx)
+    val c = weight(1 - fx)
+    val d = weight(2 - fx)
+    // The patch is a little larger than what is needed, so this only matters for a lens that bends in a strange way.
+    val at = (y0 - 1).coerceIn(0, height - 4) * width + (x0 - 1).coerceIn(0, width - 4)
+    fun line(i: Int) = from[i] * a + from[i + 1] * b + from[i + 2] * c + from[i + 3] * d
+    val sum = line(at) * weight(1 + fy) + line(at + width) * weight(fy) +
+        line(at + 2 * width) * weight(1 - fy) + line(at + 3 * width) * weight(2 - fy)
     return min(sum, 1f)
 }
 
