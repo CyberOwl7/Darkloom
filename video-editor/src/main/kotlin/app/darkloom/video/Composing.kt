@@ -19,6 +19,7 @@ import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
 import app.darkloom.core.Look
 import app.darkloom.engine.LookVideoEffect
+import app.darkloom.engine.hlgVideoEffect
 
 /**
  * Turns an edit into what Media3 plays and exports. Both use this one function, so they cannot drift apart.
@@ -41,8 +42,13 @@ internal fun VideoEdit.toComposition(
             .setSpeed(SpeedParameters(ConstantSpeed(clip.speed), /* shouldMaintainPitch= */ true))
             // Without a limit, a clip at four times the speed would have four times the frames.
             .setFrameRate(MAX_FRAME_RATE)
-            // The look comes first, so that it leaves the black bars black.
-            .setEffects(Effects(listOf(volume(clip.volume)), listOf(LookVideoEffect { look(clip) }, frame)))
+            // The frame comes last, so that the look leaves the black bars black.
+            .setEffects(
+                Effects(
+                    listOf(volume(clip.volume)),
+                    listOfNotNull(if (clip.hlg) hlgVideoEffect() else null, LookVideoEffect { look(clip) }, frame),
+                ),
+            )
             .build()
     }
     val sequences = buildList {

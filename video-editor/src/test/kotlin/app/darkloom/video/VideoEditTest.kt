@@ -109,6 +109,12 @@ class VideoEditTest {
         assertEquals(5_000, edit.samePicture(3_000, edit.move(1, 1)))
     }
 
+    @Test fun playingStartsClearOfTheNextClip() {
+        assertEquals(10_000, edit.safeStart(9_950))
+        assertEquals(9_900, edit.safeStart(9_900))
+        assertEquals(11_990, edit.safeStart(11_990))
+    }
+
     @Test fun savedEditsOpenUnchanged() {
         val full = edit.addCaption(Caption("Ha ✨", box = true), 0)
             .copy(music = Music("m", "Song", 5_000))

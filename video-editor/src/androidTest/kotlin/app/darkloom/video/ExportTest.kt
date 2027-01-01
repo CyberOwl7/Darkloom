@@ -10,20 +10,12 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.Log
 import androidx.annotation.OptIn
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.Size
 import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.transformer.Composition
 import androidx.media3.transformer.CompositionPlayer
-import androidx.media3.transformer.EditedMediaItem
-import androidx.media3.transformer.EditedMediaItemSequence
-import androidx.media3.transformer.ExportException
-import androidx.media3.transformer.ExportResult
-import androidx.media3.transformer.Transformer
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.darkloom.core.Look
@@ -37,24 +29,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.sin
 
 /** Exports real edits of small videos made here, and looks at the frames that come out. */
 @OptIn(UnstableApi::class, ExperimentalApi::class)
 @RunWith(AndroidJUnit4::class)
 class ExportTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
-    private val folder = File(context.cacheDir, "export-test").apply { mkdirs() }
+    private val media = TestMedia(context)
+    private val folder = media.folder
 
-    @After fun cleanUp() {
-        folder.deleteRecursively()
-    }
+    @After fun cleanUp() = media.close()
 
     @Test fun clipsAreCutMovedAndSpedUp() {
         val video = source(640, 360, RED, GREEN, BLUE)
@@ -110,9 +97,7 @@ class ExportTest {
     }
 
     @Test fun musicRepeatsUnderASilentVideo() {
-        val song = File(folder, "song.wav").apply { writeBytes(tone(seconds = 1)) }
-        val music = VideoFiles(context).readMusic(Uri.fromFile(song))!!
-        val out = export(edit(source(640, 360, RED, GREEN, BLUE)).copy(music = music))
+        val out = export(edit(source(640, 360, RED, GREEN, BLUE)).copy(music = media.music()))
         assertEquals("yes", read(out) { it.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) })
         assertEquals(3_000f, length(out).toFloat(), 150f)
     }
@@ -140,48 +125,14 @@ class ExportTest {
 
     // Help
 
-    private fun edit(video: File): VideoEdit {
-        val info = checkNotNull(VideoFiles(context).readVideo(Uri.fromFile(video)))
-        return VideoEdit(listOf(info.clip.copy(id = 1)), info.width, info.height)
-    }
+    private fun edit(video: File) = media.edit(video)
+
+    private fun source(width: Int, height: Int, vararg colours: Int) = media.source(width, height, *colours)
 
     private fun export(edit: VideoEdit): File =
         File(folder, "out-${System.nanoTime()}.mp4").also {
             runBlocking { Exporter.write(context, edit, it) }
         }
-
-    /** A video that shows each colour for one second, without sound. */
-    private fun source(width: Int, height: Int, vararg colours: Int): File {
-        val items = colours.mapIndexed { i, colour ->
-            val picture = File(folder, "colour-$width-$i-${System.nanoTime()}.png")
-            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { eraseColor(colour) }
-            picture.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            EditedMediaItem.Builder(
-                MediaItem.Builder().setUri(Uri.fromFile(picture)).setImageDurationMs(1_000).build(),
-            ).setFrameRate(30).setDurationUs(1_000_000).build()
-        }
-        val out = File(folder, "source-${System.nanoTime()}.mp4")
-        val done = CountDownLatch(1)
-        var failure: Exception? = null
-        onMain {
-            Transformer.Builder(context).setUsePlatformDiagnostics(false)
-                // The emulator's HEVC encoder cannot reach even this size, and Media3 then shrinks the picture.
-                .setVideoMimeType(MimeTypes.VIDEO_H264).build().apply {
-                addListener(object : Transformer.Listener {
-                    override fun onCompleted(composition: Composition, result: ExportResult) = done.countDown()
-
-                    override fun onError(composition: Composition, result: ExportResult, exception: ExportException) {
-                        failure = exception
-                        done.countDown()
-                    }
-                })
-                start(Composition.Builder(EditedMediaItemSequence.withVideoFrom(items)).build(), out.path)
-            }
-        }
-        check(done.await(60, TimeUnit.SECONDS)) { "No test video was made" }
-        failure?.let { throw it }
-        return out
-    }
 
     /** Runs the editor's own preview player into memory and returns what it shows at [timeMs]. */
     private fun preview(edit: VideoEdit, timeMs: Long): Bitmap {
@@ -265,18 +216,6 @@ class ExportTest {
     }
 
     private fun channels(colour: Int) = listOf(Color.red(colour), Color.green(colour), Color.blue(colour))
-
-    /** A WAV file with a steady note. */
-    private fun tone(seconds: Int): ByteArray {
-        val rate = 44_100
-        val bytes = rate * seconds * 2
-        return ByteBuffer.allocate(44 + bytes).order(ByteOrder.LITTLE_ENDIAN).apply {
-            put("RIFF".toByteArray()).putInt(36 + bytes).put("WAVEfmt ".toByteArray()).putInt(16)
-            putShort(1).putShort(1).putInt(rate).putInt(rate * 2).putShort(2).putShort(16)
-            put("data".toByteArray()).putInt(bytes)
-            for (i in 0 until rate * seconds) putShort((sin(2 * PI * 440 * i / rate) * 12_000).toInt().toShort())
-        }.array()
-    }
 
     private companion object {
         val RED = Color.rgb(200, 40, 40)

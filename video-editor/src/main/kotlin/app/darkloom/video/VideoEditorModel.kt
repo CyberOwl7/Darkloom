@@ -16,6 +16,7 @@ import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.CompositionPlayer
 import app.darkloom.core.Look
+import app.darkloom.engine.PhotoRenderer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -204,7 +205,7 @@ internal class VideoEditorModel(context: Context, private val original: Uri) {
             player.pause()
         } else {
             show(edit)
-            if (positionMs >= edit.durationMs - 50) seek(0)
+            if (positionMs >= edit.durationMs - 50) seek(0) else seek(edit.safeStart(positionMs))
             player.play()
         }
     }
@@ -226,7 +227,9 @@ internal class VideoEditorModel(context: Context, private val original: Uri) {
     fun seek(timeMs: Long) {
         val edit = edit ?: return
         positionMs = timeMs.coerceIn(0, edit.durationMs)
-        player.seekTo(playerTime(positionMs, edit))
+        val target = playerTime(positionMs, edit)
+        // Seeking to where the player already is would silence it (androidx/media issue 3482).
+        if (target != player.currentPosition) player.seekTo(target)
     }
 
     fun stopScrubbing() {
@@ -237,7 +240,7 @@ internal class VideoEditorModel(context: Context, private val original: Uri) {
     }
 
     private var trimJob: Job? = null
-    private var trimWanted: Pair<String, Long>? = null
+    private var trimWanted: Pair<Clip, Long>? = null
 
     /**
      * Trims while a finger drags an edge. [timelineMs] moves the timeline along, and may leave the video
@@ -248,14 +251,18 @@ internal class VideoEditorModel(context: Context, private val original: Uri) {
         change(new, gesture = "trim $clipId $atStart")
         positionMs = timelineMs
         val clip = new.clip(clipId) ?: return
-        trimWanted = clip.uri to if (atStart) clip.startMs else (clip.endMs - 1).coerceAtLeast(0)
+        trimWanted = clip to if (atStart) clip.startMs else (clip.endMs - 1).coerceAtLeast(0)
         if (trimJob?.isActive == true) return
         // Finding a frame is slower than a finger, so only the newest place is looked up each time.
         trimJob = scope.launch {
             while (true) {
-                val (uri, time) = trimWanted ?: break
+                val (wanted, time) = trimWanted ?: break
                 trimWanted = null
-                val frame = withContext(Dispatchers.IO) { files.frame(uri, time, TRIM_FRAME_PIXELS, exact = true) }
+                val frame = withContext(Dispatchers.IO) {
+                    files.frame(wanted.uri, time, TRIM_FRAME_PIXELS, exact = true)?.let {
+                        if (wanted.look == Look.NEUTRAL) it else PhotoRenderer().render(it, wanted.look)
+                    }
+                }
                 if (frame != null) trimFrame = frame
             }
         }

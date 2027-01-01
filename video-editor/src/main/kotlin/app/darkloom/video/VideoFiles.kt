@@ -3,6 +3,7 @@ package app.darkloom.video
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -27,7 +28,10 @@ internal class VideoFiles(private val context: Context) {
         if (length <= 0 || width <= 0 || height <= 0) return@read null
         val sideways = (number(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) ?: 0) % 180 != 0L
         VideoInfo(
-            Clip(uri.toString(), length),
+            Clip(
+                uri.toString(), length,
+                hlg = number(MediaMetadataRetriever.METADATA_KEY_COLOR_TRANSFER) == MediaFormat.COLOR_TRANSFER_HLG.toLong(),
+            ),
             width = if (sideways) height else width,
             height = if (sideways) width else height,
         )

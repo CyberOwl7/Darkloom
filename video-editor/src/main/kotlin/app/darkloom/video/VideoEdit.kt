@@ -44,6 +44,16 @@ data class VideoEdit(
         return new.startOf(clip.id) + clip.toTimeline(source)
     }
 
+    /**
+     * Where to start playing from [timeMs]. Media3 1.11 can freeze if it starts just before the next clip
+     * (androidx/media issue 3452), so this skips those last few frames.
+     */
+    fun safeStart(timeMs: Long): Long {
+        val clip = clipAt(timeMs) ?: return timeMs
+        val end = startOf(clip.id) + clip.durationMs
+        return if (clip.id != clips.last().id && (end - timeMs) * clip.speed < 80) end else timeMs
+    }
+
     // Clips. Captions stay with the picture they were placed on when clips before them change.
 
     fun change(id: Long, change: (Clip) -> Clip): VideoEdit =
@@ -158,6 +168,8 @@ data class Clip(
     val speed: Float = 1f,
     val volume: Float = 1f,
     val look: Look = Look.NEUTRAL,
+    /** An HLG video, the kind of HDR most phones record. It needs its brightness put right. */
+    val hlg: Boolean = false,
     val id: Long = 0,
 ) {
     /** How long the clip lasts in the finished video. */

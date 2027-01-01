@@ -1,0 +1,25 @@
+package app.darkloom.core
+
+import kotlin.math.exp
+
+/**
+ * Brings an HLG video back to normal brightness after Media3 has turned it into ordinary colour. Media3 keeps
+ * room for highlights up to 500 nits, which leaves white paper at a quarter of full light. This raises white to
+ * where people expect it and presses the highlights above it together instead of cutting them off.
+ */
+object HlgBrightness {
+    /** HLG's reference white (signal 0.75), as linear light in Media3's result. */
+    const val WHITE = 0.24f
+
+    /** Takes and returns one encoded channel, from 0 to 1. */
+    fun apply(encoded: Float): Float {
+        val light = LookMath.toLinear(encoded) / WHITE * GAIN
+        val pressed = if (light <= KNEE) light else 1 - (1 - KNEE) * exp(-(light - KNEE) / (1 - KNEE))
+        return LookMath.toEncoded(pressed).coerceIn(0f, 1f)
+    }
+
+    private const val GAIN = 0.9f
+
+    /** Light below this is only scaled, so skin and most of the picture keep their contrast. */
+    private const val KNEE = 0.63f
+}

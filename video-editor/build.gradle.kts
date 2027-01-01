@@ -29,5 +29,6 @@ dependencies {
     implementation(libs.lifecycle.compose)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(libs.media3.exoplayer)
     androidTestImplementation(libs.test.runner)
 }

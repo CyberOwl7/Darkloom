@@ -38,7 +38,8 @@ Put each new part in its own module (next: `photo-editor`), depending on
 - Versions live in `gradle/libs.versions.toml`. Stable releases only.
 - Media3's `CompositionPlayer` is experimental, so the video editor has one video track, plus music.
 - Changing the player's composition rebuilds it, so slider and trim drags wait for the finger to lift. Looks change live.
-- Edited videos are always saved as SDR. An unfinished edit is kept as JSON per original, so give new fields a default.
+- Edited videos are always saved as SDR. Media3 makes HLG clips too dark, so `HlgBrightness` puts that right first.
+  An unfinished edit is kept as JSON per original, so give new fields a default.
 
 ## Build and test
 
