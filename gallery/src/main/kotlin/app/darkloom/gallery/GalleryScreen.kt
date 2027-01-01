@@ -272,7 +272,7 @@ private fun Browser(
                     items.isEmpty() -> EmptyState(emptyIcon(place), emptyText(place), Modifier.padding(bottom = bottom))
                     else -> grids.SaveableStateProvider(if (query == null) place.toString() else "search $query") {
                         MediaGrid(
-                            items, model.pictures, selection, bottom,
+                            items, model.pictures, selection, bottom, playing = model.viewing == null,
                             onOpen = { model.viewing = it.id },
                             onToggle = { picked = if (it.id in picked) picked - it.id else picked + it.id },
                         )

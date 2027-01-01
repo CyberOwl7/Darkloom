@@ -28,6 +28,8 @@ Everything stays on the phone: no account, cloud or analytics.
   With RAW on, each lens is opened by itself, because RAW from the combined camera always comes from the main one.
 - `gallery`: `MediaLibrary` reads MediaStore, `GalleryViewModel` joins it with the user's albums (Room, ids only),
   `Place` says what a grid shows. Thumbnails come from Android's own cache.
+  `MovingPictures` plays animations: Android's decoder does all but animated PNGs, which `AnimatedPng` (`core`) reads.
+  `MovingThumbnails` moves what is on the screen once the grid rests, and only redraws. Videos show six moments, kept in the cache.
 - `photo-editor`: `Edit` is everything done to one photo. `EditorModel` holds the screen's state and undo `History`.
   `PhotoFiles` opens, saves and remembers the `Edit` behind each saved copy (`files/photo-edits`, by MediaStore id).
 - `video-editor`: `VideoEdit` is the whole edit and all its rules, in plain Kotlin. `toComposition` turns it into what Media3
@@ -97,6 +99,7 @@ The version is the release tag; it is not stored in the code. Only published bui
 The release key lives in `~/.darkloom` on the user's PC. Never copy it into the repository, a log or a message.
 `tools/update_test.py` tries the updater on an emulator without publishing.
 `tools/no_google_test.py` uses the whole app on an emulator without Google Play services. CI runs it.
+`tools/moving_test.py` checks on an emulator that thumbnails and opened animations move. CI runs it.
 `tools/scroll_test.py` fills an emulator with 10,000 photos and measures the gallery grid.
 `tools/screenshots.py` takes a picture of every screen on an emulator. GitHub runs it when `design` changes and keeps the pictures.
 `tools/check_shader.py` checks the shader without an Android SDK; its header says how to run it.

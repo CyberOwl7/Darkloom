@@ -72,11 +72,13 @@ internal fun MediaGrid(
     pictures: ImageLoader,
     selection: Set<Long>,
     bottom: Dp,
+    playing: Boolean,
     onOpen: (MediaItem) -> Unit,
     onToggle: (MediaItem) -> Unit,
 ) {
     val entries = remember(items) { withMonths(items, ZoneId.systemDefault()) }
     val state = rememberLazyGridState()
+    val moving = rememberMovingThumbnails(state, entries, playing)
     Box(Modifier.fillMaxSize()) {
         LazyVerticalGrid(
             columns = GridCells.Adaptive(88.dp),
@@ -104,7 +106,7 @@ internal fun MediaGrid(
                         style = MaterialTheme.typography.titleMedium,
                     )
                     is GridEntry.Photo -> Cell(
-                        entry.item, pictures,
+                        entry.item, pictures, moving.of(entry.item),
                         isSelected = entry.item.id in selection,
                         isSelecting = selection.isNotEmpty(),
                         onOpen, onToggle,
@@ -121,6 +123,7 @@ internal fun MediaGrid(
 private fun Cell(
     item: MediaItem,
     pictures: ImageLoader,
+    motion: Motion,
     isSelected: Boolean,
     isSelecting: Boolean,
     onOpen: (MediaItem) -> Unit,
@@ -142,10 +145,16 @@ private fun Cell(
             model = item.thumbnail,
             contentDescription = null,
             imageLoader = pictures,
-            modifier = if (isSelected) Modifier.fillMaxSize().padding(10.dp).clip(RoundedCornerShape(12.dp)) else Modifier.fillMaxSize(),
+            modifier = (if (isSelected) Modifier.fillMaxSize().padding(10.dp).clip(RoundedCornerShape(12.dp)) else Modifier.fillMaxSize())
+                .then(remember(motion) { motion.modifier(crop = true) }),
             contentScale = ContentScale.Crop,
         )
-        val note = if (item.isVideo) length(item.durationMs) else if (item.isRaw) "RAW" else null
+        val note = when {
+            item.isVideo -> length(item.durationMs)
+            item.isRaw -> "RAW"
+            item.mimeType == "image/gif" -> "GIF"
+            else -> null
+        }
         if (note != null) {
             Text(
                 note,
