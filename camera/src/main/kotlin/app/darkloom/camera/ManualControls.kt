@@ -178,6 +178,7 @@ internal data class FrameReport(
     val cameraId: String?,
     val exposure: ManualSettings.Exposure?,
     val zoom: Float?,
+    val result: TotalCaptureResult,
 )
 
 /** Hears about every picture, on a camera thread. [lensId] is set when one lens was opened by itself. */
@@ -218,6 +219,7 @@ internal class FrameWatcher(
                 cameraId = id,
                 exposure = exposure,
                 zoom = result.get(CaptureResult.CONTROL_ZOOM_RATIO),
+                result = result,
             ),
         )
     }

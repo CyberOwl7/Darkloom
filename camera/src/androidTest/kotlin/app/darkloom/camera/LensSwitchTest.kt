@@ -5,6 +5,7 @@ import android.content.ContentUris
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.hardware.camera2.CaptureResult
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.SystemClock
@@ -102,8 +103,15 @@ class LensSwitchTest {
             val to = if (lens.zoom < 1f) 1.2f else lens.zoom * 1.35f
             for (byHand in listOf(false, true)) {
                 val plain = measure(from, to, byHand, matching = false)
-                val matched = measure(from, to, byHand, matching = true)
                 val title = "${lens.name}, by hand $byHand"
+                var matched = measure(from, to, byHand, matching = true)
+                // Sometimes a lens points elsewhere, which no matching can hide, so the brightness is measured again.
+                for (again in 1..2) {
+                    if (!matched.pointedAside) break
+                    Log.w(TAG, "$title: the new lens pointed elsewhere, recording again")
+                    matched = measure(from, to, byHand, matching = true)
+                }
+                if (matched.pointedAside) wrong += "$title: the lens pointed elsewhere three times"
                 if (matched.changedLens && matched.biggest > 0.08f) wrong += "$title: ${matched.biggest} stops"
                 if (matched.biggest > plain.biggest + 0.02f) wrong += "$title: ${plain.biggest} stops became ${matched.biggest}"
                 if (matched.rate < plain.rate * 0.9f) wrong += "$title: ${plain.rate} pictures a second became ${matched.rate}"
@@ -244,7 +252,7 @@ class LensSwitchTest {
     }
 
     /** [biggest] is the biggest step in brightness or colour between two pictures, in stops. [rate] is pictures a second. */
-    private class Measured(val biggest: Float, val rate: Float, val changedLens: Boolean = false)
+    private class Measured(val biggest: Float, val rate: Float, val pointedAside: Boolean = false, val changedLens: Boolean = false)
 
     private fun measure(from: Float, to: Float, byHand: Boolean, matching: Boolean): Measured {
         openVideo(matching)
@@ -268,7 +276,7 @@ class LensSwitchTest {
             }
         }) { _, video ->
             measured = compare(title, video)
-            if (!byHand) keep(video, title)
+            keep(video, title)
         }
         onMain { model.onFrame = null }
         val reports = synchronized(frames) { frames.toList() }
@@ -277,9 +285,15 @@ class LensSwitchTest {
                 val (old, new) = pair
                 Log.i(TAG, "$title: picture ${i + 1} at ${new.zoom}x, camera ${old.cameraId} to ${new.cameraId}, " +
                     "${old.exposure} to ${new.exposure}, six later ${reports.getOrNull(i + 7)?.exposure}")
+                // Whether the lens's own steadying holds it to one side.
+                for (at in listOf(i, i + 1, i + 7, i + 31)) {
+                    val result = reports.getOrNull(at)?.result ?: continue
+                    Log.i(TAG, "$title: picture $at, " + LENS_KEYS.joinToString { "${it.name.substringAfter('.')} ${result.get(it)}" } +
+                        ", moved by steadying " + result.get(CaptureResult.STATISTICS_OIS_SAMPLES)?.firstOrNull())
+                }
             }
         Log.i(TAG, "$title: biggest step ${measured.biggest} stops, %.1f pictures a second".format(measured.rate))
-        return Measured(measured.biggest, measured.rate, reports.mapNotNull { it.cameraId }.distinct().size > 1)
+        return Measured(measured.biggest, measured.rate, measured.pointedAside, reports.mapNotNull { it.cameraId }.distinct().size > 1)
     }
 
     /** Puts a copy in this test's own folder, to study later. It goes when the test app is removed. */
@@ -294,12 +308,17 @@ class LensSwitchTest {
         var before: IntArray? = null
         var number = 0
         var biggest = 0f
+        var pointedAside = false
         readVideo(context, video, WIDTH, HEIGHT) { now, timeUs ->
             if (before == null) first = timeUs
             last = timeUs
             before?.let { old ->
                 // Find the same place first, or a moved edge would count as a change in brightness.
                 val (x, y) = shift(old, now)
+                farShift(old, now)?.let {
+                    Log.w(TAG, "$title: video picture $number points elsewhere, moved $it")
+                    pointedAside = true
+                }
                 val steps = listOf(16, 8, 0).map { shift -> step(old, now, shift, x, y) }
                 biggest = maxOf(biggest, steps.maxOf { abs(it) })
                 Log.i(TAG, "$title: video picture $number, %.3f %.3f %.3f stops, moved $x $y".format(*steps.toTypedArray()))
@@ -307,7 +326,7 @@ class LensSwitchTest {
             before = now
             number++
         }
-        return Measured(biggest, if (last > first) (number - 1) * 1e6f / (last - first) else 0f)
+        return Measured(biggest, if (last > first) (number - 1) * 1e6f / (last - first) else 0f, pointedAside)
     }
 
     private fun step(old: IntArray, now: IntArray, shift: Int, dx: Int = 0, dy: Int = 0): Float {
@@ -328,6 +347,41 @@ class LensSwitchTest {
     private fun shift(old: IntArray, now: IntArray): Pair<Int, Int> {
         val (x, y) = bestShift(half(old), half(now), WIDTH / 2, around = 0 to 0, reach = REACH / 2 - 1, edge = REACH / 2)
         return bestShift(old, now, WIDTH, around = 2 * x to 2 * y, reach = 1, edge = REACH)
+    }
+
+    /** Where the view went if it moved over a tenth, in 1/160 of its width. Null if the pictures fit better close by. */
+    private fun farShift(old: IntArray, now: IntArray): Pair<Int, Int>? {
+        val before = tones(quarter(old))
+        val after = tones(quarter(now))
+        val width = WIDTH / 4
+        val height = HEIGHT / 4
+        fun difference(dx: Int, dy: Int): Float {
+            val columns = maxOf(0, -dx) until minOf(width, width - dx)
+            val rows = maxOf(0, -dy) until minOf(height, height - dy)
+            var sum = 0f
+            for (y in rows) for (x in columns) sum += abs(after[(y + dy) * width + x + dx] - before[y * width + x])
+            return sum / (columns.count() * rows.count())
+        }
+        val close = (-3..3).minOf { x -> (-2..2).minOf { y -> difference(x, y) } }
+        if (close < 0.12f) return null
+        val far = (-width * 2 / 5..width * 2 / 5).flatMap { x -> (-height * 2 / 5..height * 2 / 5).map { y -> x to y } }
+            .filter { (x, y) -> abs(x) > width / 10 || abs(y) > height / 10 }
+            .minBy { (x, y) -> difference(x, y) }
+        return if (difference(far.first, far.second) < 0.6f * close) far.first * 4 to far.second * 4 else null
+    }
+
+    /** The share of the picture that is darker than each place, so that brightness does not count. */
+    private fun tones(levels: IntArray): FloatArray {
+        val counts = IntArray(256)
+        for (level in levels) counts[level]++
+        val darker = counts.runningFold(0, Int::plus)
+        return FloatArray(levels.size) { darker[levels[it]] / levels.size.toFloat() }
+    }
+
+    /** Green only. */
+    private fun quarter(pixels: IntArray) = IntArray((WIDTH / 4) * (HEIGHT / 4)) {
+        val corner = it / (WIDTH / 4) * 4 * WIDTH + it % (WIDTH / 4) * 4
+        (0 until 16).sumOf { next -> (pixels[corner + next / 4 * WIDTH + next % 4] shr 8) and 0xFF } / 16
     }
 
     private fun bestShift(old: IntArray, now: IntArray, width: Int, around: Pair<Int, Int>, reach: Int, edge: Int): Pair<Int, Int> {
@@ -399,5 +453,9 @@ class LensSwitchTest {
         const val WIDTH = 160
         const val HEIGHT = 90
         const val REACH = 8
+        val LENS_KEYS = listOf(
+            CaptureResult.LENS_OPTICAL_STABILIZATION_MODE, CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE, CaptureResult.LENS_STATE,
+            CaptureResult.LENS_FOCUS_DISTANCE, CaptureResult.CONTROL_AF_STATE, CaptureResult.SCALER_CROP_REGION,
+        )
     }
 }
