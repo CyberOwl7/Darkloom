@@ -200,7 +200,7 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
         else -> microphone.launch(Manifest.permission.RECORD_AUDIO)
     }
 
-    Viewfinder(model, showGrid)
+    PlacedViewfinder(model, showGrid)
 
     Column(Modifier.fillMaxSize().safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         // The video picture is narrower, and its buttons lie on it.
@@ -311,7 +311,7 @@ private val CORNER = 24.dp
 
 /** On a tall screen the picture is at the top, and the black space under it is left for the controls. */
 @Composable
-private fun Viewfinder(model: CameraModel, showGrid: Boolean) {
+private fun PlacedViewfinder(model: CameraModel, showGrid: Boolean) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val photo = model.mode == CameraMode.PHOTO
         val place = when {
@@ -325,7 +325,7 @@ private fun Viewfinder(model: CameraModel, showGrid: Boolean) {
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical))
                     .padding(bottom = BOTTOM_CONTROLS).aspectRatio(9 / 16f, matchHeightConstraintsFirst = true).roundCorners()
         }
-        Picture(model, showGrid, place)
+        Viewfinder(model, showGrid, place)
     }
 }
 
@@ -343,7 +343,7 @@ private fun Modifier.roundCorners() = drawWithCache {
 }
 
 @Composable
-private fun Picture(model: CameraModel, showGrid: Boolean, modifier: Modifier) {
+internal fun Viewfinder(model: CameraModel, showGrid: Boolean, modifier: Modifier = Modifier.fillMaxSize()) {
     var tap by remember { mutableStateOf<Offset?>(null) }
     LaunchedEffect(tap) {
         if (tap != null) {
@@ -558,7 +558,7 @@ private fun KeepUpright() {
 }
 
 @Composable
-private fun FollowRotation(model: CameraModel) {
+internal fun FollowRotation(model: CameraModel) {
     val context = LocalContext.current
     val view = LocalView.current
     val configuration = LocalConfiguration.current

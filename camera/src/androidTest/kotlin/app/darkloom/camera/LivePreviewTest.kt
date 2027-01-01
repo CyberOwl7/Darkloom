@@ -3,7 +3,6 @@ package app.darkloom.camera
 import android.Manifest
 import android.app.UiAutomation
 import android.content.Intent
-import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.ImageDecoder
@@ -20,6 +19,9 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.lifecycle.awaitInstance
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.darkloom.core.Look
@@ -29,7 +31,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
-import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import kotlin.math.pow
@@ -45,7 +46,7 @@ class LivePreviewTest {
     private var hasUltraHdr = false
     @Volatile private var look = Look(exposure = -2f)
 
-    @Before fun openCamera() {
+    private fun openCamera(content: @Composable () -> Unit = { CameraScreen(model, onOpenGallery = {}) }) {
         instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.CAMERA)
         val provider = runBlocking { ProcessCameraProvider.awaitInstance(context) }
         assumeTrue("No back camera", provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA))
@@ -57,7 +58,7 @@ class LivePreviewTest {
         onMain {
             model = CameraModel(context) { _, _, _ -> look }
             model.pickStyle(PhotoStyle.NATURAL)
-            activity.setContent { CameraScreen(model, onOpenGallery = {}) }
+            activity.setContent { content() }
         }
     }
 
@@ -67,6 +68,7 @@ class LivePreviewTest {
     }
 
     @Test fun theLookIsOnTheScreenWhilePhotosStayUltraHdr() {
+        openCamera()
         assumeTrue("The back camera has no Ultra HDR", hasUltraHdr)
         waitFor("Natural is not bright") { brightestOnScreen() > 240 }
         onMain { model.pickStyle(PhotoStyle.ENHANCED) }
@@ -88,6 +90,15 @@ class LivePreviewTest {
     }
 
     @Test fun aPinchZoomsInBothStyles() {
+        openCamera()
+        waitFor("The camera did not open") { model.zoom != null }
+        // Some emulators' back camera cannot zoom while the front one can.
+        if (!canZoom() && model.features.canSwitch) {
+            onMain { model.switchLens() }
+            waitFor("The front camera did not open") { model.zoom != null && model.facing == CameraSelector.LENS_FACING_FRONT }
+            SystemClock.sleep(1_500)
+        }
+        assumeTrue("No camera here can zoom: ${model.zoom}", canZoom())
         for (style in PhotoStyle.entries) {
             onMain { model.pickStyle(style) }
             instrumentation.waitForIdleSync()
@@ -104,9 +115,14 @@ class LivePreviewTest {
     /** CameraX draws Natural itself, so it shows which way up each camera's picture belongs. */
     @Test fun bothStylesShowThePictureTheSameWayUp() {
         look = Look.NEUTRAL
+        // Only the picture. Buttons would be compared too, and the whole screen keeps a phone upright but not a tablet.
+        openCamera {
+            val owner = LocalLifecycleOwner.current
+            LaunchedEffect(model.style, model.facing) { model.run(owner) }
+            FollowRotation(model)
+            Viewfinder(model, showGrid = false)
+        }
         waitFor("The camera did not open") { model.zoom != null }
-        // The screen asks to stay upright, which Android ignores on tablets. This does the same on a phone.
-        onMain { activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
         val results = mutableListOf<String>()
         var wrong = false
         for (lens in 1..if (model.features.canSwitch) 2 else 1) {
@@ -114,39 +130,46 @@ class LivePreviewTest {
             for (turn in listOf(Surface.ROTATION_0, Surface.ROTATION_90, Surface.ROTATION_270)) {
                 instrumentation.uiAutomation.setRotation(turn)
                 waitFor("The screen did not turn") { activity.display?.rotation == turn }
-                val natural = settledPicture(PhotoStyle.NATURAL)
-                val enhanced = settledPicture(PhotoStyle.ENHANCED)
+                val natural = pictures(PhotoStyle.NATURAL)
+                val enhanced = pictures(PhotoStyle.ENHANCED)
                 val upright = likeness(natural, enhanced)
-                val others = listOf(
-                    "upside down" to natural.reversed(),
-                    "mirrored" to natural.chunked(GRID).flatMap { it.reversed() },
-                    "flipped" to natural.chunked(GRID).reversed().flatten(),
-                ).map { (name, picture) -> name to likeness(picture, enhanced) }
+                val others = listOf<Pair<String, (List<Int>) -> List<Int>>>(
+                    "upside down" to { it.reversed() },
+                    "mirrored" to { it.chunked(GRID).flatMap { row -> row.reversed() } },
+                    "flipped" to { it.chunked(GRID).reversed().flatten() },
+                ).map { (name, turned) -> name to likeness(natural.map(turned), enhanced) }
                 results += "lens ${model.facing}, ${turn * 90} degrees: same $upright, $others"
                 Log.i("LivePreviewTest", results.last())
-                // Not stricter, because the emulator's scene moves a little between the two.
-                if (upright < 0.8 || others.any { it.second >= upright }) wrong = true
+                if (upright < 0.85 || others.any { it.second >= upright }) wrong = true
             }
         }
         assertFalse(results.joinToString("\n"), wrong)
     }
 
-    /** The brightness of a square grid of places around the middle of the screen. */
-    private fun settledPicture(style: PhotoStyle): List<Int> {
+    /** A few pictures of one style, each as the brightness of a square grid of places around the middle. */
+    private fun pictures(style: PhotoStyle): List<List<Int>> {
         onMain { model.pickStyle(style) }
         waitFor("$style does not show") {
             (model.live != null) == (style == PhotoStyle.ENHANCED) && model.zoom != null && brightestOnScreen() > 60
         }
         // The last style's picture stays for a moment.
         SystemClock.sleep(1_500)
-        val screen = checkNotNull(instrumentation.uiAutomation.takeScreenshot()).copy(Bitmap.Config.ARGB_8888, false)
-        val reach = minOf(screen.width, screen.height) * 0.3f
-        return List(GRID * GRID) { i ->
-            val x = screen.width / 2 + reach * (2f * (i % GRID) / (GRID - 1) - 1)
-            val y = screen.height / 2 + reach * (2f * (i / GRID) / (GRID - 1) - 1)
-            Color.green(screen.getPixel(x.toInt(), y.toInt()))
+        return List(4) {
+            SystemClock.sleep(200)
+            val screen = checkNotNull(instrumentation.uiAutomation.takeScreenshot()).copy(Bitmap.Config.ARGB_8888, false)
+            val reach = minOf(screen.width, screen.height) * 0.3f
+            List(GRID * GRID) { i ->
+                val x = screen.width / 2 + reach * (2f * (i % GRID) / (GRID - 1) - 1)
+                val y = screen.height / 2 + reach * (2f * (i / GRID) / (GRID - 1) - 1)
+                Color.green(screen.getPixel(x.toInt(), y.toInt()))
+            }
         }
     }
+
+    /** The best match, because the emulator's scene moves between pictures. */
+    @JvmName("bestLikeness")
+    private fun likeness(a: List<List<Int>>, b: List<List<Int>>): Double =
+        a.maxOf { one -> b.maxOf { likeness(one, it) } }
 
     /** 1 when two pictures rise and fall in the same places, 0 when they have nothing in common. */
     private fun likeness(a: List<Int>, b: List<Int>): Double {
@@ -173,6 +196,8 @@ class LivePreviewTest {
             (30..60 step 2).maxOf { y -> Color.green(screen.getPixel(screen.width * x / 100, screen.height * y / 100)) }
         }
     }
+
+    private fun canZoom() = (model.zoom?.maxZoomRatio ?: 1f) > 1.5f
 
     private fun pinchOpen() {
         val metrics = activity.resources.displayMetrics
