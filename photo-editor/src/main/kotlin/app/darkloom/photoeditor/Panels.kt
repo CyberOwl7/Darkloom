@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,11 +26,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -68,6 +72,7 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /** One setting. Tapping its number puts it back to the middle. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun Setting(
     title: String,
@@ -80,20 +85,29 @@ internal fun Setting(
 ) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         // Grows with the text size, so that no title is broken in the middle of a word.
-        val titleWidth = 84.dp * LocalDensity.current.fontScale
+        val fontScale = LocalDensity.current.fontScale
+        val titleWidth = 84.dp * fontScale
+        val interactions = remember { MutableInteractionSource() }
+        val state = remember(range) { SliderState(value, trackRange = range) }
+        state.value = value
         Text(title, Modifier.width(titleWidth), style = MaterialTheme.typography.labelLarge)
         Slider(
-            value = value,
+            state = state,
             onValueChange = { new -> model.drag { set(new) } },
             onValueChangeFinished = model::settle,
-            valueRange = range,
             // The gap keeps a finger on the far end of the slider off the reset button.
-            modifier = Modifier.weight(1f).padding(end = 12.dp).semantics { contentDescription = title },
+            modifier = Modifier.weight(1f).padding(end = 8.dp).semantics { contentDescription = title },
+            interactionSource = interactions,
+            // Room around the handle, so that it can also be held by its outer side at both ends.
+            thumb = { SliderDefaults.Thumb(interactions, Modifier.padding(horizontal = 5.dp)) },
+            // The room above is part of the gap beside the handle, which stays as wide as usual.
+            track = { SliderDefaults.Track(it, thumbTrackGapSize = 1.dp) },
         )
         TextButton(
             onClick = { model.change { set(neutral) } },
             enabled = value != neutral,
-            modifier = Modifier.width(72.dp).semantics { contentDescription = "Reset $title" },
+            // Wider for large text, so that the end of the number is not cut off.
+            modifier = Modifier.width(maxOf(72.dp, 48.dp * fontScale)).semantics { contentDescription = "Reset $title" },
             contentPadding = PaddingValues(horizontal = 4.dp),
         ) { Text(show(value), maxLines = 1) }
     }
