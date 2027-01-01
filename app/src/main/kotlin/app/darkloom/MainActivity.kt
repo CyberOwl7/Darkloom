@@ -1,6 +1,7 @@
 package app.darkloom
 
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -23,8 +24,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.darkloom.camera.CameraModel
 import app.darkloom.camera.CameraScreen
+import app.darkloom.cutout.CutOutScreen
 import app.darkloom.gallery.GalleryScreen
 import app.darkloom.gallery.PhotoSearch
+import app.darkloom.gallery.uri
 import app.darkloom.search.PhotoIndex
 import app.darkloom.updater.UpdateDialog
 import app.darkloom.updater.UpdateModel
@@ -43,7 +46,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { CAMERA, GALLERY, ENGINE_TEST }
+private enum class Screen { CAMERA, GALLERY, CUT_OUT, ENGINE_TEST }
 
 /** Joins the parts of the app, which do not know about each other. */
 @Composable
@@ -53,12 +56,17 @@ private fun Darkloom() {
     val search = remember { InsidePhotos(PhotoIndex.get(context)) }
     val updates = viewModel<UpdateModel>()
     var screen by rememberSaveable { mutableStateOf(Screen.CAMERA) }
+    var cutting by rememberSaveable { mutableStateOf<Uri?>(null) }
     when (screen) {
         Screen.CAMERA -> CameraScreen(camera, onOpenGallery = { screen = Screen.GALLERY })
         Screen.GALLERY -> {
             GalleryScreen(
                 search = search,
                 onOpenCamera = { screen = Screen.CAMERA },
+                onCutOut = {
+                    cutting = it.uri
+                    screen = Screen.CUT_OUT
+                },
                 extraMenu = buildMap {
                     if (BuildConfig.UPDATE_URL.isNotEmpty()) {
                         put("Check for updates") { updates.check(BuildConfig.UPDATE_URL) }
@@ -72,6 +80,7 @@ private fun Darkloom() {
                 UpdateDialog(updates)
             }
         }
+        Screen.CUT_OUT -> cutting?.let { CutOutScreen(it, onClose = { screen = Screen.GALLERY }) }
         Screen.ENGINE_TEST -> {
             BackHandler { screen = Screen.GALLERY }
             EngineLab()
