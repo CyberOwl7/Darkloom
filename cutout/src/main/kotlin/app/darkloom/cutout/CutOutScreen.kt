@@ -7,19 +7,19 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +38,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import app.darkloom.design.EmptyState
+import app.darkloom.design.RoundButton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -91,12 +93,24 @@ fun CutOutScreen(photo: Uri, onClose: () -> Unit) {
     }
 
     BackHandler(onBack = onClose)
-    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        TextButton(onClick = onClose) { Text("Close") }
-        Box(Modifier.weight(1f).fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+    val picture = (result as? Result.Done)?.picture
+    Column(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
+        Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            RoundButton(R.drawable.cutout_close, "Close", onClick = onClose)
+            Spacer(Modifier.weight(1f))
+            RoundButton(R.drawable.cutout_share, "Share", enabled = picture != null && !saving) {
+                picture?.let { save(it) { uri -> share(context, uri) } }
+            }
+            Button(
+                onClick = { picture?.let { save(it) {} } },
+                Modifier.padding(horizontal = 8.dp),
+                enabled = picture != null && !saving && saved == null,
+            ) { Text("Save") }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
             when (val now = result) {
                 Result.Working -> CircularProgressIndicator()
-                is Result.Failed -> Text(now.why, textAlign = TextAlign.Center)
+                is Result.Failed -> EmptyState(R.drawable.cutout_subject, now.why)
                 is Result.Done -> Image(
                     remember(now.picture) { now.picture.asImageBitmap() },
                     "The subject without its background",
@@ -105,23 +119,16 @@ fun CutOutScreen(photo: Uri, onClose: () -> Unit) {
                 )
             }
         }
-        (problem ?: "Saved to Pictures/Darkloom".takeIf { saved != null })?.let {
-            Text(it, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+        val news = when {
+            problem != null -> problem
+            saved != null -> "Saved to Pictures/Darkloom"
+            picture != null -> "Saving makes a new picture. The photo stays as it is."
+            else -> null
         }
-        Row(
-            Modifier.fillMaxWidth().padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-        ) {
-            val picture = (result as? Result.Done)?.picture
-            OutlinedButton(
-                onClick = { picture?.let { save(it) { uri -> share(context, uri) } } },
-                enabled = picture != null && !saving,
-            ) { Text("Share") }
-            Button(
-                onClick = { picture?.let { save(it) {} } },
-                enabled = picture != null && !saving && saved == null,
-            ) { Text("Save as new picture") }
-        }
+        Text(
+            news.orEmpty(), Modifier.fillMaxWidth().padding(16.dp), MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium,
+        )
     }
 }
 

@@ -197,7 +197,8 @@ def main():
     shot("12-selected", lambda: start("gallery"), lambda: tap("Photo, .*", hold=True), lambda: tap("Photo, .*", which=2))
     shot("13-search", lambda: start("gallery"), lambda: tap("Search"))
     shot("14-viewer-photo", lambda: start("gallery"), lambda: tap("Photo, .*", which=1))
-    shot("15-viewer-video", back, lambda: tap("Video, .*"), lambda: time.sleep(2))
+    shot("14b-cut-out", lambda: tap("Cut out subject"), lambda: time.sleep(15))
+    shot("15-viewer-video", back, back, lambda: tap("Video, .*"), lambda: time.sleep(2))
     shot("16-menu", lambda: start("gallery"), lambda: tap("More"))
     shot("17-editor-filters", lambda: start("editor"))
     for i, name in enumerate(("Light", "Colour", "Curves", "Crop", "Markup"), 18):
