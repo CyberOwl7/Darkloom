@@ -109,14 +109,6 @@ internal fun ColumnScope.Tools(
         val start = edit.startOf(clip.id)
         val inside = model.positionMs in start + Clip.MIN_MS..start + clip.durationMs - Clip.MIN_MS
         Tool(R.drawable.video_split, "Split", edit.canSplit(model.positionMs)) { model.split() }
-        Tool(R.drawable.video_trim_start, "Start here", inside) {
-            model.change(edit.trimStart(clip.id, checkNotNull(edit.sourceTimeAt(model.positionMs))))
-            // The frame that was under the playhead is now the clip's first.
-            model.seek(start)
-        }
-        Tool(R.drawable.video_trim_end, "End here", inside) {
-            model.change(edit.trimEnd(clip.id, checkNotNull(edit.sourceTimeAt(model.positionMs))))
-        }
         Tool(R.drawable.video_speed, "Speed", on = open == Panel.SPEED) { toggle(Panel.SPEED) }
         Tool(R.drawable.video_volume, "Volume", on = open == Panel.VOLUME) { toggle(Panel.VOLUME) }
         Tool(R.drawable.video_filters, "Filters", on = open == Panel.FILTERS) { toggle(Panel.FILTERS) }
@@ -128,6 +120,14 @@ internal fun ColumnScope.Tools(
             if (edit.music == null) onAddMusic() else toggle(Panel.MUSIC)
         }
         Tool(R.drawable.video_add, "Add video", onClick = onAddVideo)
+        Tool(R.drawable.video_trim_start, "Start here", inside) {
+            model.change(edit.trimStart(clip.id, checkNotNull(edit.sourceTimeAt(model.positionMs))))
+            // The frame that was under the playhead is now the clip's first.
+            model.seek(start)
+        }
+        Tool(R.drawable.video_trim_end, "End here", inside) {
+            model.change(edit.trimEnd(clip.id, checkNotNull(edit.sourceTimeAt(model.positionMs))))
+        }
         if (edit.clips.size > 1) {
             Tool(R.drawable.video_earlier, "Earlier", at > 0) { model.moveClip(edit, clip, -1) }
             Tool(R.drawable.video_later, "Later", at < edit.clips.lastIndex) { model.moveClip(edit, clip, 1) }
@@ -173,7 +173,7 @@ private val PANEL = 208.dp
 
 @Composable
 private fun Tool(icon: Int, label: String, enabled: Boolean = true, on: Boolean = false, onClick: () -> Unit) =
-    ToolButton(icon, label, Modifier.padding(horizontal = 2.dp).widthIn(min = 64.dp), enabled = enabled, isOn = on, onClick = onClick)
+    ToolButton(icon, label, Modifier.padding(horizontal = 4.dp).widthIn(min = 56.dp), enabled = enabled, isOn = on, onClick = onClick)
 
 @Composable
 private fun SpeedPanel(clip: Clip, onPick: (Float) -> Unit) {

@@ -88,13 +88,27 @@ def places(name):
 def tap(name, which=0, hold=False):
     for _ in range(8):
         found = places(name)
-        if len(found) > which:
+        if len(found) > max(which, 0):
             x, y = map(str, found[which])
             adb("shell", "input", *(("swipe", x, y, x, y, "800") if hold else ("tap", x, y)))
             time.sleep(1.5)
             return
         time.sleep(0.5)
     raise RuntimeError(f"'{name}' is not on the screen")
+
+
+def tool(name):
+    """Taps one of the video editor's tools, and scrolls their row to it first if need be."""
+    for _ in range(4):
+        if places(name):
+            break
+        seen = places("Split|Speed|Volume|Filters|Light|Colour|Text|Music|Add video|Start here|Edit text")
+        if not seen:
+            break
+        x, y = seen[-1]
+        adb("shell", "input", "swipe", *map(str, (x, y, max(x - 500, 40), y, 300)))
+        time.sleep(1)
+    tap(name, which=-1)
 
 
 def swipe_up(start):
@@ -194,21 +208,21 @@ def main():
     shot("29-viewer-bars-hidden", lambda: start("gallery"), lambda: tap("Photo, .*", which=1),
          lambda: adb("shell", "input", "tap", "500", "1000"), lambda: time.sleep(1))
     shot("34-video-editor", lambda: start("video editor"))
-    shot("35-video-filters", lambda: tap("Filters"), lambda: time.sleep(4), lambda: tap("Vivid"))
-    shot("35b-video-light", lambda: tap("Light"))
-    shot("36-video-speed", lambda: tap("Speed"))
-    shot("37-video-volume", lambda: tap("Volume"))
-    shot("38-video-clip-selected", lambda: tap("Volume"), lambda: tap("Timeline"))
-    shot("39-video-text", lambda: tap("Text"), lambda: adb("shell", "input", "text", "Hello"), lambda: tap("Done"), lambda: tap("Style"))
+    shot("35-video-filters", lambda: tool("Filters"), lambda: time.sleep(4), lambda: tap("Vivid"))
+    shot("35b-video-light", lambda: tool("Light"))
+    shot("36-video-speed", lambda: tool("Speed"))
+    shot("37-video-volume", lambda: tool("Volume"))
+    shot("38-video-clip-selected", lambda: tap("Timeline"))
+    shot("39-video-text", lambda: tool("Text"), lambda: adb("shell", "input", "text", "Hello"), lambda: tap("Done"), lambda: tool("Style"))
     shot("30-sideways-photos", lambda: start("gallery"), turn)
     shot("31-sideways-viewer", lambda: tap("Photo, .*", which=1))
     shot("32-sideways-editor", lambda: tap("Edit"), lambda: time.sleep(3), lambda: tap("Light"))
     shot("33-sideways-curves", lambda: tap("Curves"))
     shot("40-sideways-video-editor", lambda: start("video editor"), turn)
-    shot("41-sideways-video-light", lambda: tap("Light"))
+    shot("41-sideways-video-light", lambda: tool("Light"))
     turn(0)
     adb("shell", "settings", "put", "system", "font_scale", "1.5")
-    shot("42-large-text-video-editor", lambda: start("video editor"), lambda: tap("Light"))
+    shot("42-large-text-video-editor", lambda: start("video editor"), lambda: tool("Light"))
     adb("shell", "settings", "put", "system", "font_scale", "1.0")
     print(f"Saved in {folder}")
     if missing:

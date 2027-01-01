@@ -117,7 +117,7 @@ private fun Editor(model: VideoEditorModel, history: History<VideoEdit>, onClose
             Spacer(Modifier.weight(1f))
             RoundButton(R.drawable.video_undo, "Undo", enabled = history.canUndo, onClick = model::undo)
             RoundButton(R.drawable.video_redo, "Redo", enabled = history.canRedo, onClick = model::redo)
-            Button(onClick = model::export, Modifier.padding(start = 8.dp, end = 8.dp)) { Text("Save") }
+            Button(onClick = model::export, enabled = !edit.isUntouched, modifier = Modifier.padding(start = 8.dp, end = 8.dp)) { Text("Save") }
         }
         PictureAndControls(
             Modifier.weight(1f).fillMaxWidth(),
@@ -139,6 +139,10 @@ private fun Editor(model: VideoEditorModel, history: History<VideoEdit>, onClose
         }
     }
 }
+
+/** Saving it would only make a second copy of the same video. */
+private val VideoEdit.isUntouched: Boolean
+    get() = captions.isEmpty() && music == null && clips.singleOrNull()?.let { it == Clip(it.uri, it.sourceMs, hlg = it.hlg, id = it.id) } == true
 
 /**
  * The controls are under the picture, or beside it on a wide screen. The picture keeps its place in the code either way,
