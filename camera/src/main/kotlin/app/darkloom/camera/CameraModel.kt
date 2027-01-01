@@ -173,6 +173,7 @@ class CameraModel internal constructor(
     private var imageCapture: ImageCapture? = null
     private var videoCapture: VideoCapture<Recorder>? = null
     private var recording: Recording? = null
+    private var lifecycle: CameraLifecycle? = null
     /** Whether the open camera is set up for RAW, which it may lack even if [raw] is on. */
     private var savesRaw by mutableStateOf(false)
     /** The zoom whose lens takes RAW photos. Changing it opens another lens. */
@@ -241,13 +242,17 @@ class CameraModel internal constructor(
             if (it.error?.code == CameraState.ERROR_STREAM_CONFIG && ownLens != null) {
                 keepToMainLens()
             } else {
+                val before = problem
                 problem = it.error?.let(::explain)
+                if (problem != before) updateNotification()
             }
         }
+        val lifecycle = CameraLifecycle(owner.lifecycle)
+        this.lifecycle = lifecycle
         try {
-            open(provider, owner)
-            camera?.cameraInfo?.zoomState?.observe(owner, zoomObserver)
-            camera?.cameraInfo?.cameraState?.observe(owner, stateObserver)
+            open(provider, lifecycle)
+            camera?.cameraInfo?.zoomState?.observe(lifecycle, zoomObserver)
+            camera?.cameraInfo?.cameraState?.observe(lifecycle, stateObserver)
             lightMeter.awaitFirst()
             isReady = true
             if (shutterWaiting) {
@@ -279,6 +284,8 @@ class CameraModel internal constructor(
             match = null
             look?.close()
             look = null
+            lifecycle.close()
+            this.lifecycle = null
             camera = null
             preview = null
             imageCapture = null
@@ -746,17 +753,35 @@ class CameraModel internal constructor(
         recordedNs = 0
         recordingState = RecordingState.RECORDING
         recording = pending.start(mainExecutor, ::onRecordEvent)
+        updateNotification()
+    }
+
+    private fun updateNotification() {
+        if (recordingState != RecordingState.IDLE) RecordingService.show(context, this)
+    }
+
+    /** Android allows it from now on, until the recording ends. */
+    internal fun keepRecordingWhenHidden() {
+        if (recordingState != RecordingState.IDLE) lifecycle?.keepOpen = true
     }
 
     private fun onRecordEvent(event: VideoRecordEvent) {
         recordedNs = event.recordingStats.recordedDurationNanos
         when (event) {
-            is VideoRecordEvent.Pause -> recordingState = RecordingState.PAUSED
-            is VideoRecordEvent.Resume -> recordingState = RecordingState.RECORDING
+            is VideoRecordEvent.Pause -> {
+                recordingState = RecordingState.PAUSED
+                updateNotification()
+            }
+            is VideoRecordEvent.Resume -> {
+                recordingState = RecordingState.RECORDING
+                updateNotification()
+            }
             is VideoRecordEvent.Finalize -> {
                 recording = null
                 recordingState = RecordingState.IDLE
-                // Leaving the app or filling the storage ends a recording early but still saves it.
+                lifecycle?.keepOpen = false
+                RecordingService.end(context)
+                // Closing the app or filling the storage ends a recording early but still saves it.
                 val saved = event.outputResults.outputUri.takeIf { it != Uri.EMPTY && event.error in KEPT }
                 if (saved != null) lastSaved = saved
                 message = when {

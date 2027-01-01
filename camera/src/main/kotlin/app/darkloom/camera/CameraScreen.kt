@@ -12,9 +12,11 @@ import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.camera.compose.CameraXViewfinder
 import androidx.camera.core.ImageCapture
+import androidx.camera.viewfinder.core.ImplementationMode
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -160,12 +162,14 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
     // Leaving now would close the camera before the photo is saved.
     BackHandler(enabled = model.takingPhoto) { }
 
-    val microphone = rememberLauncherForActivityResult(RequestPermission()) { model.startRecording() }
+    // The notification is how the user stops a recording from the lock screen or another app. It records without either.
+    val forVideo = listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
+    val askForVideo = rememberLauncherForActivityResult(RequestMultiplePermissions()) { model.startRecording() }
     fun capture() = when {
         recording -> model.stopRecording()
         model.mode == CameraMode.PHOTO -> model.takePhoto()
-        model.isAllowed(Manifest.permission.RECORD_AUDIO) -> model.startRecording()
-        else -> microphone.launch(Manifest.permission.RECORD_AUDIO)
+        forVideo.all(model::isAllowed) -> model.startRecording()
+        else -> askForVideo.launch(forVideo.toTypedArray())
     }
 
     Viewfinder(model, showGrid)
@@ -287,6 +291,9 @@ internal fun Viewfinder(model: CameraModel, showGrid: Boolean) {
             CameraXViewfinder(
                 surfaceRequest = request,
                 modifier = Modifier.fillMaxSize().pinchToZoom(model),
+                // The embedded kind keeps its surface while the app is hidden. The other kind loses it, and getting a new
+                // one restarts the camera, which would leave a gap in the recording.
+                implementationMode = if (model.mode == CameraMode.VIDEO) ImplementationMode.EMBEDDED else ImplementationMode.EXTERNAL,
                 alignment = Alignment.Center,
                 contentScale = ContentScale.Fit,
                 isTapToFocusEnabled = model.manual.focus == null,
