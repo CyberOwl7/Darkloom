@@ -73,7 +73,11 @@ jobs:
                   for failure in test.iter("failure"):
                       print(test.get("classname"), test.get("name"), (failure.text or "")[:1500], sep="\n", end="\n\n")
           PY
+<<<<<<< HEAD
           grep -rhE " (BackgroundRecordingTest|BurstMergeTest|CameraModel|ExportTest|NightBurst|PathCheck) *:" --include="logcat*" */build/outputs/androidTest-results/ | sort -u | head -50 || true
+=======
+          grep -rhE " (BackgroundRecordingTest|ExportTest|PathCheck|PhoneReport) *:" --include="logcat*" */build/outputs/androidTest-results/ | sort -u | head -50 || true
+>>>>>>> origin/main
       # Gradle counts a test that skipped itself as passed.
       - name: List skipped tests
         if: always()

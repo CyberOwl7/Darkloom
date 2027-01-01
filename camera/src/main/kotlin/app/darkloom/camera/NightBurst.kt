@@ -23,6 +23,7 @@ import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import app.darkloom.core.BurstFrame
 import app.darkloom.core.BurstMerge
+import app.darkloom.core.CameraTuning
 import app.darkloom.core.PlainLight
 import app.darkloom.core.Scene
 import app.darkloom.core.Shot
@@ -174,7 +175,7 @@ internal class NightBurst(private val plan: BurstPlan, private val zoom: Float) 
      * Returns the upright photo once [end] was called, or null if there were too few pictures. [asked] is how many
      * stops brighter the user set the camera.
      */
-    suspend fun merge(asked: Float): Merged? = withContext(Dispatchers.Default) {
+    suspend fun merge(asked: Float, tuning: CameraTuning): Merged? = withContext(Dispatchers.Default) {
         // Stays open to the end, in case the others do not fit on it.
         var first: Picture? = null
         try {
@@ -191,7 +192,7 @@ internal class NightBurst(private val plan: BurstPlan, private val zoom: Float) 
             }
             val one = first ?: return@withContext null
             if (synchronized(this@NightBurst) { taken < BurstMerge.FEWEST }) return@withContext null
-            val brightening = PlainLight.next(Scene.of(one.image.greys()), 0f, asked)
+            val brightening = PlainLight.next(Scene.of(one.image.greys()), 0f, asked, tuning)
             val added = SystemClock.uptimeMillis()
             val used = merge?.merged ?: 0
             val photo = merge?.photo(one.image, brightening) ?: run {

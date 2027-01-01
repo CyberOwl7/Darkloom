@@ -3,7 +3,8 @@
     ./gradlew :app:installDebug
     python tools/screenshots.py --into screenshots
 
-Runs on an emulator only, never on a phone: this adds generated photos in DCIM/ScreenshotsTest and clears the app's data.
+Runs on an emulator only, never on a phone: this adds generated photos in DCIM/100SHOTS, Pictures/Screenshots
+and Download, and clears the app's data.
 Needs Python 3 with Pillow, and adb on the PATH. A screen it cannot reach is named at the end.
 """
 
@@ -22,7 +23,8 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 PACKAGE = "app.darkloom"
-FOLDER = "/sdcard/DCIM/ScreenshotsTest"
+# Named as cameras name their folders, because the timeline shows only those.
+FOLDER = "/sdcard/DCIM/100SHOTS"
 SKIES = [((20, 30, 72), (244, 148, 92)), ((88, 150, 214), (226, 238, 244)), ((60, 30, 80), (236, 110, 120)),
          ((24, 64, 88), (160, 214, 200)), ((214, 170, 110), (250, 232, 196))]
 
@@ -70,6 +72,8 @@ def fill():
         adb("shell", "mkdir", "-p", FOLDER)
         adb("push", str(archive), f"{FOLDER}/photos.tar")
     adb("shell", f"cd {FOLDER} && tar xf photos.tar && rm photos.tar")
+    for other, some in (("Pictures/Screenshots", "view_0*"), ("Download", "view_1[0-4]*")):
+        adb("shell", f"mkdir -p /sdcard/{other} && cp -p {FOLDER}/{some} /sdcard/{other}/")
     adb("shell", "content", "call", "--uri", "content://media", "--method", "scan_volume", "--arg", "external_primary")
 
 
@@ -205,6 +209,15 @@ def main():
     shot("09-photos", lambda: start("gallery"))
     shot("10-albums", lambda: tap("Albums"))
     shot("11-empty-trash", lambda: tap("Trash"))
+    shot("10b-folders", lambda: start("gallery"), lambda: tap("Folders"))
+    shot("10c-choose-folders", lambda: tap("See folders"))
+    shot("10d-folder-added", lambda: tap("Add Screenshots"), lambda: tap("Add Download"))
+    shot("10e-folder", back, lambda: tap("Screenshots"))
+    shot("10f-private-question", lambda: tap("Make private"))
+    # Android leaves the private screen itself black in pictures, as it should.
+    shot("10g-after-private", lambda: tap("Make private"), lambda: time.sleep(1))
+    shot("10h-gallery-icon", lambda: adb("shell", "am", "force-stop", PACKAGE),
+         lambda: adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.Gallery"), lambda: time.sleep(4), close_message)
     shot("12-selected", lambda: start("gallery"), lambda: tap("Photo, .*", hold=True), lambda: tap("Photo, .*", which=2))
     shot("13-search", lambda: start("gallery"), lambda: tap("Search"))
     shot("14-viewer-photo", lambda: start("gallery"), lambda: tap("Photo, .*", which=1))
@@ -224,6 +237,7 @@ def main():
     shot("23-large-text-camera", start, lambda: tap("Camera controls"))
     shot("24-large-text-photos", lambda: start("gallery"))
     shot("25-large-text-viewer", lambda: tap("Photo, .*", which=1))
+    shot("25b-large-text-folders", back, lambda: tap("Folders"), lambda: tap("Choose folders"))
     shot("26-large-text-editor", lambda: start("editor"), lambda: tap("Light"))
     adb("shell", "settings", "put", "system", "font_scale", "1.0")
     shot("27-camera-grid-and-countdown", start, lambda: tap("Camera controls"), lambda: tap("On"), lambda: tap("10 s"),

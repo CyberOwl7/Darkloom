@@ -58,6 +58,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Observer
 import app.darkloom.core.AutoLook
+import app.darkloom.core.CameraTuning
 import app.darkloom.core.LensMatch
 import app.darkloom.core.Look
 import app.darkloom.core.Scene
@@ -127,9 +128,11 @@ private class NightShot(
 /** Runs CameraX and holds the camera screen's state. Use it on the main thread. */
 class CameraModel internal constructor(
     private val context: Context,
-    private val chooseLook: (scene: Scene, keepExposure: Boolean, keepWhite: Boolean, iso: Int?) -> Look,
+    private val tuning: CameraTuning = tuningOfThisPhone(),
+    private val chooseLook: (scene: Scene, keepExposure: Boolean, keepWhite: Boolean, iso: Int?) -> Look =
+        { scene, keepExposure, keepWhite, iso -> AutoLook.of(scene, keepExposure, keepWhite, iso, tuning) },
 ) {
-    constructor(context: Context) : this(context, AutoLook::of)
+    constructor(context: Context) : this(context, tuningOfThisPhone())
 
     private val resolver = context.contentResolver
     private val settings = context.getSharedPreferences("camera", Context.MODE_PRIVATE)
@@ -280,6 +283,7 @@ class CameraModel internal constructor(
     private var plain: PlainProcessing? = null
     private val lightMeter = LightMeter(
         mainExecutor,
+        tuning,
         asked = { exposureStep * features.stopsPerStep },
         // Brightness set by hand must not move, and neither may a photo being taken.
         canChange = { manual.exposure == null && !takingPhoto },
@@ -491,7 +495,7 @@ class CameraModel internal constructor(
     private suspend fun saveBurst(burst: NightBurst, shot: NightShot, enhanced: Boolean) {
         val file = developer.newFile(newName())
         try {
-            val merged = burst.merge(shot.asked)
+            val merged = burst.merge(shot.asked, tuning)
             if (merged == null) {
                 // Too few pictures, so the photo is taken another way.
                 developer.forget(file)
@@ -711,7 +715,7 @@ class CameraModel internal constructor(
             hasRaw = hasRaw,
             lenses = lenses,
         )
-        closeUp = if (savesRaw) null else CloseUp.of(lenses)
+        closeUp = if (savesRaw) null else CloseUp.of(lenses, tuning)
         isBoosting = false
         canBoost = mode == CameraMode.VIDEO && camera.cameraInfo.isLowLightBoostSupported
         // A new camera starts automatic: another lens has other limits.
@@ -891,7 +895,7 @@ class CameraModel internal constructor(
             manual.exposure != null -> null
             nightAdvice == NightModeIndicator.UNKNOWN -> {
                 val aperture = lens?.aperture
-                if (frame.exposure != null && aperture != null) looksDark(sceneLight(frame.exposure, aperture)) else null
+                if (frame.exposure != null && aperture != null) looksDark(sceneLight(frame.exposure, aperture), tuning) else null
             }
             else -> nightAdvice == NightModeIndicator.RECOMMENDED
         }
