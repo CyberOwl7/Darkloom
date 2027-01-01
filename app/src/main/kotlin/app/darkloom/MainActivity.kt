@@ -30,6 +30,7 @@ import app.darkloom.photoeditor.PhotoEditorScreen
 import app.darkloom.search.PhotoIndex
 import app.darkloom.updater.UpdateDialog
 import app.darkloom.updater.UpdateModel
+import app.darkloom.video.VideoEditorScreen
 import kotlinx.coroutines.flow.map
 
 class MainActivity : ComponentActivity() {
@@ -45,7 +46,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { CAMERA, GALLERY, PHOTO_EDITOR, ENGINE_TEST }
+private enum class Screen { CAMERA, GALLERY, PHOTO_EDITOR, VIDEO_EDITOR, ENGINE_TEST }
 
 /** Joins the parts of the app, which do not know about each other. */
 @Composable
@@ -66,7 +67,7 @@ private fun Darkloom() {
                 onEdit = {
                     editing = it.uri
                     saved = null
-                    screen = Screen.PHOTO_EDITOR
+                    screen = if (it.isVideo) Screen.VIDEO_EDITOR else Screen.PHOTO_EDITOR
                 },
                 show = saved,
                 onShown = { saved = null },
@@ -93,6 +94,7 @@ private fun Darkloom() {
                 },
             )
         }
+        Screen.VIDEO_EDITOR -> editing?.let { VideoEditorScreen(it, onClose = { screen = Screen.GALLERY }) }
         Screen.ENGINE_TEST -> {
             BackHandler { screen = Screen.GALLERY }
             EngineLab()
