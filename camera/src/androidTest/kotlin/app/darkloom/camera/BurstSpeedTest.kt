@@ -90,6 +90,7 @@ class BurstSpeedTest {
             val camera = bind("Stream", stream) ?: return
             expose(camera, shutterNs)
             waitFor { seen.count { it.hasShutter(shutterNs) } >= PICTURES }
+            Log.i(TAG, "${shutterLabel(shutterNs)}: ${seen.size} pictures came, with ${seen.groupingBy { it.exposure }.eachCount()}")
             report("Stream, asked for $largest", shutterNs, seen.filter { it.hasShutter(shutterNs) }.take(PICTURES))
             onMain { provider.unbindAll() }
         }
@@ -188,9 +189,9 @@ class BurstSpeedTest {
         .build()
         .apply { setAnalyzer(background, onPicture) }
 
-    /** The camera may report it a moment after the picture itself. */
+    /** The camera may report it after the picture itself, even after the next one was taken. */
     private fun exposureOf(picture: ImageProxy): ManualSettings.Exposure? {
-        val end = SystemClock.uptimeMillis() + 50
+        val end = SystemClock.uptimeMillis() + 600
         while (picture.imageInfo.timestamp !in exposures && SystemClock.uptimeMillis() < end) SystemClock.sleep(2)
         return exposures[picture.imageInfo.timestamp]
     }
