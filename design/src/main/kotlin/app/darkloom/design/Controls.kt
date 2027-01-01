@@ -285,7 +285,7 @@ fun SliderRow(
             title, value, onChange,
             // The gap keeps a finger on the far end of the slider off the reset button.
             Modifier.weight(1f).padding(end = 8.dp),
-            range, origin = if (range.start < 0) 0f else range.start, onDone = onDone,
+            range, origin = if (range.start < 0) neutral else range.start, onDone = onDone,
         )
         // Wider for large text, so that the end of the number is not cut off.
         val numberWidth = Modifier.width(maxOf(72.dp, 48.dp * fontScale))
