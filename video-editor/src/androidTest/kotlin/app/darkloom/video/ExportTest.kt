@@ -154,7 +154,7 @@ class ExportTest {
                 }
             })
             player.setVideoSurface(reader.surface, Size(edit.width, edit.height))
-            player.setComposition(edit.toComposition(withCaptions = false), timeMs)
+            player.setComposition(edit.toComposition(preview = true), timeMs)
             player.prepare()
         }
         try {

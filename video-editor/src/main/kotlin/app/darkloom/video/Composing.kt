@@ -25,12 +25,12 @@ import app.darkloom.engine.hlgVideoEffect
  * Turns an edit into what Media3 plays and exports. Both use this one function, so they cannot drift apart.
  *
  * [look] is asked for a clip's look on every frame, which lets a slider change it during the preview.
- * The screen draws captions itself while editing, so only an export puts them in the picture.
+ * While editing, the screen draws the captions and [MusicPreview] plays the music, so a preview leaves both out.
  */
 @OptIn(UnstableApi::class, ExperimentalApi::class)
 internal fun VideoEdit.toComposition(
     shortSide: Int = minOf(width, height),
-    withCaptions: Boolean = true,
+    preview: Boolean = false,
     look: (Clip) -> Look = { it.look },
 ): Composition {
     val scale = minOf(1f, shortSide.toFloat() / minOf(width, height))
@@ -53,7 +53,7 @@ internal fun VideoEdit.toComposition(
     }
     val sequences = buildList {
         add(EditedMediaItemSequence.withAudioAndVideoFrom(video))
-        music?.let {
+        music?.takeUnless { preview }?.let {
             val song = item(it.uri, it.durationMs, 0, it.durationMs)
                 .setRemoveVideo(true)
                 .setEffects(Effects(listOf(volume(it.volume)), emptyList()))
@@ -62,7 +62,7 @@ internal fun VideoEdit.toComposition(
         }
     }
     val overlays: List<Effect> =
-        if (withCaptions && captions.isNotEmpty()) listOf(OverlayEffect(listOf(CaptionOverlay(this)))) else emptyList()
+        if (!preview && captions.isNotEmpty()) listOf(OverlayEffect(listOf(CaptionOverlay(this)))) else emptyList()
     return Composition.Builder(sequences)
         .setEffects(Effects(emptyList(), overlays))
         // Clips can mix HDR and ordinary colour, and captions are ordinary, so the result is always ordinary.

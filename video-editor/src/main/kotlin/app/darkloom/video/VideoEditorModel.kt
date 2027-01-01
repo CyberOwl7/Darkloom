@@ -149,6 +149,8 @@ internal class VideoEditorModel(context: Context, private val original: Uri) {
     private var scrubbing = false
     private var closed = false
 
+    private val music = MusicPreview(this.context) { message = "The music cannot be played in the preview." }
+
     private val player = CompositionPlayer.Builder(this.context)
         .setAudioAttributes(AudioAttributes.DEFAULT, /* handleAudioFocus= */ true)
         // Lets a paused frame be drawn again when its look changes.
@@ -159,6 +161,8 @@ internal class VideoEditorModel(context: Context, private val original: Uri) {
                 override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                     playing = playWhenReady
                 }
+
+                override fun onIsPlayingChanged(isPlaying: Boolean) = music.follow(isPlaying, currentPosition)
 
                 override fun onPlaybackStateChanged(state: Int) {
                     if (state == Player.STATE_ENDED) {
@@ -185,12 +189,13 @@ internal class VideoEditorModel(context: Context, private val original: Uri) {
         val looksChanged = newLooks != looks
         looks = newLooks
         if (exportProgress != null || closed) return
-        val needed = edit.copy(clips = edit.clips.map { it.copy(look = Look.NEUTRAL) }, captions = emptyList())
+        music.set(edit.music)
+        val needed = edit.copy(clips = edit.clips.map { it.copy(look = Look.NEUTRAL) }, captions = emptyList(), music = null)
         if (needed == shown) {
             if (looksChanged && !player.isPlaying) player.experimentalRedrawLastFrame()
         } else if (!waitForGesture) {
             shown = needed
-            val composition = edit.toComposition(PREVIEW_SHORT_SIDE, withCaptions = false) { looks[it.id] ?: it.look }
+            val composition = edit.toComposition(PREVIEW_SHORT_SIDE, preview = true) { looks[it.id] ?: it.look }
             player.setComposition(composition, playerTime(positionMs, edit))
             player.prepare()
         }
@@ -214,7 +219,9 @@ internal class VideoEditorModel(context: Context, private val original: Uri) {
 
     /** Call on every drawn frame while playing. */
     fun followPlayer() {
-        if (playing && !scrubbing && player.playbackState == Player.STATE_READY) positionMs = player.currentPosition
+        if (!player.isPlaying || scrubbing) return
+        positionMs = player.currentPosition
+        music.follow(videoPlays = true, positionMs)
     }
 
     fun startScrubbing() {
@@ -325,6 +332,7 @@ internal class VideoEditorModel(context: Context, private val original: Uri) {
         closed = true
         scope.cancel()
         player.release()
+        music.release()
     }
 
     private companion object {
