@@ -61,7 +61,7 @@ class BurstSpeedTest {
 
     /** When each preview picture was taken. */
     private val shown = Collections.synchronizedList(mutableListOf<Long>())
-    private val exposures = ConcurrentHashMap<Long, ManualSettings.Exposure>()
+    private val exposures: MutableMap<Long, ManualSettings.Exposure> = ConcurrentHashMap()
 
     @Before fun open() {
         instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.CAMERA)
