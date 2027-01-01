@@ -103,6 +103,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import app.darkloom.design.Choice
 import app.darkloom.design.EmptyState
 import app.darkloom.design.PillSwitch
 import app.darkloom.design.RecordRed
@@ -232,7 +233,11 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
                 colour = Shade, tint = if (showPanel) MaterialTheme.colorScheme.primary else Color.White,
             ) { showPanel = !showPanel }
         }
-        (model.problem ?: model.message)?.let { Notice(it) }
+        (model.problem ?: when {
+            model.canMove -> "Saving the photo"
+            model.holdStill -> "Hold still"
+            else -> model.message
+        })?.let { Notice(it) }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             if (countdown > 0) {
                 // The dark circle keeps the number readable over a bright scene.
@@ -250,6 +255,9 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
             ControlPanel(
                 model, timer, { timer = it }, showGrid, { showGrid = it }, enabled = !recording,
             )
+        }
+        model.sceneMode?.let { scene ->
+            SceneChip(scene, model.isAutomatic(scene), enabled = !model.takingPhoto) { model.setAutomatic(scene, it) }
         }
         ZoomButtons(model)
         Row(
@@ -466,6 +474,14 @@ private fun RecordingTime(model: CameraModel, modifier: Modifier) {
         style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
     )
 }
+
+/** Appears when the camera sees a close-up or a dark scene. Tapping it turns that automatic mode off or on. */
+@Composable
+private fun SceneChip(scene: SceneMode, on: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    Choice(scene.label + if (on) "" else " off", on, enabled) { onChange(!on) }
+}
+
+internal val SceneMode.label get() = if (this == SceneMode.NIGHT) "Night" else "Macro"
 
 @Composable
 private fun ZoomButtons(model: CameraModel) {

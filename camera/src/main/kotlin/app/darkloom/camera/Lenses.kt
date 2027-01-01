@@ -16,6 +16,8 @@ data class Sensor(
     /** In dioptres (1 / metres). 0 means the focus is fixed. */
     val closestFocus: Float,
     val isSteadied: Boolean,
+    /** Whether focus distances are real distances. On some phones they are only steps. */
+    val measuresFocus: Boolean = true,
 ) {
     /** What the focal length would be on 35 mm film, which makes lenses comparable. */
     val equivalentMm get() = focalMm * FILM_DIAGONAL_MM / hypot(widthMm, heightMm)
@@ -34,6 +36,8 @@ data class Lens(
     val megapixels: Int,
     val closestFocus: Float,
     val isSteadied: Boolean,
+    /** Whether focus distances are real distances. On some phones they are only steps. */
+    val measuresFocus: Boolean = true,
 ) {
     val name get() = when {
         zoom < 0.8f -> "Ultra-wide"
@@ -57,6 +61,7 @@ fun lensesOf(sensors: List<Sensor>, standard: Sensor): List<Lens> =
             megapixels = (same.maxOf { it.pixels } / 1e6).roundToInt(),
             closestFocus = whole.closestFocus,
             isSteadied = same.any { it.isSteadied },
+            measuresFocus = whole.measuresFocus,
         )
     }.sortedBy { it.zoom }
 
