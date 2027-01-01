@@ -180,6 +180,9 @@ class LensMatchTest {
         match.lensChanged(at(1))
         val noise = IntArray(same.size) { (0xFF shl 24) or (random.nextInt(20, 240) * 0x10101) }
         assertStops(none, match.see(noise, 1), 0f)
+        // Unless the light is known, as it is when the exposure is set by hand.
+        match.lensChanged(at(2), stops = -1.5f)
+        assertStops(floatArrayOf(1.5f, 1.5f, 1.5f), match.see(IntArray(same.size) { same[(it * 37) % same.size] }, 2), 0f)
     }
 
     @Test fun aGainMultipliesLight() {

@@ -46,7 +46,10 @@ class LensMatch(private val onHidden: (String) -> Unit = {}, private val clockGa
     @Volatile
     var isNearChange = false
 
-    private val changes = ArrayDeque<Long>()
+    /** [stops] is how much brighter the new lens should be, if that can be known. */
+    private class Change(val timestampNs: Long, val stops: Float?)
+
+    private val changes = ArrayDeque<Change>()
 
     // Everything below is used only on the pictures' thread.
     private var beforeNs = Long.MIN_VALUE
@@ -58,23 +61,27 @@ class LensMatch(private val onHidden: (String) -> Unit = {}, private val clockGa
     private var x = 0f
     private var y = 0f
 
-    /** Call it when the phone reports that the picture taken at [timestampNs] is the first from another lens. */
-    fun lensChanged(timestampNs: Long) {
-        synchronized(changes) { changes += timestampNs }
+    /**
+     * Call it when the phone reports that the picture taken at [timestampNs] is the first from another lens.
+     * [stops] is how much brighter its picture should be, if that can be known. It is used only if the pictures
+     * themselves cannot tell.
+     */
+    fun lensChanged(timestampNs: Long, stops: Float? = null) {
+        synchronized(changes) { changes += Change(timestampNs, stops) }
     }
 
     /** Call it for every picture. It reads [pictures] only around a change of lens. */
     fun next(pictures: Pictures, timestampNs: Long): Correction {
         val hasBefore = beforeNs != Long.MIN_VALUE && timestampNs > beforeNs
-        val isReported = hasBefore && takeChange(timestampNs)
+        val change = if (hasBefore) takeChange(timestampNs) else null
         if (hasBefore) relax((timestampNs - beforeNs) / 1e9f)
         // Keep looking for a moment: exposure set by hand is adjusted to the new lens a few pictures later.
-        if (isNearChange || isReported) alertUntilNs = timestampNs + ALERT_NS
+        if (isNearChange || change != null) alertUntilNs = timestampNs + ALERT_NS
         if (timestampNs <= alertUntilNs) {
             val rough = pictures.rough()
             val last = roughBefore
             val isSuspect = last != null && LensStep.mayHaveJumped(last, rough)
-            if (hasBefore && (isReported || isSuspect)) compare(pictures, isReported)
+            if (hasBefore && (change != null || isSuspect)) compare(pictures, change)
             roughBefore = rough
         } else {
             roughBefore = null
@@ -87,17 +94,23 @@ class LensMatch(private val onHidden: (String) -> Unit = {}, private val clockGa
         return Correction(FloatArray(3) { 2f.pow(match[it]) }, 1 + enlarged, x, y)
     }
 
-    private fun compare(pictures: Pictures, isReported: Boolean) {
+    private fun compare(pictures: Pictures, change: Change?) {
         val started = System.nanoTime()
-        val step = LensStep.between(pictures.before(), pictures.now())
-        if (!isReported && step?.isSudden != true) return
+        val before = pictures.before()
+        val now = pictures.now()
+        val read = System.nanoTime()
+        val step = LensStep.between(before, now)
+        val ended = System.nanoTime()
+        if (change == null && step?.isSudden != true) return
         if (step != null) {
-            hide(step)
             x += step.x
             y += step.y
         }
-        val how = if (isReported) "reported" else "seen"
-        onHidden("$how: ${step ?: "cannot tell"}, enlarged %.3f, took %.1f ms".format(enlarged, (System.nanoTime() - started) / 1e6))
+        val seen = step?.stops?.takeIf { stops -> stops.any { it != 0f } }
+        (seen ?: change?.stops?.let { known -> FloatArray(3) { known } })?.let(::hide)
+        val how = if (change != null) "reported" else "seen"
+        onHidden("$how: ${step ?: "cannot tell, expected ${change?.stops}"}, enlarged %.3f, reading took %.1f ms, comparing %.1f ms"
+            .format(enlarged, (read - started) / 1e6, (ended - read) / 1e6))
     }
 
     private fun relax(seconds: Float) {
@@ -108,8 +121,8 @@ class LensMatch(private val onHidden: (String) -> Unit = {}, private val clockGa
         enlarged += (wanted - enlarged) * (1 - exp(-seconds / if (isNearChange) ENLARGE_TIME else SHRINK_TIME))
     }
 
-    private fun hide(step: LensStep) {
-        for (i in match.indices) match[i] -= step.stops[i]
+    private fun hide(stops: FloatArray) {
+        for (i in match.indices) match[i] -= stops[i]
         val brightness = match.average().toFloat()
         for (i in match.indices) {
             val colour = (match[i] - brightness).coerceIn(-MOST_COLOUR, MOST_COLOUR)
@@ -118,19 +131,19 @@ class LensMatch(private val onHidden: (String) -> Unit = {}, private val clockGa
     }
 
     /**
-     * Whether another lens took this picture and not the one before. News that comes too late is dropped,
+     * The change if another lens took this picture and not the one before. News that comes too late is dropped,
      * because the jump has been seen by then and hiding it now would make a second one.
      */
-    private fun takeChange(timestampNs: Long): Boolean = synchronized(changes) {
-        var isNew = false
+    private fun takeChange(timestampNs: Long): Change? = synchronized(changes) {
+        var new: Change? = null
         while (changes.isNotEmpty()) {
             val first = changes.first()
-            val at = if (abs(first - timestampNs) < CLOCKS_AGREE_NS) first else first - clockGapNs()
+            val at = first.timestampNs.let { if (abs(it - timestampNs) < CLOCKS_AGREE_NS) it else it - clockGapNs() }
             if (at > timestampNs + TIMESTAMP_SLACK_NS) break
             changes.removeFirst()
-            if (at > beforeNs + TIMESTAMP_SLACK_NS) isNew = true else onHidden("report came ${(beforeNs - at) / 1_000_000} ms late")
+            if (at > beforeNs + TIMESTAMP_SLACK_NS) new = first else onHidden("report came ${(beforeNs - at) / 1_000_000} ms late")
         }
-        isNew
+        new
     }
 
     companion object {

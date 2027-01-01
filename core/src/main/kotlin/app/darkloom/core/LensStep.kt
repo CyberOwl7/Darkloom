@@ -1,5 +1,6 @@
 package app.darkloom.core
 
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.log2
 
@@ -29,8 +30,8 @@ class LensStep private constructor(
         internal fun mayHaveJumped(before: IntArray, now: IntArray): Boolean {
             val stops = FloatArray(3)
             for (i in 0..2) {
-                val changes = Changes(before.size)
-                for (place in before.indices) changes.add(before[place], now[place], 16 - 8 * i)
+                val changes = Changes(before.size / 2)
+                for (place in before.indices step 2) changes.add(before[place], now[place], 16 - 8 * i)
                 stops[i] = changes.middle() ?: return false
             }
             return isSudden(stops)
@@ -41,17 +42,20 @@ class LensStep private constructor(
             val view = lineUp(before, now)
             val width = LensMatch.WIDTH
             val height = LensMatch.HEIGHT
+            val columns = view.columns(width)
+            val rows = view.rows(height)
             var spread = 0f
             var changed = 0f
             var left = 0f
             val stops = FloatArray(3) { colour ->
-                val changes = Changes(before.size / 2)
-                val parts = Array(PARTS * PARTS) { Changes(before.size / 2 / (PARTS * PARTS)) }
-                for (y in 0 until height) for (x in y % 2 until width step 2) {
-                    val from = view.place(x, y, width, height)
-                    if (from < 0) continue
-                    changes.add(before[y * width + x], now[from], 16 - 8 * colour)
-                    parts[y * PARTS / height * PARTS + x * PARTS / width].add(before[y * width + x], now[from], 16 - 8 * colour)
+                val changes = Changes(before.size / 4)
+                val parts = Array(PARTS * PARTS) { Changes(before.size / 4 / (PARTS * PARTS)) }
+                for (y in 0 until height) for (x in y * 3 % 4 until width step 4) {
+                    if (rows[y] < 0 || columns[x] < 0) continue
+                    val old = before[y * width + x]
+                    val new = now[rows[y] * width + columns[x]]
+                    changes.add(old, new, 16 - 8 * colour)
+                    parts[y * PARTS / height * PARTS + x * PARTS / width].add(old, new, 16 - 8 * colour)
                 }
                 val middle = changes.middle() ?: return null
                 spread = maxOf(spread, changes.spread())
@@ -73,30 +77,54 @@ class LensStep private constructor(
             return abs(brightness) > 0.05f || stops.any { abs(it - brightness) > 0.03f }
         }
 
+        /**
+         * Android runs new code slowly until it has run many times, and a change of lens leaves no time for that.
+         * So run it beforehand, on a thread of its own.
+         */
+        fun warmUp() {
+            if (isWarm.getAndSet(true)) return
+            val end = System.nanoTime() + 3_000_000_000L
+            val pictures = List(2) { shift ->
+                IntArray(LensMatch.WIDTH * LensMatch.HEIGHT) { place ->
+                    val x = (place % LensMatch.WIDTH + shift) / 9
+                    val y = place / LensMatch.WIDTH / 7
+                    (60 + (x * 37 + y * 53) % 120) * 0x10101
+                }
+            }
+            var runs = 0
+            while (runs++ < 60 && System.nanoTime() < end) {
+                between(pictures[0], pictures[1])
+                mayHaveJumped(pictures[0], pictures[1])
+            }
+        }
+
+        private val isWarm = AtomicBoolean()
+
         /** Where the same things are in two pictures, by trying places on small copies first. */
         private fun lineUp(before: IntArray, now: IntArray): View {
             val old = Tones.of(before)
             val new = Tones.of(now)
             val oldHalf = old.half()
             val newHalf = new.half()
-            val oldQuarter = oldHalf.half()
-            val newQuarter = newHalf.half()
 
-            val tried = SCALES.flatMap { scale ->
-                (-REACH..REACH).flatMap { dy -> (-REACH..REACH).map { dx -> View(scale, dx.toFloat(), dy.toFloat()) } }
-            }.map { it to difference(oldQuarter, newQuarter, it, every = 1) }
-            val (rough, least) = tried.minBy { it.second }
+            val rough = Search(oldHalf.half(), newHalf.half(), every = 2)
+            for (scale in SCALES) rough.around(View(scale, 0f, 0f), REACH)
             // A plain wall, or a scene with much movement, fits everywhere about as well.
-            if (least > MOST_LIKE_ELSEWHERE * tried.map { it.second }.average()) return View(1f, 0f, 0f)
+            if (rough.least > MOST_LIKE_ELSEWHERE * rough.average) return View(1f, 0f, 0f)
 
-            val half = rough.twice().around(0.015f).minBy { difference(oldHalf, newHalf, it, every = 1) }
-            val near = half.twice().around(0.0075f).associateWith { difference(old, new, it, every = 2) }
-            val (best, low) = near.minBy { it.value }
+            val half = Search(oldHalf, newHalf, every = 2)
+            val around = rough.best.twice()
+            for (more in ZOOMS) half.around(View(around.scale + more, around.dx, around.dy), 1)
+            val near = Search(old, new, every = 4)
+            val closer = half.best.twice()
+            for (more in ZOOMS) near.around(View(closer.scale + more / 2, closer.dx, closer.dy), 1)
+            val best = near.best
+            val low = near.least
 
             /** The lowest point between the pixels, from the best one and its neighbours. */
             fun between(left: View, right: View): Float {
-                val a = difference(old, new, left, every = 2)
-                val b = difference(old, new, right, every = 2)
+                val a = near.difference(left)
+                val b = near.difference(right)
                 val curve = a + b - 2 * low
                 return if (curve <= 0f) 0f else ((a - b) / (2 * curve)).coerceIn(-0.5f, 0.5f)
             }
@@ -107,27 +135,9 @@ class LensStep private constructor(
             )
         }
 
-        /** How badly two pictures fit, in stops, whatever the difference in brightness. */
-        private fun difference(before: Tones, now: Tones, view: View, every: Int): Float {
-            val differences = FloatArray(before.stops.size)
-            var count = 0
-            var sum = 0f
-            for (y in 0 until before.height step every) for (x in 0 until before.width step every) {
-                val from = view.place(x, y, before.width, before.height)
-                if (from < 0) continue
-                val difference = now.stops[from] - before.stops[y * before.width + x]
-                differences[count++] = difference
-                sum += difference
-            }
-            if (count == 0) return Float.MAX_VALUE
-            val middle = sum / count
-            var left = 0f
-            for (i in 0 until count) left += minOf(abs(differences[i] - middle), 1f)
-            return left / count
-        }
-
         /** How much the zoom may move from one picture to the next. */
         private val SCALES = floatArrayOf(1f, 0.97f, 1.03f, 0.94f, 1.06f)
+        private val ZOOMS = floatArrayOf(0f, -0.015f, 0.015f)
         /** How far the view is searched, in 1/32 of the width. */
         private const val REACH = 3
         // From recordings with a real phone: lined up well, two lenses gave a spread of 0.9 and a fit of 0.7.
@@ -140,17 +150,75 @@ class LensStep private constructor(
 
     /** A place in the old picture is found in the new one by scaling around the middle and then moving. In pixels. */
     private class View(val scale: Float, val dx: Float, val dy: Float) {
-        fun place(x: Int, y: Int, width: Int, height: Int): Int {
-            val fromX = (x + 0.5f - width / 2f) * scale + width / 2f + dx
-            val fromY = (y + 0.5f - height / 2f) * scale + height / 2f + dy
-            if (fromX < 0 || fromY < 0 || fromX >= width || fromY >= height) return -1
-            return fromY.toInt() * width + fromX.toInt()
+        fun columns(width: Int) = places(width, dx)
+        fun rows(height: Int) = places(height, dy)
+
+        /** For each place along one side: where it is in the new picture, or -1 if outside. */
+        private fun places(size: Int, move: Float) = IntArray(size) {
+            val from = (it + 0.5f - size / 2f) * scale + size / 2f + move
+            if (from < 0 || from >= size) -1 else from.toInt()
         }
 
         fun twice() = View(scale, dx * 2, dy * 2)
         fun moved(x: Int, y: Int) = View(scale, dx + x, dy + y)
-        fun around(zoom: Float) = listOf(0f, -zoom, zoom).flatMap { more ->
-            (-1..1).flatMap { y -> (-1..1).map { x -> View(scale + more, dx + x, dy + y) } }
+    }
+
+    /** Looks for the view that fits best, at one in [every] places of each row. */
+    private class Search(private val before: Tones, private val now: Tones, private val every: Int) {
+        private val differences = FloatArray(before.stops.size)
+        private var sum = 0f
+        private var tried = 0
+        var best = View(1f, 0f, 0f)
+            private set
+        var least = Float.MAX_VALUE
+            private set
+        val average get() = sum / tried
+
+        fun around(view: View, reach: Int) {
+            for (dy in -reach..reach) for (dx in -reach..reach) {
+                val moved = view.moved(dx, dy)
+                val difference = difference(moved)
+                sum += difference
+                tried++
+                if (difference < least) {
+                    least = difference
+                    best = moved
+                }
+            }
+        }
+
+        /** How badly the two fit, in stops, whatever the difference in brightness. Called often, so it is kept plain. */
+        fun difference(view: View): Float {
+            val width = before.width
+            val columns = view.columns(width)
+            val rows = view.rows(before.height)
+            val old = before.stops
+            val new = now.stops
+            var count = 0
+            var sum = 0f
+            for (y in rows.indices) {
+                if (rows[y] < 0) continue
+                val oldRow = y * width
+                val newRow = rows[y] * width
+                var x = y * (every / 2 + 1) % every
+                while (x < width) {
+                    val column = columns[x]
+                    if (column >= 0) {
+                        val difference = new[newRow + column] - old[oldRow + x]
+                        differences[count++] = difference
+                        sum += difference
+                    }
+                    x += every
+                }
+            }
+            if (count == 0) return Float.MAX_VALUE
+            val middle = sum / count
+            var left = 0f
+            for (i in 0 until count) {
+                val off = differences[i] - middle
+                left += if (off > 1f || off < -1f) 1f else if (off < 0f) -off else off
+            }
+            return left / count
         }
     }
 
@@ -179,7 +247,7 @@ class LensStep private constructor(
             val from = (before shr shift) and 0xFF
             val to = (now shr shift) and 0xFF
             // Too dark to tell, or too bright to have kept its colour.
-            if (from in 13..244 && to in 13..244) stops[count++] = STOPS[to] - STOPS[from]
+            if (from in 8..244 && to in 8..244) stops[count++] = STOPS[to] - STOPS[from]
         }
 
         fun middle(): Float? {

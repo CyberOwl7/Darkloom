@@ -6,8 +6,10 @@ import androidx.camera.core.SurfaceOutput
 import androidx.camera.core.SurfaceProcessor
 import androidx.camera.core.SurfaceRequest
 import app.darkloom.core.LensMatch
+import app.darkloom.core.LensStep
 import app.darkloom.core.Look
 import java.util.concurrent.Executor
+import kotlin.concurrent.thread
 
 /**
  * Applies the look to the live camera preview. [look] is read on every frame. Call [close] once the
@@ -41,6 +43,10 @@ class LensMatchEffect private constructor(
         match: LensMatch,
         onError: (Throwable) -> Unit = { Log.e("LensMatchEffect", "Lens matching failed", it) },
     ) : this(Processor({ Look.NEUTRAL }, match = match), onError)
+
+    init {
+        thread(name = "LensMatch warm-up", priority = Thread.MIN_PRIORITY) { LensStep.warmUp() }
+    }
 
     override fun close() = processor.close()
 }

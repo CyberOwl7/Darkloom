@@ -577,7 +577,13 @@ class CameraModel internal constructor(
             // Early news of one picture can come before the full report of the one before.
             if (timestampNs > newestNs) {
                 newestNs = timestampNs
-                if (newestId != null && id != newestId) match?.lensChanged(timestampNs)
+                if (newestId != null && id != newestId) {
+                    val old = lenses.find { newestId in it.ids }
+                    val new = lenses.find { id in it.ids }
+                    // Exposure set by hand stays as it is for the first pictures, so only the lens makes a difference.
+                    val stops = if (manual.exposure != null && old != null && new != null) 2 * log2(old.aperture / new.aperture) else null
+                    match?.lensChanged(timestampNs, stops)
+                }
                 newestId = id
             }
         }
