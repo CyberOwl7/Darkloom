@@ -33,6 +33,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -89,6 +92,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -166,6 +171,7 @@ private fun AskForCamera(onAnswer: (Boolean) -> Unit, onOpenGallery: () -> Unit)
 
 @Composable
 private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
+    val activity = LocalActivity.current
     val owner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     var showPanel by rememberSaveable { mutableStateOf(false) }
@@ -173,6 +179,8 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
     var timer by rememberSaveable { mutableIntStateOf(0) }
     var countdown by remember { mutableIntStateOf(0) }
     var countdownJob by remember { mutableStateOf<Job?>(null) }
+    // Going back once more leaves the app.
+    var leaving by remember { mutableStateOf(false) }
     val recording = model.recordingState != RecordingState.IDLE
 
     LaunchedEffect(owner, model.mode, model.style, model.facing, model.quality, model.raw, model.rawZoom) { model.run(owner) }
@@ -190,14 +198,34 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
         onPauseOrDispose {
             countdownJob?.cancel()
             countdown = 0
+            leaving = false
             model.forgetPress()
         }
     }
     KeepUpright()
     FollowRotation(model)
     KeepScreenOn(recording)
-    // Leaving now would close the camera before the photo is saved.
-    BackHandler(enabled = model.takingPhoto) { }
+    // Going back closes what is open first, and leaves only when repeated, so that a stray gesture cannot end a shoot.
+    BackHandler(enabled = showPanel || countdown > 0 || model.takingPhoto || recording || !leaving) {
+        when {
+            showPanel -> showPanel = false
+            countdown > 0 -> {
+                countdownJob?.cancel()
+                countdown = 0
+            }
+            // Leaving now would close the camera before the photo is saved.
+            model.takingPhoto -> Unit
+            !leaving -> leaving = true
+            // Left to itself, Android may close the app, which would end the recording.
+            recording -> activity?.moveTaskToBack(true)
+        }
+    }
+    LaunchedEffect(leaving) {
+        if (leaving) {
+            delay(3_000)
+            leaving = false
+        }
+    }
 
     // The notification is how the user stops a recording from the lock screen or another app. It records without either.
     val forVideo = listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
@@ -209,7 +237,37 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
         else -> askForVideo.launch(forVideo.toTypedArray())
     }
 
-    PlacedViewfinder(model, showGrid)
+    fun pressShutter() {
+        val waiting = countdownJob?.isActive == true
+        countdownJob?.cancel()
+        countdown = 0
+        if (waiting) return
+        if (timer == 0 || recording) {
+            capture()
+        } else {
+            countdownJob = scope.launch {
+                for (left in timer downTo 1) {
+                    countdown = left
+                    delay(1_000)
+                }
+                countdown = 0
+                capture()
+            }
+        }
+    }
+    val haptics = LocalHapticFeedback.current
+    HardwareButtons(model.volumeKeys) { action, held ->
+        when (action) {
+            ButtonAction.SHUTTER -> if (!held && !model.takingPhoto && !model.shutterWaiting) {
+                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                pressShutter()
+            }
+            ButtonAction.ZOOM_IN -> model.zoomStep(closer = true, held)
+            ButtonAction.ZOOM_OUT -> model.zoomStep(closer = false, held)
+        }
+    }
+
+    Box(Modifier.fillMaxSize().tapInstead(enabled = showPanel) { showPanel = false }) { PlacedViewfinder(model, showGrid) }
 
     Column(Modifier.fillMaxSize().safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         // The video picture is narrower, and its buttons lie on it.
@@ -233,6 +291,7 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
             ) { showPanel = !showPanel }
         }
         (model.problem ?: model.message)?.let { Notice(it) }
+        if (leaving) Notice(if (recording) "Go back again to leave. Recording goes on." else "Go back again to leave")
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             if (countdown > 0) {
                 // The dark circle keeps the number readable over a bright scene.
@@ -268,25 +327,7 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
             } else {
                 GalleryButton(model, enabled = !model.takingPhoto && countdown == 0, onOpenGallery)
             }
-            Shutter(model, recording) {
-                val waiting = countdownJob?.isActive == true
-                countdownJob?.cancel()
-                countdown = 0
-                if (!waiting) {
-                    if (timer == 0 || recording) {
-                        capture()
-                    } else {
-                        countdownJob = scope.launch {
-                            for (left in timer downTo 1) {
-                                countdown = left
-                                delay(1_000)
-                            }
-                            countdown = 0
-                            capture()
-                        }
-                    }
-                }
-            }
+            Shutter(model, recording, onClick = { pressShutter() })
             if (model.features.canSwitch && !recording) {
                 RoundButton(
                     R.drawable.camera_switch, "Switch camera", Modifier.size(SIDE_BUTTON),
@@ -308,6 +349,19 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
                     onSelect = { model.switchMode(CameraMode.entries[it]) },
                 )
             }
+        }
+    }
+}
+
+/** While [enabled], a tap does this and nothing else, such as focusing. A pinch still gets through. */
+private fun Modifier.tapInstead(enabled: Boolean, onTap: () -> Unit) = pointerInput(enabled) {
+    if (!enabled) return@pointerInput
+    awaitEachGesture {
+        // The initial pass comes before the viewfinder's own gestures.
+        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        waitForUpOrCancellation(PointerEventPass.Initial)?.let {
+            it.consume()
+            onTap()
         }
     }
 }

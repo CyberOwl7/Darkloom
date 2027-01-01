@@ -134,6 +134,10 @@ def use_app():
     tap("Look inside my photos")
     wait_for("All photos and videos can be searched", seconds=120)
     print("Looked inside them", flush=True)
+    # What pressing the power button twice sends, once the user has chosen Darkloom for it.
+    adb("shell", "am", "start", "-W", "-a", "android.media.action.STILL_IMAGE_CAMERA", "-p", PACKAGE)
+    wait_for("Start recording")
+    print("The camera shortcut went from the gallery to the camera", flush=True)
 
 
 def update():

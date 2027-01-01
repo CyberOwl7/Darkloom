@@ -119,6 +119,9 @@ class CameraModel internal constructor(
         private set
     var style by mutableStateOf(savedStyle())
         private set
+    /** What the phone's volume keys do while the camera is on the screen. */
+    var volumeKeys by mutableStateOf(savedVolumeKeys())
+        private set
     var facing by mutableStateOf(CameraSelector.LENS_FACING_BACK)
         private set
     var quality by mutableStateOf(Quality.FHD)
@@ -488,6 +491,14 @@ class CameraModel internal constructor(
     private fun savedStyle() =
         PhotoStyle.entries.find { it.name == settings.getString(STYLE, null) } ?: PhotoStyle.NATURAL
 
+    fun pickVolumeKeys(value: VolumeKeys) {
+        volumeKeys = value
+        settings.edit().putString(VOLUME_KEYS, value.name).apply()
+    }
+
+    private fun savedVolumeKeys() =
+        VolumeKeys.entries.find { it.name == settings.getString(VOLUME_KEYS, null) } ?: VolumeKeys.SHUTTER
+
     fun switchLens() {
         if (isBusy) return
         rawZoom = 1f
@@ -548,6 +559,21 @@ class CameraModel internal constructor(
     /** Keeps up with two fingers. */
     fun pinchTo(ratio: Float) =
         glideTo(ratio, if (recordingState == RecordingState.IDLE) ZoomGlide.PINCH else ZoomGlide.PINCH_RECORDING)
+
+    /** A press of a zoom key, or one of the many that Android reports while it is [held]. */
+    fun zoomStep(closer: Boolean, held: Boolean) {
+        if (savesRaw) {
+            // Each step opens another lens, so holding the key must not run through them.
+            if (held) return
+            val now = shownZoom
+            val next = if (closer) zoomSteps.firstOrNull { it > now + 0.01f } else zoomSteps.lastOrNull { it < now - 0.01f }
+            next?.let(::zoomTo)
+            return
+        }
+        val from = if (gliding?.isActive == true) zoomTarget else shownZoom
+        val step = if (held) 1.05f else 1.2f
+        pinchTo(if (closer) from * step else from / step)
+    }
 
     private fun glideTo(ratio: Float, pace: Float) {
         // The camera may still be opening for RAW.
@@ -849,6 +875,7 @@ class CameraModel internal constructor(
 
     private companion object {
         const val STYLE = "style"
+        const val VOLUME_KEYS = "volumeKeys"
         /** What the camera shows without opening a lens by itself. */
         val MAIN_VIEW = 0.95f..1.05f
         val FOLDER = "${Environment.DIRECTORY_DCIM}/Darkloom"

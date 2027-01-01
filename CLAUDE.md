@@ -23,6 +23,7 @@ Everything stays on the phone: no account, cloud or analytics.
   position), then fades to nothing.
   `LensSwitchTest` measures the jumps on a real phone; the emulator has one lens.
   With RAW on, each lens is opened by itself, because RAW from the combined camera always comes from the main one.
+  `HardwareButtons` makes the volume keys the shutter (or zoom, or volume) and obeys camera and zoom keys.
 - `gallery`: `MediaLibrary` reads MediaStore, `GalleryViewModel` joins it with the user's albums (Room, ids only),
   `Place` says what a grid shows. Thumbnails come from Android's own cache.
 - `photo-editor`: `Edit` is everything done to one photo. `EditorModel` holds the screen's state and undo `History`.
@@ -82,6 +83,7 @@ Put each new part in its own module, depending on
 - Use the controls in `design` before Material's own, and add a shared one there rather than styling a button in one screen.
 - The app is always dark with untinted greys, so the colours of a photo are seen as they are. Amber marks what is chosen; red is only for recording.
 - Main controls sit at the bottom, in reach of a thumb. Settings few people need start hidden.
+- In the camera, a tap beside open controls or going back closes them, and leaving the app takes going back twice.
 - Icons are outlines on a 24 grid with round 1.8 strokes. An icon without a word beside it needs a description.
 
 ## Build and test

@@ -1,8 +1,10 @@
 package app.darkloom
 
+import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -13,6 +15,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -37,15 +40,23 @@ import app.darkloom.video.VideoEditorScreen
 import kotlinx.coroutines.flow.map
 
 class MainActivity : ComponentActivity() {
+    /** How often the phone's camera shortcut was used while the app was already open. */
+    private var shortcuts by mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // The app is always dark, so the clock and icons must be light even when the phone uses the light theme.
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         setContent {
             DarkloomTheme {
-                Surface(Modifier.fillMaxSize()) { Darkloom() }
+                Surface(Modifier.fillMaxSize()) { Darkloom(shortcuts) }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA) shortcuts++
     }
 }
 
@@ -53,7 +64,7 @@ private enum class Screen { CAMERA, GALLERY, PHOTO_EDITOR, VIDEO_EDITOR, CUT_OUT
 
 /** Joins the parts of the app, which do not know about each other. */
 @Composable
-private fun Darkloom() {
+private fun Darkloom(shortcuts: Int) {
     val context = LocalContext.current
     val camera = remember { CameraModel(context.applicationContext) }
     val search = remember { InsidePhotos(PhotoIndex.get(context)) }
@@ -63,6 +74,10 @@ private fun Darkloom() {
     var editing by rememberSaveable { mutableStateOf<Uri?>(null) }
     var cutting by rememberSaveable { mutableStateOf<Uri?>(null) }
     var saved by rememberSaveable { mutableStateOf<Uri?>(null) }
+    LaunchedEffect(shortcuts) {
+        // An editor stays open, because it may hold work that is not saved yet.
+        if (shortcuts > 0 && screen == Screen.GALLERY) screen = Screen.CAMERA
+    }
     when (screen) {
         Screen.CAMERA -> CameraScreen(camera, onOpenGallery = { screen = Screen.GALLERY })
         Screen.GALLERY -> {
