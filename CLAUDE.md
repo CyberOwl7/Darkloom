@@ -11,6 +11,7 @@ Everything stays on the phone: no account, cloud or analytics.
   `GainMaps` (Ultra HDR), `LookStore` (the user's saved looks), `LookVideoEffect`
   (Media3 playback and export), `LookPreview` (the camera screen), `LookCameraEffect` (the engine test
   screen; CameraX refuses effects beside Ultra HDR and RAW photos), `PathCheck` (compares the paths).
+- `design`: the look of every screen. `DarkloomTheme` (colours, type, corners), `Controls` (buttons, switches, sliders, empty screens), `TextDialog`.
 - `camera`: `CameraModel` runs CameraX and holds the screen's state. Only `ManualControls` and `RawFiles` use Camera2.
   `PhotoStyle.NATURAL` asks the phone for the standard sRGB curve and no sharpening. `LightMeter` brightens that
   curve, because phones such as the Pixel expose low and count on their own curve to make up for it. `ENHANCED` keeps the phone's
@@ -30,7 +31,7 @@ Everything stays on the phone: no account, cloud or analytics.
 - `app`: `MainActivity` joins the parts. The stage 1 test screen is under Gallery > More > Engine test.
 
 Put each new part in its own module, depending on
-`engine` and never on each other. `app` joins them.
+`engine` and `design` and never on each other. `app` joins them.
 
 ## Rules
 
@@ -66,10 +67,17 @@ Put each new part in its own module, depending on
 - Edited videos are always saved as SDR. Media3 makes HLG clips too dark, so `HlgBrightness` puts that right first.
   An unfinished edit is kept as JSON per original, so give new fields a default.
 
+## Screens
+
+- Use the controls in `design` before Material's own, and add a shared one there rather than styling a button in one screen.
+- The app is always dark with untinted greys, so the colours of a photo are seen as they are. Amber marks what is chosen; red is only for recording.
+- Main controls sit at the bottom, in reach of a thumb. Settings few people need start hidden.
+- Icons are outlines on a 24 grid with round 1.8 strokes. An icon without a word beside it needs a description.
+
 ## Build and test
 
     python tools/build.py    # unit tests, lint and debug app; --install puts it on a phone. CI runs this too
-    ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :photo-editor:connectedDebugAndroidTest :video-editor:connectedDebugAndroidTest :camera:connectedDebugAndroidTest :search:connectedDebugAndroidTest :cutout:connectedDebugAndroidTest    # needs a phone or emulator
+    ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :camera:connectedDebugAndroidTest :photo-editor:connectedDebugAndroidTest :video-editor:connectedDebugAndroidTest :search:connectedDebugAndroidTest :cutout:connectedDebugAndroidTest    # needs a phone or emulator
 
 `tools/publish.py` signs a build and publishes it to GitHub Releases. Only run it without `--dry-run` when the user asks.
 The version is the release tag; it is not stored in the code. Only published builds know the update address.
@@ -77,5 +85,6 @@ The release key lives in `~/.darkloom` on the user's PC. Never copy it into the 
 `tools/update_test.py` tries the updater on an emulator without publishing.
 `tools/no_google_test.py` uses the whole app on an emulator without Google Play services. CI runs it.
 `tools/scroll_test.py` fills an emulator with 10,000 photos and measures the gallery grid.
+`tools/screenshots.py` takes a picture of every screen on an emulator. GitHub runs it when `design` changes and keeps the pictures.
 `tools/check_shader.py` checks the shader without an Android SDK; its header says how to run it.
 Claude's cloud machines need `dl.google.com` allowed to build the Android modules.
