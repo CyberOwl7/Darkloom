@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
@@ -41,8 +43,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -138,7 +142,14 @@ fun PhotoEditorScreen(photo: Uri, eraser: Eraser?, onClose: () -> Unit, onSaved:
                         val fits = tools.size <= 7
                         Row((if (fits) Modifier.fillMaxWidth() else Modifier.scrollSideways()).padding(horizontal = 8.dp).selectableGroup()) {
                             for (t in tools) {
-                                ToolButton(t.icon, t.title, if (fits) Modifier.weight(1f) else Modifier.width(60.dp), isOn = tool == t) { tool = t }
+                                val place = remember { BringIntoViewRequester() }
+                                // With some room beside it, because the row fades out where it goes on.
+                                val whole = with(LocalDensity.current) { Rect(-32.dp.toPx(), 0f, 92.dp.toPx(), 1f) }
+                                if (!fits && tool == t) LaunchedEffect(whole) { place.bringIntoView(whole) }
+                                ToolButton(
+                                    t.icon, t.title, if (fits) Modifier.weight(1f) else Modifier.bringIntoViewRequester(place).width(60.dp),
+                                    isOn = tool == t,
+                                ) { tool = t }
                             }
                         }
                     }
