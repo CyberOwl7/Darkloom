@@ -60,7 +60,7 @@ internal object CutOut {
         }
         // Just wide enough for the model's own pixels. A wider radius leaves a glow of background around the subject.
         val radius = (maxOf(width, height) / 256).coerceAtLeast(1)
-        return followEdges(rough.resized(width, height), light, radius).withoutHaze()
+        return followEdges(rough.resized(width, height), light, radius).withoutHaze().takeIf(Mask::isClear)
     }
 
     /** Halves each side until it is close. One large step would skip pixels, and the model then misses parts. */

@@ -42,6 +42,9 @@ internal class Mask(val width: Int, val height: Int, val values: FloatArray) {
     fun withoutHaze() =
         Mask(width, height, FloatArray(values.size) { ((values[it] - HAZE) / (1 - 2 * HAZE)).coerceIn(0f, 1f) })
 
+    /** Whether enough of what shows is solid. Where the model is unsure, it leaves faint pieces of many things. */
+    fun isClear() = values.count { it > SOLID } >= LEAST_SOLID * values.count { it > VISIBLE }
+
     /** The smallest box around the subject, or null if there is none. */
     fun bounds(): Box? {
         var left = width
@@ -64,6 +67,9 @@ internal class Mask(val width: Int, val height: Int, val values: FloatArray) {
     private companion object {
         const val LEAST_SURE = 0.3f
         const val VISIBLE = 0.05f
+        const val SOLID = 0.8f
+        /** Chosen from about 100 photos: nothing up to 0.14 was usable, and the next had 0.24. */
+        const val LEAST_SOLID = 0.2f
         const val HAZE = 0.05f
     }
 }

@@ -11,7 +11,7 @@ Everything stays on the phone: no account, cloud or analytics.
   `GainMaps` (Ultra HDR), `LookStore` (the user's saved looks), `LookVideoEffect`
   (Media3 playback and export), `LookPreview` (the camera screen), `LookCameraEffect` (the engine test
   screen; CameraX refuses effects beside Ultra HDR and RAW photos), `PathCheck` (compares the paths).
-- `design`: the look of every screen. `DarkloomTheme` (colours, type, corners), `Controls` (buttons, switches, sliders, empty screens).
+- `design`: the look of every screen. `DarkloomTheme` (colours, type, corners), `Controls` (buttons, switches, sliders, empty screens), `TextDialog`.
 - `camera`: `CameraModel` runs CameraX and holds the screen's state. Only `ManualControls` and `RawFiles` use Camera2.
   `PhotoStyle.NATURAL` asks the phone for the standard sRGB curve and no sharpening. `LightMeter` brightens that
   curve, because phones such as the Pixel expose low and count on their own curve to make up for it. `ENHANCED` keeps the phone's

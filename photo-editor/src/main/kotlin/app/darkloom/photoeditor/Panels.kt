@@ -50,6 +50,7 @@ import app.darkloom.design.LookSample
 import app.darkloom.design.RoundButton
 import app.darkloom.design.SliderRow
 import app.darkloom.design.SlimSlider
+import app.darkloom.design.TextDialog
 import app.darkloom.design.scrollSideways
 import java.util.Locale
 import kotlin.math.abs

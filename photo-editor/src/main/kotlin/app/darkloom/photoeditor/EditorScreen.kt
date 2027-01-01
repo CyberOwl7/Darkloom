@@ -26,7 +26,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,13 +43,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.LifecycleStartEffect
 import app.darkloom.design.RoundButton
+import app.darkloom.design.TextDialog
 import app.darkloom.design.ToolButton
 import kotlinx.coroutines.launch
 
@@ -296,37 +294,6 @@ internal fun ConfirmDialog(title: String, text: String, action: String, onDismis
                 onDismiss()
                 onConfirm()
             }) { Text(action) }
-        },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
-    )
-}
-
-@Composable
-internal fun TextDialog(
-    title: String,
-    label: String,
-    start: String,
-    action: String,
-    singleLine: Boolean,
-    onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit,
-) {
-    // Typing continues at the end of words that are already there.
-    var field by rememberSaveable(stateSaver = TextFieldValue.Saver) {
-        mutableStateOf(TextFieldValue(start, TextRange(start.length)))
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = { OutlinedTextField(field, { field = it }, label = { Text(label) }, singleLine = singleLine) },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    onDismiss()
-                    onConfirm(field.text.trim())
-                },
-                enabled = field.text.isNotBlank(),
-            ) { Text(action) }
         },
         dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
     )

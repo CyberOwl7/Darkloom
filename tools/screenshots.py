@@ -237,6 +237,8 @@ def main():
     # Further into the video, where the clips are on both sides of the playhead.
     shot("40b-sideways-video-later", lambda: drag_left("Timeline"))
     shot("41-sideways-video-light", lambda: tool("Light"))
+    # The keyboard must not hide the buttons.
+    shot("41b-sideways-words", lambda: tool("Text"), lambda: time.sleep(2))
     turn(0)
     adb("shell", "settings", "put", "system", "font_scale", "1.5")
     shot("42-large-text-video-editor", lambda: start("video editor"), lambda: tool("Light"))
