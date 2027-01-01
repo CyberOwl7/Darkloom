@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.MediaStore
 import android.provider.Settings
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -97,7 +98,8 @@ private fun access(context: Context): Access {
 /**
  * [show] is a new photo to open as soon as Android lists it, and [onShown] says that it is open.
  * [onEdit] opens the editor for one item and [onCutOut] cuts the subject out of one photo. [extraMenu] adds the
- * app's own entries to the menu, by name.
+ * app's own entries to the menu, by name. With [isHome], the user came to browse, so going back leaves the app
+ * instead of opening the camera.
  */
 @Composable
 fun GalleryScreen(
@@ -108,6 +110,7 @@ fun GalleryScreen(
     show: Uri? = null,
     onShown: () -> Unit = {},
     extraMenu: Map<String, () -> Unit> = emptyMap(),
+    isHome: Boolean = false,
 ) {
     val context = LocalContext.current
     val model = viewModel<GalleryViewModel>()
@@ -135,7 +138,7 @@ fun GalleryScreen(
     }
 
     if (access == Access.NONE) {
-        BackHandler(onBack = onOpenCamera)
+        BackHandler(!isHome, onBack = onOpenCamera)
         AskForPhotos(asked, onAsk = { permissions.launch(PERMISSIONS) }, onOpenCamera)
     } else {
         Browser(
@@ -148,6 +151,7 @@ fun GalleryScreen(
             show,
             onShown,
             extraMenu,
+            isHome,
         )
     }
 }
@@ -189,7 +193,10 @@ private fun Browser(
     show: Uri?,
     onShown: () -> Unit,
     extraMenu: Map<String, () -> Unit>,
+    isHome: Boolean,
 ) {
+    val context = LocalContext.current
+    val activity = LocalActivity.current as? ComponentActivity
     val library by model.library.collectAsStateWithLifecycle()
     val place = model.place
     val query = model.query
@@ -197,6 +204,9 @@ private fun Browser(
     val grids = rememberSaveableStateHolder()
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current
+    // What to do once the user has read what private means, or that a copy will not be private.
+    var explainPrivate by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var explainCopies by remember { mutableStateOf<(() -> Unit)?>(null) }
     val current = library
     val status by search.state.collectAsStateWithLifecycle(null)
     // Results follow the words, the library and, in steps, the photos looked at so far. The last step may be a small one.
@@ -224,18 +234,39 @@ private fun Browser(
     }
     val selection = remember(selected) { selected.mapTo(HashSet()) { it.id } }
 
-    if (query != null && status?.isOn == true) {
-        LaunchedEffect(current, lifecycle) {
-            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { search.update() }
-        }
+    val isSearching = query != null && status?.isOn == true
+    LaunchedEffect(current, isSearching, lifecycle) {
+        if (current == null) return@LaunchedEffect
+        // First, so that search never reads a folder that is off, and forgets one that was just made private.
+        search.limitTo(current.shownFolders)
+        if (isSearching) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { search.update() }
     }
 
-    BackHandler {
+    val open: (Place) -> Unit = {
+        if (it == Place.Private && activity != null) askWhoItIs(activity) { model.unlock(activity) } else model.place = it
+    }
+    val goUp: () -> Unit = {
+        when (place) {
+            Place.Private -> model.lock()
+            is Place.PrivateFolder, Place.PrivateTrash -> model.place = Place.Private
+            else -> model.place = Place.All
+        }
+    }
+    val makePrivate: (Long) -> Unit = { folder ->
+        val hide: () -> Unit = {
+            model.makePrivate(folder, true)
+            if (place is Place.Folder) model.place = Place.All
+        }
+        if (current?.settings?.knowsPrivate == true) hide() else explainPrivate = hide
+    }
+
+    val isAtTop = place == Place.All && model.tab == Tab.PHOTOS
+    BackHandler(!isHome || selection.isNotEmpty() || query != null || !isAtTop) {
         when {
             selection.isNotEmpty() -> picked = emptySet()
             query != null -> model.query = null
-            place != Place.All -> model.place = Place.All
-            model.showAlbums -> model.showAlbums = false
+            place != Place.All -> goUp()
+            model.tab != Tab.PHOTOS -> model.tab = Tab.PHOTOS
             else -> onOpenCamera()
         }
     }
@@ -255,9 +286,9 @@ private fun Browser(
                 SearchBar(query, { model.query = it }, onClose = { model.query = null })
                 status?.let { SearchStatus(it, query.isEmpty(), search::turnOn, onTurnOff = { scope.launch { search.turnOff() } }) }
             } else {
-                TitleBar(model, place, current, items, onChooseMore, extraMenu)
+                TitleBar(model, place, current, items, onChooseMore, extraMenu, goUp, makePrivate)
             }
-            if (onChooseMore != null && place == Place.All && !model.showAlbums && query == null) {
+            if (onChooseMore != null && isAtTop && query == null) {
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Darkloom can see only the photos you chose.", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = onChooseMore) { Text("Choose more") }
@@ -267,8 +298,16 @@ private fun Browser(
                 when {
                     current == null || (query != null && found == null) -> CircularProgressIndicator()
                     query != null && items.isEmpty() -> NothingFound(query, Modifier.padding(bottom = bottom))
-                    query == null && place == Place.All && model.showAlbums ->
-                        AlbumGrid(current, model.pictures, bottom) { model.place = it }
+                    query == null && place == Place.All && model.tab == Tab.ALBUMS ->
+                        AlbumGrid(current, model.pictures, bottom, open)
+                    query == null && place == Place.All && model.tab == Tab.FOLDERS ->
+                        FolderGrid(current, model.pictures, bottom, model::passOver, open)
+                    query == null && place == Place.ChooseFolders -> ChooseFolders(
+                        current, bottom, onUse = { folder, use -> model.use(folder.id, use) }, onMakePrivate = { makePrivate(it.id) },
+                    )
+                    query == null && place == Place.Private -> PrivateGrid(
+                        current, model.pictures, privateNote(context, isEmpty = current.settings.private.isEmpty()), bottom, open,
+                    )
                     items.isEmpty() -> EmptyState(emptyIcon(place), emptyText(place), Modifier.padding(bottom = bottom))
                     else -> grids.SaveableStateProvider(if (query == null) place.toString() else "search $query") {
                         MediaGrid(
@@ -290,9 +329,10 @@ private fun Browser(
                     ) { ItemActions(model, place, selected, current, onDone = { picked = emptySet() }) }
                 } else {
                     PillSwitch(
-                        listOf("Photos", "Albums"), if (model.showAlbums) 1 else 0,
+                        Tab.entries.map { it.title }, model.tab.ordinal,
                         colour = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    ) { model.showAlbums = it == 1 }
+                        gap = 12.dp,
+                    ) { model.tab = Tab.entries[it] }
                     RoundButton(
                         R.drawable.gallery_camera, "Open camera", Modifier.padding(start = 12.dp),
                         colour = MaterialTheme.colorScheme.surfaceContainerHigh, onClick = onOpenCamera,
@@ -306,7 +346,9 @@ private fun Browser(
                     model, place, items,
                     // A search that is still running has found nothing yet, which must not close the viewer.
                     current.takeIf { query == null || found != null },
-                    startId = id, onEdit, onCutOut,
+                    startId = id,
+                    onEdit = { if (place.isPrivate) explainCopies = { onEdit(it) } else onEdit(it) },
+                    onCutOut = { if (place.isPrivate) explainCopies = { onCutOut(it) } else onCutOut(it) },
                     onClose = {
                         model.viewing = null
                         // A copy that does not belong here must not open by itself later, in a place where it does.
@@ -316,6 +358,8 @@ private fun Browser(
             }
         }
     }
+    explainPrivate?.let { AboutPrivate(onDismiss = { explainPrivate = null }, onConfirm = it) }
+    explainCopies?.let { AboutCopies(onDismiss = { explainCopies = null }, onConfirm = it) }
 }
 
 private val BOTTOM_BAR = 88.dp
@@ -337,15 +381,15 @@ private fun BottomBar(modifier: Modifier, content: @Composable RowScope.() -> Un
 
 private fun emptyIcon(place: Place) = when (place) {
     Place.Favourites -> R.drawable.gallery_favourite_off
-    Place.Trash -> R.drawable.gallery_delete
+    Place.Trash, Place.PrivateTrash -> R.drawable.gallery_delete
     else -> R.drawable.gallery_album
 }
 
 private fun emptyText(place: Place) = when (place) {
-    Place.All -> "No photos or videos yet"
+    Place.All -> "No photos or videos from the camera yet. Under Folders you can add other pictures."
     Place.Favourites -> "Photos you mark with a heart appear here"
-    Place.Trash -> "The trash is empty"
-    is Place.Folder -> "This folder is empty"
+    Place.Trash, Place.PrivateTrash -> "The trash is empty"
+    is Place.Folder, is Place.PrivateFolder, Place.Private, Place.ChooseFolders -> "This folder is empty"
     is Place.UserAlbum -> "This album is empty. Press and hold photos to select them, then add them here."
 }
 
@@ -357,22 +401,28 @@ private fun TitleBar(
     items: List<MediaItem>,
     onChooseMore: (() -> Unit)?,
     extraMenu: Map<String, () -> Unit>,
+    onBack: () -> Unit,
+    onMakePrivate: (Long) -> Unit,
 ) {
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
     val title = when (place) {
-        Place.All -> if (model.showAlbums) "Albums" else "Photos"
+        Place.All -> model.tab.title
         Place.Favourites -> "Favourites"
-        Place.Trash -> "Trash"
-        is Place.Folder -> items.firstOrNull()?.folderName ?: "Folder"
+        Place.Trash, Place.PrivateTrash -> "Trash"
+        Place.ChooseFolders -> "Choose folders"
+        Place.Private -> "Private"
+        is Place.Folder -> library?.folderName(place.id) ?: "Folder"
+        is Place.PrivateFolder -> library?.folderName(place.id) ?: "Folder"
         is Place.UserAlbum -> library?.albumNames?.get(place.id) ?: "Album"
     }
     val actions = buildMap<String, () -> Unit> {
         when (place) {
             Place.All -> {
                 put("New album") { creating = true }
+                put("Choose folders") { model.place = Place.ChooseFolders }
                 onChooseMore?.let { put("Choose photos Darkloom can see", it) }
                 if (!MediaStore.canManageMedia(context)) {
                     put("Stop asking before each change") {
@@ -383,9 +433,20 @@ private fun TitleBar(
                 }
                 putAll(extraMenu)
             }
-            Place.Trash -> if (items.isNotEmpty()) {
+            Place.Trash, Place.PrivateTrash -> if (items.isNotEmpty()) {
                 put("Restore everything") { model.restore(items) }
                 put("Empty trash") { model.deleteForGood(items) }
+            }
+            is Place.Folder -> library?.onPhone?.find { it.id == place.id }?.let { folder ->
+                if (library.settings.useOf(folder) == FolderUse.TIMELINE) {
+                    put("Leave out of the timeline") { model.use(folder.id, FolderUse.FOLDERS) }
+                } else {
+                    put("Show in the timeline") { model.use(folder.id, FolderUse.TIMELINE) }
+                }
+                put("Remove folder, keep files") {
+                    model.use(folder.id, FolderUse.OFF)
+                    model.place = Place.All
+                }
             }
             is Place.UserAlbum -> {
                 put("Rename album") { renaming = true }
@@ -398,7 +459,7 @@ private fun TitleBar(
         }
     }
     Row(Modifier.fillMaxWidth().padding(4.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (place != Place.All) RoundButton(R.drawable.gallery_back, "Back") { model.place = Place.All }
+        if (place != Place.All) RoundButton(R.drawable.gallery_back, "Back", onClick = onBack)
         Text(
             title,
             Modifier.weight(1f).padding(horizontal = 12.dp),
@@ -408,6 +469,15 @@ private fun TitleBar(
         )
         if (place == Place.All) {
             RoundButton(R.drawable.gallery_search, "Search") { model.query = "" }
+        }
+        when (place) {
+            is Place.Folder -> RoundButton(R.drawable.gallery_lock, "Make private") { onMakePrivate(place.id) }
+            is Place.PrivateFolder -> RoundButton(R.drawable.gallery_unlock, "Stop hiding this folder") {
+                model.makePrivate(place.id, false)
+                model.place = Place.Private
+            }
+            Place.Private -> RoundButton(R.drawable.gallery_lock, "Lock now") { model.lock() }
+            else -> Unit
         }
         if (actions.isNotEmpty()) {
             Box {
@@ -457,7 +527,7 @@ internal fun RowScope.ItemActions(
     var adding by remember { mutableStateOf(false) }
     val some = items.isNotEmpty()
     val each = Modifier.weight(1f)
-    if (place == Place.Trash) {
+    if (place.isTrash) {
         ToolButton(R.drawable.gallery_restore, "Restore", each, enabled = some) { model.restore(items, onDone) }
         ToolButton(R.drawable.gallery_delete, "Delete", each, "Delete for good", some) { model.deleteForGood(items, onDone) }
         return
@@ -475,7 +545,8 @@ internal fun RowScope.ItemActions(
         if (favourite) R.drawable.gallery_favourite else R.drawable.gallery_favourite_off, "Favourite", each,
         if (favourite) "Remove from favourites" else "Add to favourites", some, isOn = favourite,
     ) { model.favourite(items, !favourite, onDone) }
-    ToolButton(R.drawable.gallery_add, "Album", each, "Add to album", some) { adding = true }
+    // Albums are open to everyone.
+    if (!place.isPrivate) ToolButton(R.drawable.gallery_add, "Album", each, "Add to album", some) { adding = true }
     if (place is Place.UserAlbum) {
         ToolButton(R.drawable.gallery_close, "Remove", each, "Remove from this album", some) {
             model.removeFromAlbum(place.id, items)

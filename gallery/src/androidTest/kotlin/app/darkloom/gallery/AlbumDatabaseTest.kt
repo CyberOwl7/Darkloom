@@ -49,7 +49,11 @@ class AlbumDatabaseTest {
             checkNotNull(resolver.openOutputStream(uri)).use {
                 Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.JPEG, 90, it)
             }
-            val found = MediaLibrary(resolver).load(trashed = false).single { it.uri == uri }
+            val library = MediaLibrary(resolver)
+            val folder = library.folders().single { it.path == "Pictures/DarkloomTest/" }
+            assertTrue(folder.count > 0)
+            val found = library.load(trashed = false, listOf(folder.id)).single { it.uri == uri }
+            assertTrue(library.load(trashed = false, listOf(folder.id + 1)).none { it.uri == uri })
             assertEquals("DarkloomTest", found.folderName)
             assertTrue(found.takenMs > 0)
         } finally {

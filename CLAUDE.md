@@ -10,6 +10,7 @@ Everything stays on the phone: no account, cloud or analytics.
   grain from several dark ones (`BurstAlign` lines them up, `BurstClean` takes out the rest), on the processor.
   Also `Filters` (built in), `Curves` and `Framing` (turn, straighten, crop),
   and RAW: `Dng` reads the file, `RawDeveloper` makes the picture and `RawColour` does white balance.
+  `CameraTuning` holds the camera settings judged by eye, one set per phone and general ones for the rest.
 - `engine`: Android library that runs the look. `PhotoRenderer` (bitmaps, tiled), `PhotoPreview` (follows a slider),
   `GainMaps` (Ultra HDR), `LookStore` (the user's saved looks), `LookVideoEffect`
   (Media3 playback and export), `LookPreview` (the camera screen), `LookCameraEffect` (the engine test
@@ -28,8 +29,10 @@ Everything stays on the phone: no account, cloud or analytics.
   needs the camera for itself: the camera closes for one photo and opens again. Phones without one take an ordinary photo.
   Dark videos can use Android's low light boost, which is off until asked for because it leaves about 10 pictures a second. Close-ups zoom to just under 1x, which makes Android use the ultra-wide lens.
   With RAW on, each lens is opened by itself, because RAW from the combined camera always comes from the main one.
+  `PhoneReportTest` writes to the log what a phone offers and its code name. Run it first on a new phone.
 - `gallery`: `MediaLibrary` reads MediaStore, `GalleryViewModel` joins it with the user's albums (Room, ids only),
-  `Place` says what a grid shows. Thumbnails come from Android's own cache.
+  `Place` says what a grid shows. Thumbnails come from Android's own cache. `FolderSettings` says where each folder
+  appears: camera folders are in the timeline, all others are off and only suggested. The app has a second icon that opens it.
 - `photo-editor`: `Edit` is everything done to one photo. `EditorModel` holds the screen's state and undo `History`.
   `PhotoFiles` opens, saves and remembers the `Edit` behind each saved copy (`files/photo-edits`, by MediaStore id).
 - `video-editor`: `VideoEdit` is the whole edit and all its rules, in plain Kotlin. `toComposition` turns it into what Media3
@@ -51,6 +54,8 @@ Put each new part in its own module, depending on
 
 - Filters and adjustments go in `core` and reach the screen through `engine`. Never write a second version for one path.
 - Change `look.glsl` and `LookMath.kt` together. New settings go in `Look`, and in `Look.TEST` so the tests cover them.
+- Camera values judged by eye go in `CameraTuning`, never in the code that uses them. Add a phone only after trying it.
+  What the phone reports itself (lenses, limits, RAW colour) is always read from the phone.
 - Edits are stored as settings, never as pixels. Never overwrite an original; save a copy.
 - In `look.glsl`, never read a uniform array at a place worked out per pixel. Some drivers mix up neighbouring
   pixels' values. Use a small texture, as `uCurve` does.
@@ -65,6 +70,8 @@ Put each new part in its own module, depending on
 - A recording goes on while the app is hidden or the screen is off. `RecordingService` makes Android allow it, and
   `CameraLifecycle` keeps the camera open. Nothing may give the preview a new surface meanwhile: that restarts the camera.
 - Favourites and trash are Android's own, so other apps see them. Android asks the user unless they allow "manage media".
+- Load photos only from folders that are shown. Private folders are only hidden inside Darkloom, never moved or
+  encrypted, and the app must keep saying so. Their photos stay in lists of their own in `Library`, and search forgets them.
 - Checking for updates sends nothing about the user or phone. Nothing else in the app may use the internet.
 - `EglSession` never terminates the EGL display, because Media3 shares it.
 - ML Kit's usage reports are cut off in `search`'s manifest and in `OnPhoneContext`, which keeps it away from

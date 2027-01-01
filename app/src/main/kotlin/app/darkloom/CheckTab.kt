@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import app.darkloom.camera.tuningOfThisPhone
 import app.darkloom.engine.PathCheck
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -41,7 +42,8 @@ fun CheckTab() {
                     report = try {
                         val r = withContext(Dispatchers.Default) { PathCheck(context).run() }
                         """
-                        ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}
+                        ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE}), Android ${Build.VERSION.RELEASE}
+                        Camera settings: ${tuningOfThisPhone().phone?.let { "tuned for the $it" } ?: "general"}
                         ${if (r.passed) "All three paths match" else "The paths do not match"}
                         Largest colour error out of 255:
                         Photo ${r.photo} (limit ${PathCheck.PHOTO_LIMIT})

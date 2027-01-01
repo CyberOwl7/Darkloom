@@ -10,7 +10,7 @@ import kotlin.math.sin
 
 /** Draws marks the same way on screen and in the saved photo. */
 internal object MarkPainter {
-    private const val HIGHLIGHTER_ALPHA = 0x66
+    const val HIGHLIGHTER_ALPHA = 0x66
 
     /** Draws in each mark's own colour, or solid marks only in [oneColour] to cover a gain map. */
     fun draw(canvas: Canvas, marks: List<Mark>, placement: Placement, oneColour: Int? = null) {
