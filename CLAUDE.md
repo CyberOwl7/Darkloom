@@ -6,7 +6,8 @@ Everything stays on the phone: no account, cloud or analytics.
 ## Modules
 
 - `core`: plain Kotlin, no Android. `Look` (settings), `look.glsl` (GPU), `LookMath` (CPU reference), `TestChart`.
-  Also `Filters` (built in), `Curves` and `Framing` (turn, straighten, crop).
+  Also `Filters` (built in), `Curves` and `Framing` (turn, straighten, crop), and RAW: `Dng` reads the file,
+  `RawDeveloper` makes the picture and `RawColour` does white balance.
 - `engine`: Android library that runs the look. `PhotoRenderer` (bitmaps, tiled), `PhotoPreview` (follows a slider),
   `GainMaps` (Ultra HDR), `LookStore` (the user's saved looks), `LookVideoEffect`
   (Media3 playback and export), `LookCameraEffect` (CameraX preview), `PathCheck` (compares all three).
@@ -46,7 +47,8 @@ Put each new part in its own module (next: `video-editor`), depending on
 - Everything must work on a phone without Google Play services. Use only libraries that carry their own
   models and code. ML Kit's two in `search` do; its `play-services-*` and `genai-*` ones do not. CI tests on plain Android.
 - RAW photos are saved as DNG beside a JPEG of the same name. That JPEG is not Ultra HDR, because CameraX cannot do both.
-  Android opens a DNG lying on its side, so open one through `RawPictures` in `engine`.
+  The photo editor develops a DNG itself through `RawPhoto` in `engine`. Everywhere else, and for DNGs `Dng` cannot
+  read, use `RawPictures`, because Android opens a DNG lying on its side.
 - Versions live in `gradle/libs.versions.toml`. Stable releases only.
 - Media3's `CompositionPlayer` is experimental, so the video editor starts with one video track.
 

@@ -56,7 +56,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import kotlinx.coroutines.launch
 
 private enum class Tool(val title: String) {
-    FILTERS("Filters"), LIGHT("Light"), COLOUR("Colour"), CURVES("Curves"), CROP("Crop"), MARKUP("Markup")
+    RAW("RAW"), FILTERS("Filters"), LIGHT("Light"), COLOUR("Colour"), CURVES("Curves"), CROP("Crop"), MARKUP("Markup")
 }
 
 /** Edits one photo. The original is never changed: saving makes a copy, which can be opened and adjusted again. */
@@ -107,13 +107,15 @@ fun PhotoEditorScreen(photo: Uri, onClose: () -> Unit) {
                     }
                 }
                 val controls = @Composable { modifier: Modifier ->
+                    val tools = Tool.entries.filter { it != Tool.RAW || model.raw != null }
                     Column(modifier.background(MaterialTheme.colorScheme.surface)) {
-                        PrimaryScrollableTabRow(selectedTabIndex = tool.ordinal, edgePadding = 0.dp) {
-                            for (t in Tool.entries) Tab(tool == t, { tool = t }, text = { Text(t.title) })
+                        PrimaryScrollableTabRow(selectedTabIndex = maxOf(0, tools.indexOf(tool)), edgePadding = 0.dp) {
+                            for (t in tools) Tab(tool == t, { tool = t }, text = { Text(t.title) })
                         }
                         if (model.original != null) {
                             Box(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
                                 when (tool) {
+                                    Tool.RAW -> model.raw?.let { RawPanel(model, it) }
                                     Tool.FILTERS -> FilterPanel(model)
                                     Tool.LIGHT -> LightPanel(model)
                                     Tool.COLOUR -> ColourPanel(model)

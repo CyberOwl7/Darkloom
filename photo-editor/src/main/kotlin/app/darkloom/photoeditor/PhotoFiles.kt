@@ -14,6 +14,7 @@ import android.provider.MediaStore.MediaColumns
 import android.util.AtomicFile
 import androidx.exifinterface.media.ExifInterface
 import app.darkloom.engine.PhotoRenderer
+import app.darkloom.engine.RawPhoto
 import app.darkloom.engine.RawPictures
 import app.darkloom.engine.drawOnGainmap
 import app.darkloom.engine.writeText
@@ -93,6 +94,11 @@ internal class PhotoFiles(private val context: Context) {
         null
     }
 
+    /** The sensor's own data, or null for an ordinary photo or a kind of RAW that only Android can open. */
+    fun openRaw(photo: Uri): RawPhoto? = if (isRaw(photo)) RawPhoto.open(resolver, photo) else null
+
+    private fun isRaw(photo: Uri) = resolver.getType(photo) == "image/x-adobe-dng"
+
     /** Reads a photo upright, no larger than [longestSide] if given. */
     fun decode(photo: Uri, longestSide: Int? = null): Bitmap {
         val picture = ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, photo)) { decoder, info, _ ->
@@ -112,12 +118,12 @@ internal class PhotoFiles(private val context: Context) {
             }
         }
         // Android leaves only RAW photos lying on their side.
-        return if (resolver.getType(photo) == "image/x-adobe-dng") RawPictures.upright(resolver, photo, picture) else picture
+        return if (isRaw(photo)) RawPictures.upright(resolver, photo, picture) else picture
     }
 
     /** The finished photo at full size. */
     fun render(source: Uri, edit: Edit): Bitmap {
-        val photo = decode(source)
+        val photo = openRaw(source)?.develop(edit.raw) ?: decode(source)
         val result = PhotoRenderer().render(photo, edit.look, edit.framing)
         if (edit.marks.isNotEmpty()) {
             val placement =

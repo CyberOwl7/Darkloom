@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.darkloom.core.Framing
 import app.darkloom.core.Look
+import app.darkloom.core.RawSettings
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlin.math.atan2
@@ -14,14 +15,15 @@ import kotlin.math.sign
 import kotlin.math.sin
 
 /**
- * Everything done to one photo, as settings. The steps run in this order: the look, the marks and
- * then the framing. Saved as JSON, so every new setting needs a default.
+ * Everything done to one photo, as settings. The steps run in this order: [raw] for a RAW photo, the
+ * look, the marks and then the framing. Saved as JSON, so every new setting needs a default.
  */
 @Serializable
 data class Edit(
     val look: Look = Look(),
     val framing: Framing = Framing(),
     val marks: List<Mark> = emptyList(),
+    val raw: RawSettings = RawSettings(),
 )
 
 /**

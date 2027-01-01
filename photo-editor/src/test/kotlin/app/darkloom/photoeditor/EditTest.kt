@@ -2,6 +2,7 @@ package app.darkloom.photoeditor
 
 import app.darkloom.core.Framing
 import app.darkloom.core.Look
+import app.darkloom.core.RawSettings
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -88,5 +89,12 @@ class EditTest {
         val line = Stroke(-1, 0.01f, listOf(0f, 0.5f, 1f, 0.5f))
         assertEquals(20f, place.distance(line, 50f, 70f), 0.01f)
         assertEquals(10f, place.distance(line.copy(points = listOf(0.5f, 0.5f)), 60f, 50f), 0.01f)
+    }
+
+    @Test fun editsSavedBeforeRawExistedStillOpen() {
+        val edit = Json.decodeFromString<Edit>("""{"look":{"exposure":0.5},"marks":[]}""")
+        assertEquals(Edit(Look(exposure = 0.5f)), edit)
+        val raw = Edit(raw = RawSettings(exposure = -1f, kelvin = 4000f))
+        assertEquals(raw, Json.decodeFromString<Edit>(Json.encodeToString(raw)))
     }
 }
