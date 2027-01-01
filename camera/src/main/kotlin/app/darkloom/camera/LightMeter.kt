@@ -1,5 +1,6 @@
 package app.darkloom.camera
 
+import android.annotation.SuppressLint
 import android.graphics.Color
 import android.hardware.DataSpace
 import android.os.SystemClock
@@ -63,6 +64,8 @@ internal class LightMeter(
 }
 
 /** A small copy of the frame in black and white, which is all that brightness needs. */
+// Lint does not know that an image's data space is one of the DataSpace numbers.
+@SuppressLint("WrongConstant")
 @OptIn(ExperimentalGetImage::class)
 private fun ImageProxy.greys(): IntArray {
     val plane = planes[0]
