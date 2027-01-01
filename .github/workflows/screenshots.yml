@@ -41,3 +41,16 @@ jobs:
         with:
           name: screenshots
           path: screenshots/
+      - name: Print small copies, for readers who can open the log but not the download
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import base64, io
+          from pathlib import Path
+          from PIL import Image
+          for path in sorted(Path("screenshots").glob("*.png")):
+              small, data = Image.open(path).convert("RGB"), io.BytesIO()
+              small.thumbnail((540, 1200))
+              small.save(data, "WEBP", quality=72)
+              print("PICTURE", path.stem, base64.b64encode(data.getvalue()).decode())
+          PY

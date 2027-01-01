@@ -93,6 +93,13 @@ def tap(name, which=0, hold=False):
     raise RuntimeError(f"'{name}' is not on the screen")
 
 
+def swipe_up(start):
+    """Scrolls what is at [start], a part of the screen's height."""
+    width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
+    adb("shell", "input", "swipe", *(str(round(v)) for v in (width / 6, height * start, width / 6, height * (start - 0.2), 300)))
+    time.sleep(1)
+
+
 def back():
     adb("shell", "input", "keyevent", "BACK")
     time.sleep(1.5)
@@ -135,7 +142,8 @@ def main():
     shot("02-camera-natural", start)
     shot("03-camera-enhanced", lambda: tap("Enhanced"), lambda: time.sleep(3))
     shot("04-camera-controls", lambda: tap("Camera controls"))
-    shot("05-camera-manual", lambda: tap("Manual controls"))
+    # Below the fold of the panel. A camera without settings of its own has none, and shows the panel's end instead.
+    shot("05-camera-manual", lambda: swipe_up(0.6), lambda: places("Manual controls") and tap("Manual controls"), lambda: swipe_up(0.6))
     shot("06-camera-video", start, lambda: tap("Video"), lambda: time.sleep(2))
     shot("07-camera-recording", lambda: tap("Start recording"), lambda: time.sleep(3))
     shot("08-camera-after-photo", lambda: tap("Stop recording"), lambda: tap("Photo"), lambda: time.sleep(3),
