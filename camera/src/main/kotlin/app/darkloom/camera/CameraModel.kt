@@ -14,6 +14,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
 import android.os.SystemClock
+import android.system.Os
 import android.util.Log
 import android.util.Size
 import android.view.Display
@@ -72,6 +73,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.FileInputStream
 import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -148,10 +150,13 @@ class CameraModel internal constructor(
     var exposureStep by mutableStateOf(0)
         private set
 
-    /** Whether the camera may use night mode in the dark and another lens up close, by itself. */
+    /** Whether the camera may use night mode for dark photos and another lens up close, by itself. */
     var autoNight by mutableStateOf(settings.getBoolean(AUTO_NIGHT, true))
         private set
     var autoMacro by mutableStateOf(settings.getBoolean(AUTO_MACRO, true))
+        private set
+    /** Apart from photos, because brightening a dark video costs most of its pictures: about 10 a second are left. */
+    var brightVideo by mutableStateOf(settings.getBoolean(BRIGHT_VIDEO, false))
         private set
     private var isDark by mutableStateOf(false)
     private var isClose by mutableStateOf(false)
@@ -398,25 +403,30 @@ class CameraModel internal constructor(
             val preview = Preview.Builder().setResolutionSelector(photoShape()).build()
             preview.setSurfaceProvider { surface = it }
             this.preview = preview
-            val capture = ImageCapture.Builder()
-                .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
-                .setResolutionSelector(photoShape())
-                .setFlashMode(ImageCapture.FLASH_MODE_OFF)
-                .setTargetRotation(deviceRotation)
-                .build()
-            val camera = provider.bindToLifecycle(
-                lifecycle,
-                CameraSelector.Builder().requireLensFacing(facing).build(),
-                ExtensionSessionConfig(ExtensionMode.NIGHT, checkNotNull(extensions), preview, capture),
-            )
+            val start = SystemClock.uptimeMillis()
+            val selector = CameraSelector.Builder().requireLensFacing(facing).build()
+            val manager = checkNotNull(extensions)
+            fun session(capture: ImageCapture) = ExtensionSessionConfig(ExtensionMode.NIGHT, manager, preview, capture)
+            val plain = nightCapture(ultraHdr = false)
+            // The night mode has formats and sizes of its own, which can differ from the ordinary camera's.
+            val formats = ImageCapture.getImageCaptureCapabilities(provider.getCameraInfo(selector, session(plain))).supportedOutputFormats
+            val capture = if (ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR in formats) nightCapture(ultraHdr = true) else plain
+            val camera = provider.bindToLifecycle(lifecycle, selector, session(capture))
             val zooms = camera.cameraInfo.zoomState.value
             if (zooms != null) camera.cameraControl.setZoomRatio(shot.zoom.coerceIn(zooms.minZoomRatio, zooms.maxZoomRatio))
             if (shot.exposureStep != 0) camera.cameraControl.setExposureCompensationIndex(shot.exposureStep)
+            val opened = SystemClock.uptimeMillis()
             // Exposure, colour and focus start again in the new session.
             delay(NIGHT_SETTLE_MS)
+            val asked = SystemClock.uptimeMillis()
             saved = withTimeoutOrNull(NIGHT_LONGEST_MS) {
                 suspendCancellableCoroutine { waiting -> shoot(capture) { if (waiting.isActive) waiting.resume(it) } }
             } == true
+            Log.i(
+                TAG,
+                "Night photo ${capture.resolutionInfo?.resolution}, formats $formats, saved $saved: " +
+                    "opened in ${opened - start} ms, settled in ${asked - opened}, taken in ${SystemClock.uptimeMillis() - asked}",
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -437,6 +447,14 @@ class CameraModel internal constructor(
             message = "The photo was not saved"
         }
     }
+
+    private fun nightCapture(ultraHdr: Boolean) = ImageCapture.Builder()
+        .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+        .setResolutionSelector(photoShape())
+        .setFlashMode(ImageCapture.FLASH_MODE_OFF)
+        .setTargetRotation(deviceRotation)
+        .apply { if (ultraHdr) setOutputFormat(ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR) }
+        .build()
 
     private fun endNightPhoto() {
         holdStill = false
@@ -683,7 +701,7 @@ class CameraModel internal constructor(
      * light it changes nothing. [then] runs once it has changed.
      */
     private fun updateBoost(then: () -> Unit = {}) {
-        val wanted = canBoost && autoNight && !torch && manual.exposure == null
+        val wanted = canBoost && brightVideo && !torch && manual.exposure == null
         val control = camera?.cameraControl
         if (control == null || wanted == isBoosting) return then()
         isBoosting = wanted
@@ -720,15 +738,22 @@ class CameraModel internal constructor(
         if (closeUp != null) add(SceneMode.MACRO)
     }
 
-    fun isAutomatic(scene: SceneMode) = if (scene == SceneMode.NIGHT) autoNight else autoMacro
+    fun isAutomatic(scene: SceneMode) = when {
+        scene == SceneMode.MACRO -> autoMacro
+        mode == CameraMode.VIDEO -> brightVideo
+        else -> autoNight
+    }
 
     fun setAutomatic(scene: SceneMode, on: Boolean) {
         if (takingPhoto) return
         when (scene) {
-            SceneMode.NIGHT -> {
+            SceneMode.NIGHT -> if (mode == CameraMode.VIDEO) {
+                brightVideo = on
+                settings.edit().putBoolean(BRIGHT_VIDEO, on).apply()
+                updateBoost()
+            } else {
                 autoNight = on
                 settings.edit().putBoolean(AUTO_NIGHT, on).apply()
-                updateBoost()
             }
             SceneMode.MACRO -> {
                 autoMacro = on
@@ -1000,7 +1025,11 @@ class CameraModel internal constructor(
             override fun onImageSaved(results: ImageCapture.OutputFileResults) {
                 onEnd(true)
                 if (enhanced == null) {
-                    lastSaved = results.savedUri
+                    val uri = results.savedUri
+                    saving.launch {
+                        if (uri != null) withContext(Dispatchers.IO) { trim(uri) }
+                        lastSaved = uri
+                    }
                     return
                 }
                 // The next photo can be taken meanwhile.
@@ -1015,6 +1044,18 @@ class CameraModel internal constructor(
                 onEnd(false)
             }
         })
+    }
+
+    /** A photo that cannot be trimmed is still a good photo. */
+    private fun trim(photo: Uri) {
+        try {
+            resolver.openFileDescriptor(photo, "rw")?.use { file ->
+                // Not closed here, because that would close the file before it is cut.
+                endOfPaddedJpeg(FileInputStream(file.fileDescriptor).channel)?.let { Os.ftruncate(file.fileDescriptor, it) }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "The photo keeps its empty space", e)
+        }
     }
 
     private fun takeRawPhoto(capture: ImageCapture) {
@@ -1147,6 +1188,7 @@ class CameraModel internal constructor(
         const val STYLE = "style"
         const val AUTO_NIGHT = "autoNight"
         const val AUTO_MACRO = "autoMacro"
+        const val BRIGHT_VIDEO = "brightVideo"
         const val SCENE_EVERY_NS = 150_000_000L
         const val LENS_CHANGE_MS = 1_500L
         const val NIGHT_SETTLE_MS = 700L
