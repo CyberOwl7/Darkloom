@@ -257,6 +257,9 @@ internal class VideoEditorModel(context: Context, private val original: Uri) {
         seek(positionMs)
     }
 
+    /** A small picture of how [clip] starts, without its look. Call it from a background thread. */
+    fun frame(clip: Clip): Bitmap? = files.frame(clip.uri, clip.startMs, SAMPLE_PIXELS, exact = false)
+
     private var trimJob: Job? = null
     private var trimWanted: Pair<Clip, Long>? = null
 
@@ -349,5 +352,6 @@ internal class VideoEditorModel(context: Context, private val original: Uri) {
     private companion object {
         const val PREVIEW_SHORT_SIDE = 1080
         const val TRIM_FRAME_PIXELS = 960
+        const val SAMPLE_PIXELS = 320
     }
 }
