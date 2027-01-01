@@ -1,5 +1,7 @@
 package app.darkloom.video
 
+import android.os.SystemClock
+import android.util.Log
 import androidx.media3.common.Player
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -37,6 +39,43 @@ class MusicPreviewTest {
                     music.follow(videoPlays = true, videoMs = 0)
                     assertFalse(music.player.playWhenReady)
                     assertFalse(failed)
+                } finally {
+                    music.release()
+                }
+            }
+        }
+    }
+
+    /** Catching up must not be done by jumping, because every jump leaves a gap in the sound. */
+    @Test fun musicKeepsPaceWithoutJumping() = runBlocking {
+        TestMedia(context).use { media ->
+            withContext(Dispatchers.Main) {
+                val music = MusicPreview(context) { error("The music failed") }
+                try {
+                    music.set(media.music())
+                    withTimeout(20_000) { while (music.player.playbackState != Player.STATE_READY) delay(20) }
+                    var jumps = 0
+                    music.player.addListener(object : Player.Listener {
+                        override fun onPositionDiscontinuity(
+                            old: Player.PositionInfo, new: Player.PositionInfo, reason: Int,
+                        ) {
+                            if (reason == Player.DISCONTINUITY_REASON_SEEK) jumps++
+                        }
+                    })
+                    val start = SystemClock.elapsedRealtime()
+                    val apart = mutableListOf<Long>()
+                    while (true) {
+                        val video = SystemClock.elapsedRealtime() - start
+                        if (video > 8_000) break
+                        music.follow(videoPlays = true, video)
+                        // The song lasts one second and repeats.
+                        val behind = (video - music.player.currentPosition).mod(1_000L)
+                        if (video > 6_000) apart += minOf(behind, 1_000 - behind)
+                        delay(16)
+                    }
+                    Log.i("ExportTest", "music apart from the video: median ${apart.sorted()[apart.size / 2]} ms, most ${apart.max()} ms")
+                    assertEquals("only the start may jump", 1, jumps)
+                    assertTrue("median of $apart", apart.sorted()[apart.size / 2] < 60)
                 } finally {
                     music.release()
                 }
