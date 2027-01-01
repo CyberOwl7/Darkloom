@@ -275,7 +275,7 @@ private fun Viewfinder(model: CameraModel, showGrid: Boolean) {
             modifier = Modifier.fillMaxSize(),
             // The embedded kind keeps its surface while the app is hidden. The other kind loses it, and getting a new
             // one restarts the camera, which would leave a gap in the recording.
-            implementationMode = if (model.mode == CameraMode.VIDEO) ImplementationMode.EMBEDDED else null,
+            implementationMode = if (model.mode == CameraMode.VIDEO) ImplementationMode.EMBEDDED else ImplementationMode.EXTERNAL,
             alignment = Alignment.Center,
             contentScale = ContentScale.Fit,
             isTapToFocusEnabled = model.manual.focus == null,
