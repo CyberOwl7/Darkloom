@@ -2,19 +2,15 @@ package app.darkloom.gallery
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -44,15 +40,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import app.darkloom.design.pressable
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import java.time.Instant
@@ -73,12 +66,13 @@ internal fun MediaGrid(
     selection: Set<Long>,
     bottom: Dp,
     playing: Boolean,
+    isPrivate: Boolean,
     onOpen: (MediaItem) -> Unit,
     onToggle: (MediaItem) -> Unit,
 ) {
     val entries = remember(items) { withMonths(items, ZoneId.systemDefault()) }
     val state = rememberLazyGridState()
-    val moving = rememberMovingThumbnails(state, entries, playing)
+    val moving = rememberMovingThumbnails(state, entries, playing, isPrivate)
     Box(Modifier.fillMaxSize()) {
         LazyVerticalGrid(
             columns = GridCells.Adaptive(88.dp),
@@ -243,68 +237,5 @@ private fun FastScroller(state: LazyGridState, entries: List<GridEntry>, modifie
                     .background(MaterialTheme.colorScheme.outline, RoundedCornerShape(3.dp)),
             )
         }
-    }
-}
-
-@Composable
-internal fun AlbumGrid(library: Library, pictures: ImageLoader, bottom: Dp, onOpen: (Place) -> Unit) {
-    val own = remember(library) {
-        val favourites = library.itemsIn(Place.Favourites)
-        listOf(
-            Album(Place.Favourites, "Favourites", favourites.firstOrNull(), favourites.size),
-            Album(Place.Trash, "Trash", null, library.trash.size),
-        ) + library.userAlbums()
-    }
-    val folders = remember(library) { library.folders() }
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(150.dp),
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottom),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
-    ) {
-        items(own, key = { it.place.toString() }) { AlbumCard(it, pictures, onOpen) }
-        if (folders.isNotEmpty()) {
-            item(key = "folders", span = { GridItemSpan(maxLineSpan) }) {
-                Text("Folders on this phone", style = MaterialTheme.typography.titleMedium)
-            }
-        }
-        items(folders, key = { it.place.toString() }) { AlbumCard(it, pictures, onOpen) }
-    }
-}
-
-@Composable
-private fun AlbumCard(album: Album, pictures: ImageLoader, onOpen: (Place) -> Unit) {
-    val interactions = remember { MutableInteractionSource() }
-    Column(
-        Modifier.fillMaxWidth().pressable(interactions)
-            .clickable(interactions, null, role = Role.Button) { onOpen(album.place) },
-    ) {
-        Box(
-            Modifier.fillMaxWidth().aspectRatio(1.2f).clip(MaterialTheme.shapes.large)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (album.cover != null) {
-                AsyncImage(
-                    album.cover.thumbnail, null, pictures, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
-                )
-            } else {
-                val icon = when (album.place) {
-                    Place.Trash -> R.drawable.gallery_delete
-                    Place.Favourites -> R.drawable.gallery_favourite
-                    else -> R.drawable.gallery_album
-                }
-                Icon(painterResource(icon), null, Modifier.size(32.dp), MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        Text(
-            album.name,
-            Modifier.padding(top = 8.dp),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.titleSmall,
-        )
-        Text("%,d".format(album.count), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     }
 }

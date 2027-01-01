@@ -43,14 +43,22 @@ private const val REST_MS = 250L
 private const val MOST_PIXELS = 8_000_000L
 private const val LONGEST_THUMBNAIL = 640
 
-/** Moves the thumbnails on the screen while the grid rests. While it scrolls, each holds the picture it had. */
+/**
+ * Moves the thumbnails on the screen while the grid rests. While it scrolls, each holds the picture it had.
+ * Nothing of a private folder ([isPrivate]) is stored.
+ */
 @Composable
-internal fun rememberMovingThumbnails(state: LazyGridState, entries: List<GridEntry>, playing: Boolean): MovingThumbnails {
+internal fun rememberMovingThumbnails(
+    state: LazyGridState,
+    entries: List<GridEntry>,
+    playing: Boolean,
+    isPrivate: Boolean,
+): MovingThumbnails {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current
-    val moving = remember { MovingThumbnails(context) }
+    val moving = remember(isPrivate) { MovingThumbnails(context, isPrivate) }
     DisposableEffect(moving) { onDispose { moving.clear() } }
-    LaunchedEffect(state, entries, playing) {
+    LaunchedEffect(state, moving, entries, playing) {
         if (!playing) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             try {
@@ -86,7 +94,7 @@ internal suspend fun withPicture(open: suspend () -> Drawable?, use: suspend (Dr
     }
 }
 
-internal class MovingThumbnails(private val context: Context) {
+internal class MovingThumbnails(private val context: Context, private val isPrivate: Boolean) {
     private val motions = HashMap<Long, Motion>()
     private val shown = HashMap<Long, MediaItem>()
 
@@ -110,7 +118,7 @@ internal class MovingThumbnails(private val context: Context) {
             if (item.id in shown || version in still) continue
             var found = false
             withPicture({
-                if (item.isVideo) VideoMoments.open(context, item) else openMovingPicture(context.contentResolver, item, LONGEST_THUMBNAIL)
+                if (item.isVideo) VideoMoments.open(context, item, store = !isPrivate) else openMovingPicture(context.contentResolver, item, LONGEST_THUMBNAIL)
             }) { picture ->
                 found = true
                 if (!item.isVideo && pixels + picture.pixels > MOST_PIXELS) {
@@ -148,7 +156,8 @@ internal object VideoMoments {
 
     private fun folder(context: Context) = File(context.cacheDir, "video-moments")
 
-    suspend fun open(context: Context, item: MediaItem): Drawable? {
+    suspend fun open(context: Context, item: MediaItem, store: Boolean): Drawable? {
+        if (!store) return make(context, item)?.let(::MomentsDrawable)
         val file = File(folder(context), "${item.id}-${item.modifiedS}.webp")
         val options = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
         val kept = if (file.exists()) BitmapFactory.decodeFile(file.path, options) else null
@@ -198,7 +207,7 @@ internal object VideoMoments {
         }
     }
 
-    /** Deletes the moments of videos that are not in the library any more, so nothing of a deleted video stays. */
+    /** Deletes the moments of videos that are not in the library any more, so nothing stays of one that was deleted or made private. */
     fun forgetOthers(context: Context, items: List<MediaItem>) {
         val files = folder(context).listFiles() ?: return
         val ids = items.filter { it.isVideo }.mapTo(HashSet()) { "${it.id}-${it.modifiedS}.webp" }

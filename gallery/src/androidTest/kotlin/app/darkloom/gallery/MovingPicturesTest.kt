@@ -110,7 +110,7 @@ class MovingPicturesTest {
         }
     }
 
-    /** The expected frames are Pillow's. */
+    /** The expected frames are FFmpeg's. */
     @Test fun everyWayToPutPngFramesTogetherIsRight() {
         for (kind in listOf("00", "01", "10", "11", "20", "21")) {
             val file = File(context.cacheDir, "apng-$kind.png")
@@ -143,7 +143,9 @@ class MovingPicturesTest {
     @Test fun aVideoShowsItsMomentsAndKeepsThem() = runBlocking {
         val video = add("moving.mp4", "moving.mp4", "video/mp4")
         val kept = File(context.cacheDir, "video-moments/${video.id}-${video.modifiedS}.webp")
-        assertNotNull(VideoMoments.open(context, video))
+        assertNotNull(VideoMoments.open(context, video, store = false))
+        assertTrue("Moments of a private video were stored", !kept.exists())
+        assertNotNull(VideoMoments.open(context, video, store = true))
         assertTrue(kept.exists())
         val strip = BitmapFactory.decodeFile(kept.path)
         val middles = (0 until VideoMoments.COUNT).map { i ->

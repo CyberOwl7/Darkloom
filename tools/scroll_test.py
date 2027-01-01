@@ -5,12 +5,13 @@ it and prints Android's own frame statistics. Needs Python 3 with Pillow, and ad
 
     ./gradlew :app:installBenchmark
     python tools/scroll_test.py --fill      # first run on a device: adds the photos
+    python tools/scroll_test.py --fill --moving    # instead, makes every third one an animation or a video
     python tools/scroll_test.py             # measure again
     python tools/scroll_test.py --clean     # remove the photos
     python tools/scroll_test.py --any-library    # use the photos already on a phone and add none
 
 It uses a running emulator, even when a phone is connected too. Add --phone to use the phone instead.
-Only files in DCIM/ScrollTest are added or removed.
+Only files in DCIM/100SCROL are added or removed.
 """
 
 import argparse
@@ -25,8 +26,11 @@ import time
 from pathlib import Path
 
 PACKAGE = "app.darkloom"
-FOLDER = "/sdcard/DCIM/ScrollTest"
+# Named as cameras name their folders, because the timeline shows only those.
+FOLDER = "/sdcard/DCIM/100SCROL"
 COUNT = 10_000
+SAMPLES = Path(__file__).resolve().parent.parent / "gallery/src/androidTest/assets"
+MOVING = ["moving.gif", "moving.mp4", "moving.webp", "moving.png"]
 
 
 def adb(*args, check=True):
@@ -36,7 +40,7 @@ def adb(*args, check=True):
     return result.stdout
 
 
-def fill():
+def fill(moving):
     from PIL import Image, ImageDraw
 
     print(f"Making {COUNT} photos")
@@ -44,11 +48,15 @@ def fill():
         archive = Path(temp) / "photos.tar"
         with tarfile.open(archive, "w") as tar:
             for i in range(COUNT):
+                sample = SAMPLES / MOVING[i // 3 % len(MOVING)] if moving and i % 3 == 0 else None
                 image = Image.new("RGB", (1200, 900), ((i * 37) % 256, (i * 91) % 256, (i * 53) % 256))
                 ImageDraw.Draw(image).text((40, 40), str(i), fill="white", font_size=300)
                 data = io.BytesIO()
-                image.save(data, "JPEG", quality=70)
-                info = tarfile.TarInfo(f"scroll_{i:05}.jpg")
+                if sample:
+                    data.write(sample.read_bytes())
+                else:
+                    image.save(data, "JPEG", quality=70)
+                info = tarfile.TarInfo(f"scroll_{i:05}{sample.suffix if sample else '.jpg'}")
                 info.size = data.tell()
                 # Three photos a day, so the library covers about nine years.
                 info.mtime = int(time.time()) - i * 8 * 3600
@@ -65,8 +73,8 @@ def fill():
 def count():
     rows = adb(
         "shell",
-        "content query --uri content://media/external/images/media --projection _id "
-        "--where \"relative_path='DCIM/ScrollTest/'\"",
+        "content query --uri content://media/external/file --projection _id "
+        "--where \"relative_path='DCIM/100SCROL/'\"",
     )
     return rows.count("Row:")
 
@@ -121,6 +129,7 @@ def measure(any_library):
 
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 parser.add_argument("--fill", action="store_true")
+parser.add_argument("--moving", action="store_true")
 parser.add_argument("--clean", action="store_true")
 parser.add_argument("--any-library", action="store_true")
 parser.add_argument("--phone", action="store_true")
@@ -135,5 +144,5 @@ if options.clean:
     clean()
 else:
     if options.fill:
-        fill()
+        fill(options.moving)
     measure(options.any_library)

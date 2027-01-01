@@ -48,6 +48,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.viewinterop.AndroidView
@@ -120,7 +121,8 @@ internal fun Viewer(
                         Column(Modifier.padding(start = 8.dp)) {
                             Text(DAY.format(taken), color = Color.White, style = MaterialTheme.typography.titleMedium)
                             Text(
-                                TIME.format(taken), color = Color.White.copy(alpha = 0.8f),
+                                "${TIME.format(taken)} · ${current.folderName}", color = Color.White.copy(alpha = 0.8f),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }

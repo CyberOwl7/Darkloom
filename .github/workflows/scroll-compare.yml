@@ -1,0 +1,41 @@
+# Temporary: compares scrolling with and without moving thumbnails. Removed before merging.
+name: Scroll compare
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - run: |
+          pip install -q pillow
+          ./gradlew -q :app:assembleBenchmark && mkdir -p /tmp/apks && cp $(find app/build/outputs/apk/benchmark -name '*.apk') /tmp/apks/new.apk
+          cp -r tools gallery/src/androidTest/assets /tmp/apks/
+          git checkout -q origin/main -- app gallery core engine design
+          git diff --name-only origin/main -- gallery core app | grep src/main | xargs -r rm
+          ./gradlew -q :app:assembleBenchmark && cp $(find app/build/outputs/apk/benchmark -name '*.apk') /tmp/apks/old.apk
+          cmp /tmp/apks/new.apk /tmp/apks/old.apk && exit 1 || true
+          git checkout -q HEAD -- . && git status --short | head
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: default
+          profile: pixel_7
+          disable-animations: false
+          disk-size: 6G
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash tools/compare.sh

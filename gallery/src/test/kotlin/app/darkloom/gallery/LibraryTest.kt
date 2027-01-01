@@ -14,6 +14,8 @@ class LibraryTest {
         folderId = folder, folderName = "Folder $folder", isFavourite = favourite, mimeType = "image/jpeg",
     )
 
+    private fun folder(id: Long, path: String, count: Int = 1) = PhoneFolder(id, path.trimEnd('/').substringAfterLast('/'), path, count)
+
     private val december = item(3, "2026-12-31T23:30:00Z", folder = 2, favourite = true)
     private val earlyDecember = item(2, "2026-12-01T12:00:00Z")
     private val may = item(1, "2026-05-01T12:00:00Z")
@@ -22,6 +24,9 @@ class LibraryTest {
         trash = listOf(item(9, "2026-01-01T00:00:00Z")),
         albumItems = mapOf(7L to setOf(1L, 3L, 404L)),
         albumNames = mapOf(7L to "Trip", 8L to "empty"),
+        onPhone = listOf(folder(1, "DCIM/Camera/"), folder(2, "Download/"), folder(3, "Pictures/Secret/")),
+        settings = FolderSettings(uses = mapOf(2L to FolderUse.FOLDERS), private = setOf(3L)),
+        privateItems = listOf(item(5, "2026-06-01T12:00:00Z", folder = 3)),
     )
 
     @Test fun eachMonthGetsOneTitle() {
@@ -72,6 +77,20 @@ class LibraryTest {
         assertEquals(1, library.itemsIn(Place.Trash).size)
     }
 
+    @Test fun theTimelineLeavesOutAddedFolders() {
+        assertEquals(listOf(earlyDecember, may), library.itemsIn(Place.All))
+        val added = library.copy(settings = FolderSettings(uses = mapOf(2L to FolderUse.TIMELINE)))
+        assertEquals(listOf(december, earlyDecember, may), added.itemsIn(Place.All))
+    }
+
+    @Test fun privateItemsAreOnlyInPrivatePlaces() {
+        assertEquals(setOf(1L, 2L), library.shownFolders)
+        assertEquals(listOf(5L), library.itemsIn(Place.PrivateFolder(3)).map { it.id })
+        assertEquals(emptyList<MediaItem>(), library.itemsIn(Place.Folder(3)))
+        assertEquals(listOf(Place.PrivateFolder(3)), library.privateAlbums().map { it.place })
+        assertEquals(emptyList<PhoneFolder>(), library.suggestions)
+    }
+
     /** A photo that is trashed or hidden stays in its album, so it is back there once restored. */
     @Test fun albumsSkipItemsThatAreNotThere() {
         assertEquals(listOf(december, may), library.itemsIn(Place.UserAlbum(7)))
@@ -82,6 +101,6 @@ class LibraryTest {
     }
 
     @Test fun foldersPutTheNewestFirst() {
-        assertEquals(listOf(Place.Folder(2), Place.Folder(1)), library.folders().map { it.place })
+        assertEquals(listOf(Place.Folder(2), Place.Folder(1)), library.folderAlbums().map { it.place })
     }
 }

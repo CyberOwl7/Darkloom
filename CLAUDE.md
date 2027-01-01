@@ -27,9 +27,11 @@ Everything stays on the phone: no account, cloud or analytics.
   Dark videos can use Android's low light boost, which is off until asked for because it leaves about 10 pictures a second. Close-ups zoom to just under 1x, which makes Android use the ultra-wide lens.
   With RAW on, each lens is opened by itself, because RAW from the combined camera always comes from the main one.
 - `gallery`: `MediaLibrary` reads MediaStore, `GalleryViewModel` joins it with the user's albums (Room, ids only),
-  `Place` says what a grid shows. Thumbnails come from Android's own cache.
+  `Place` says what a grid shows. Thumbnails come from Android's own cache. `FolderSettings` says where each folder
+  appears: camera folders are in the timeline, all others are off and only suggested. The app has a second icon that opens it.
   `MovingPictures` plays animations: Android's decoder does all but animated PNGs, which `AnimatedPng` (`core`) reads.
-  `MovingThumbnails` moves what is on the screen once the grid rests, and only redraws. Videos show six moments, kept in the cache.
+  `MovingThumbnails` moves what is on the screen once the grid rests, and only redraws. Videos show six moments, kept in the cache,
+  except those of private videos, which are never stored.
 - `photo-editor`: `Edit` is everything done to one photo. `EditorModel` holds the screen's state and undo `History`.
   `PhotoFiles` opens, saves and remembers the `Edit` behind each saved copy (`files/photo-edits`, by MediaStore id).
 - `video-editor`: `VideoEdit` is the whole edit and all its rules, in plain Kotlin. `toComposition` turns it into what Media3
@@ -65,6 +67,8 @@ Put each new part in its own module, depending on
 - A recording goes on while the app is hidden or the screen is off. `RecordingService` makes Android allow it, and
   `CameraLifecycle` keeps the camera open. Nothing may give the preview a new surface meanwhile: that restarts the camera.
 - Favourites and trash are Android's own, so other apps see them. Android asks the user unless they allow "manage media".
+- Load photos only from folders that are shown. Private folders are only hidden inside Darkloom, never moved or
+  encrypted, and the app must keep saying so. Their photos stay in lists of their own in `Library`, and search forgets them.
 - Checking for updates sends nothing about the user or phone. Nothing else in the app may use the internet.
 - `EglSession` never terminates the EGL display, because Media3 shares it.
 - ML Kit's usage reports are cut off in `search`'s manifest and in `OnPhoneContext`, which keeps it away from

@@ -3,7 +3,7 @@
     ./gradlew :app:installDebug
     python tools/moving_test.py
 
-Adds the made-up samples of the gallery's tests in DCIM/MovingTest and removes them again. Needs adb on the PATH.
+Adds the made-up samples of the gallery's tests in DCIM/100MOVIN and removes them again. Needs adb on the PATH.
 """
 
 import re
@@ -14,7 +14,8 @@ import build
 import no_google_test as screen
 
 PACKAGE = screen.PACKAGE
-FOLDER = "/sdcard/DCIM/MovingTest"
+# Named as cameras name their folders, because the timeline shows only those.
+FOLDER = "/sdcard/DCIM/100MOVIN"
 SAMPLES = build.ROOT / "gallery/src/androidTest/assets"
 FILES = ["moving.gif", "moving.webp", "moving.png", "moving.mp4", "still.png"]
 
