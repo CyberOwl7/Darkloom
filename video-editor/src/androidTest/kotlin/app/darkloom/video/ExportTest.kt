@@ -67,11 +67,12 @@ class ExportTest {
         assertEquals(2_000, edit.durationMs)
         val out = export(edit)
         assertEquals(2_000f, length(out).toFloat(), 120f)
-        // Compared with the source read by the same frame reader, which has its own idea of strong colours.
-        // Whether colours are right is PathCheck's job, in `engine`.
-        assertColour(centre(frame(video, 2_500)), frame(out, 500))
-        assertColour(centre(frame(video, 500)), frame(out, 1_150))
-        assertColour(centre(frame(video, 1_500)), frame(out, 1_700))
+        // Compared with an export that changes nothing. The emulator's decoder shifts strong colours before Darkloom
+        // gets the frame, and this test is about which picture shows when. PathCheck in `engine` tests the colours.
+        val plain = export(edit(video))
+        assertColour(centre(frame(plain, 2_500)), frame(out, 500))
+        assertColour(centre(frame(plain, 500)), frame(out, 1_150))
+        assertColour(centre(frame(plain, 1_500)), frame(out, 1_700))
     }
 
     @Test fun eachClipHasItsOwnLook() {

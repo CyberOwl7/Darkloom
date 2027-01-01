@@ -16,6 +16,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateRotation
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -120,7 +121,13 @@ private fun Editor(model: VideoEditorModel, history: History<VideoEdit>, onClose
             }
             Button(onClick = model::export, Modifier.padding(end = 8.dp)) { Text("Save copy") }
         }
-        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.weight(1f).fillMaxWidth()
+                // Beside the video. Touches on the video itself stay with its captions.
+                .pointerInput(model) { detectTapGestures { model.selected = null } }
+                .padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
             Preview(model, edit)
         }
         Row(Modifier.fillMaxWidth(), Arrangement.Center, Alignment.CenterVertically) {
@@ -180,10 +187,10 @@ private suspend fun PointerInputScope.captionGestures(model: VideoEditorModel, e
     val touched = CaptionPainter.hit(
         edit().captionsAt(model.positionMs), down.position.x, down.position.y, size.width, size.height, 12.dp.toPx(),
     )
+    down.consume()
     model.selected = touched?.id
     if (touched == null) return@awaitEachGesture
     model.pause()
-    down.consume()
     var caption: Caption = touched
     // Small movements of a tap must not move the caption.
     var travelled = Offset.Zero

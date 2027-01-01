@@ -95,6 +95,13 @@ class VideoEditTest {
         assertEquals(mapOf(3L to 0, 4L to 1, 5L to 0), captioned.captionRows())
     }
 
+    @Test fun newCaptionsDoNotCoverEachOther() {
+        val two = edit.addCaption(Caption("a", y = 0.8f), 0).addCaption(Caption("b", y = 0.8f), 1_000)
+        assertEquals(listOf(0.8f, 0.8f - 0.15f), two.captions.map { it.y })
+        // A caption at another time leaves the place free.
+        assertEquals(0.8f, two.addCaption(Caption("c", y = 0.8f), 8_000).captions.last().y)
+    }
+
     @Test fun thePlayheadCanStayOnItsPicture() {
         val slower = edit.change(1) { it.copy(speed = 0.5f) }
         assertEquals(8_000, edit.samePicture(4_000, slower))

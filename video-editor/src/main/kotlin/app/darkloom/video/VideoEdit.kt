@@ -2,6 +2,7 @@ package app.darkloom.video
 
 import app.darkloom.core.Look
 import kotlinx.serialization.Serializable
+import kotlin.math.abs
 import kotlin.math.roundToLong
 
 /**
@@ -109,9 +110,14 @@ data class VideoEdit(
 
     // Captions and stickers
 
-    fun addCaption(caption: Caption, atMs: Long): VideoEdit = copy(
-        captions = captions + caption.copy(id = nextId()).placed(atMs, atMs + Caption.USUAL_MS, durationMs),
-    )
+    fun addCaption(caption: Caption, atMs: Long): VideoEdit {
+        val new = caption.copy(id = nextId()).placed(atMs, atMs + Caption.USUAL_MS, durationMs)
+        // Moves up past captions already in that place, so that two new ones can both be read.
+        val taken = captions.filter { it.startMs < new.endMs && new.startMs < it.endMs && it.x == new.x }.map { it.y }
+        val free = generateSequence(new.y) { it - 0.15f }.takeWhile { it > 0.1f }
+            .firstOrNull { y -> taken.none { abs(it - y) < 0.1f } }
+        return copy(captions = captions + new.copy(y = free ?: new.y))
+    }
 
     fun changeCaption(id: Long, change: (Caption) -> Caption): VideoEdit = copy(
         captions = captions.map {
