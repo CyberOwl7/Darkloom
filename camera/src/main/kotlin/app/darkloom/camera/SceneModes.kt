@@ -1,6 +1,11 @@
 package app.darkloom.camera
 
+import android.os.Build
+import app.darkloom.core.CameraTuning
 import kotlin.math.log2
+
+/** The settings judged on this phone, or the general ones if it was never tuned. */
+fun tuningOfThisPhone() = CameraTuning.of(Build.MANUFACTURER, Build.DEVICE)
 
 /** A situation the camera adapts to by itself. */
 enum class SceneMode { NIGHT, MACRO }
@@ -13,14 +18,14 @@ internal fun sceneLight(exposure: ManualSettings.Exposure, aperture: Float): Flo
     log2(aperture * aperture / (exposure.shutterNs / 1e9f)) - log2(exposure.iso / 100f)
 
 /** Whether it is dark enough for night mode, or null when it is too close to call. */
-internal fun looksDark(light: Float): Boolean? = when {
-    light < 2.5f -> true
-    light > 3.5f -> false
+internal fun looksDark(light: Float, tuning: CameraTuning): Boolean? = when {
+    light < tuning.darkBelow -> true
+    light > tuning.brightAbove -> false
     else -> null
 }
 
 /** The phone's standard lens, [from], and the wider one that can focus closer, [to]. */
-internal data class CloseUp(val from: Lens, val to: Lens) {
+internal data class CloseUp(val from: Lens, val to: Lens, private val tuning: CameraTuning = CameraTuning.GENERAL) {
     /** Zooms at which the other lens can take over without the view changing visibly. */
     val zooms = from.zoom * 0.98f..from.zoom * 1.05f
 
@@ -33,19 +38,19 @@ internal data class CloseUp(val from: Lens, val to: Lens) {
      */
     fun isClose(lens: Lens?, focus: Float?, zoom: Float, isOn: Boolean): Boolean? = when {
         lens == null || focus == null -> null
-        isOn && lens == to -> focus >= from.closestFocus * 0.6f
+        isOn && lens == to -> focus >= from.closestFocus * tuning.closeUntil
         isOn -> null
         zoom !in zooms || lens != from -> false
-        else -> focus >= from.closestFocus * 0.85f
+        else -> focus >= from.closestFocus * tuning.closeFrom
     }
 
     companion object {
         /** Null if no wider lens focuses clearly closer, or a lens does not say how far away its focus is. */
-        fun of(lenses: List<Lens>): CloseUp? {
+        fun of(lenses: List<Lens>, tuning: CameraTuning = CameraTuning.GENERAL): CloseUp? {
             val from = lenses.find { it.zoom in 0.95f..1.05f && it.closestFocus > 0f && it.measuresFocus } ?: return null
             val to = lenses.filter { it.zoom < 0.95f && it.measuresFocus && it.closestFocus >= 1.5f * from.closestFocus }
                 .maxByOrNull { it.closestFocus } ?: return null
-            return CloseUp(from, to)
+            return CloseUp(from, to, tuning)
         }
     }
 }

@@ -11,6 +11,7 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
+import app.darkloom.core.CameraTuning
 import app.darkloom.core.PlainLight
 import app.darkloom.core.Scene
 import java.util.concurrent.Executor
@@ -28,6 +29,7 @@ import kotlin.math.abs
  */
 internal class LightMeter(
     private val executor: Executor,
+    private val tuning: CameraTuning,
     private val asked: () -> Float,
     private val canChange: () -> Boolean,
     private val onChange: () -> Unit,
@@ -73,7 +75,7 @@ internal class LightMeter(
     fun exposureChanges() = waitFor(EXPOSURE_MS)
 
     private fun follow(scene: Scene) {
-        val wanted = PlainLight.next(scene, brightening, asked())
+        val wanted = PlainLight.next(scene, brightening, asked(), tuning)
         // Little by little after the first time, so the live picture never jumps.
         val share = if (isFirst) 1f else 0.4f
         isFirst = false

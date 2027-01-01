@@ -8,6 +8,7 @@ Everything stays on the phone: no account, cloud or analytics.
 - `core`: plain Kotlin, no Android. `Look` (settings), `look.glsl` (GPU), `LookMath` (CPU reference), `TestChart`.
   `Scene` measures a picture and `AutoLook` picks a flattering look for it. Also `Filters` (built in), `Curves` and `Framing` (turn, straighten, crop),
   and RAW: `Dng` reads the file, `RawDeveloper` makes the picture and `RawColour` does white balance.
+  `CameraTuning` holds the camera settings judged by eye, one set per phone and general ones for the rest.
 - `engine`: Android library that runs the look. `PhotoRenderer` (bitmaps, tiled), `PhotoPreview` (follows a slider),
   `GainMaps` (Ultra HDR), `LookStore` (the user's saved looks), `LookVideoEffect`
   (Media3 playback and export), `LookPreview` (the camera screen), `LookCameraEffect` (the engine test
@@ -26,6 +27,7 @@ Everything stays on the phone: no account, cloud or analytics.
   needs the camera for itself: the camera closes for one photo and opens again. Phones without one take an ordinary photo.
   Dark videos can use Android's low light boost, which is off until asked for because it leaves about 10 pictures a second. Close-ups zoom to just under 1x, which makes Android use the ultra-wide lens.
   With RAW on, each lens is opened by itself, because RAW from the combined camera always comes from the main one.
+  `PhoneReportTest` writes to the log what a phone offers and its code name. Run it first on a new phone.
 - `gallery`: `MediaLibrary` reads MediaStore, `GalleryViewModel` joins it with the user's albums (Room, ids only),
   `Place` says what a grid shows. Thumbnails come from Android's own cache.
 - `photo-editor`: `Edit` is everything done to one photo. `EditorModel` holds the screen's state and undo `History`.
@@ -49,6 +51,8 @@ Put each new part in its own module, depending on
 
 - Filters and adjustments go in `core` and reach the screen through `engine`. Never write a second version for one path.
 - Change `look.glsl` and `LookMath.kt` together. New settings go in `Look`, and in `Look.TEST` so the tests cover them.
+- Camera values judged by eye go in `CameraTuning`, never in the code that uses them. Add a phone only after trying it.
+  What the phone reports itself (lenses, limits, RAW colour) is always read from the phone.
 - Edits are stored as settings, never as pixels. Never overwrite an original; save a copy.
 - In `look.glsl`, never read a uniform array at a place worked out per pixel. Some drivers mix up neighbouring
   pixels' values. Use a small texture, as `uCurve` does.
