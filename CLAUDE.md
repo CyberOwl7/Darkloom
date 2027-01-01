@@ -66,5 +66,6 @@ The version is the release tag; it is not stored in the code. Only published bui
 The release key lives in `~/.darkloom` on the user's PC. Never copy it into the repository, a log or a message.
 `tools/update_test.py` tries the updater on an emulator without publishing.
 `tools/scroll_test.py` fills an emulator with 10,000 photos and measures the gallery grid.
+`tools/screenshots.py` takes a picture of every screen on an emulator. GitHub runs it when `design` changes and keeps the pictures.
 `tools/check_shader.py` checks the shader without an Android SDK; its header says how to run it.
 Claude's cloud machines need `dl.google.com` allowed to build the Android modules.

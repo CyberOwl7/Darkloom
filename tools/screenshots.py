@@ -1,0 +1,166 @@
+"""Takes a picture of every screen, to check the design.
+
+    ./gradlew :app:installDebug
+    python tools/screenshots.py --into screenshots
+
+Use an emulator without photos of your own: this adds generated photos in DCIM/ScreenshotsTest and clears the app's data.
+Needs Python 3 with Pillow, and adb on the PATH. A screen it cannot reach is named at the end.
+"""
+
+import argparse
+import io
+import math
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+
+PACKAGE = "app.darkloom"
+FOLDER = "/sdcard/DCIM/ScreenshotsTest"
+SKIES = [((20, 30, 72), (244, 148, 92)), ((88, 150, 214), (226, 238, 244)), ((60, 30, 80), (236, 110, 120)),
+         ((24, 64, 88), (160, 214, 200)), ((214, 170, 110), (250, 232, 196))]
+
+
+def adb(*args, check=True, binary=False):
+    result = subprocess.run(["adb", *args], capture_output=True)
+    if check and result.returncode:
+        raise RuntimeError(f"adb {' '.join(args)}: {result.stderr.decode(errors='replace')}")
+    return result.stdout if binary else result.stdout.decode(errors="replace")
+
+
+def landscape(i):
+    """Hills under a coloured sky."""
+    width, height = (1200, 900) if i % 3 else (900, 1200)
+    top, low = SKIES[i % len(SKIES)]
+    image = Image.new("RGB", (width, height))
+    draw = ImageDraw.Draw(image)
+    for y in range(height):
+        part = min(1, y / height * 1.5)
+        draw.line([(0, y), (width, y)], tuple(round(a + (b - a) * part) for a, b in zip(top, low)))
+    sun = width * (0.2 + 0.13 * (i % 5))
+    draw.ellipse([sun, height * 0.3, sun + 110, height * 0.3 + 110], (255, 240, 210))
+    for hill in range(3):
+        level, shade = height * (0.55 + 0.14 * hill), 0.6 - 0.2 * hill
+        line = [(x, level + 70 * math.sin(x / (150 + 40 * hill) + i * 1.7 + hill)) for x in range(0, width + 20, 20)]
+        draw.polygon([(0, height), *line, (width, height)], tuple(round(c * shade) for c in top[::-1]))
+    return image
+
+
+def fill():
+    with tempfile.TemporaryDirectory() as temp:
+        archive = Path(temp) / "photos.tar"
+        with tarfile.open(archive, "w") as tar:
+            for i in range(36):
+                data = io.BytesIO()
+                landscape(i).save(data, "JPEG", quality=88)
+                info = tarfile.TarInfo(f"view_{i:02}.jpg")
+                info.size = data.tell()
+                info.mtime = int(time.time()) - i * 3 * 86400
+                data.seek(0)
+                tar.addfile(info, data)
+        adb("shell", "mkdir", "-p", FOLDER)
+        adb("push", str(archive), f"{FOLDER}/photos.tar")
+    adb("shell", f"cd {FOLDER} && tar xf photos.tar && rm photos.tar")
+    adb("shell", "content", "call", "--uri", "content://media", "--method", "scan_volume", "--arg", "external_primary")
+
+
+def places(name):
+    """Where the controls with this text or description are."""
+    adb("shell", "uiautomator", "dump", "/sdcard/window.xml", check=False)
+    screen = adb("shell", "cat", "/sdcard/window.xml", check=False)
+    found = []
+    for node in re.findall(r"<node [^>]*>", screen):
+        if re.search(rf'(content-desc|text)="{name}"', node):
+            x1, y1, x2, y2 = map(int, re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node).groups())
+            found.append(((x1 + x2) // 2, (y1 + y2) // 2))
+    return found
+
+
+def tap(name, which=0, hold=False):
+    for _ in range(8):
+        found = places(name)
+        if len(found) > which:
+            x, y = map(str, found[which])
+            adb("shell", "input", *(("swipe", x, y, x, y, "800") if hold else ("tap", x, y)))
+            time.sleep(1.5)
+            return
+        time.sleep(0.5)
+    raise RuntimeError(f"'{name}' is not on the screen")
+
+
+def back():
+    adb("shell", "input", "keyevent", "BACK")
+    time.sleep(1.5)
+
+
+def start(screen="camera"):
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
+    time.sleep(4)
+    if screen != "camera":
+        tap("Open gallery")
+        time.sleep(2)
+    if screen == "editor":
+        tap("Photo, .*", which=1)
+        tap("Edit")
+        time.sleep(3)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--into", type=Path, default=Path("screenshots"))
+    folder = parser.parse_args().into
+    folder.mkdir(parents=True, exist_ok=True)
+    missing = []
+
+    def shot(name, *steps):
+        """Does the steps, then saves the screen, even when a step failed, to show why."""
+        try:
+            for step in steps:
+                step()
+        except RuntimeError as problem:
+            missing.append(f"{name}: {problem}")
+        (folder / f"{name}.png").write_bytes(adb("exec-out", "screencap", "-p", binary=True))
+
+    fill()
+    adb("shell", "pm", "clear", PACKAGE)
+    shot("01-camera-permission", start)
+    for permission in ("CAMERA", "RECORD_AUDIO", "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO"):
+        adb("shell", "pm", "grant", PACKAGE, f"android.permission.{permission}")
+    shot("02-camera-natural", start)
+    shot("03-camera-enhanced", lambda: tap("Enhanced"), lambda: time.sleep(3))
+    shot("04-camera-controls", lambda: tap("Camera controls"))
+    shot("05-camera-manual", lambda: tap("Manual controls"))
+    shot("06-camera-video", start, lambda: tap("Video"), lambda: time.sleep(2))
+    shot("07-camera-recording", lambda: tap("Start recording"), lambda: time.sleep(3))
+    shot("08-camera-after-photo", lambda: tap("Stop recording"), lambda: tap("Photo"), lambda: time.sleep(3),
+         lambda: tap("Take photo"), lambda: time.sleep(4))
+    shot("09-photos", lambda: start("gallery"))
+    shot("10-albums", lambda: tap("Albums"))
+    shot("11-empty-trash", lambda: tap("Trash"))
+    shot("12-selected", lambda: start("gallery"), lambda: tap("Photo, .*", hold=True), lambda: tap("Photo, .*", which=2))
+    shot("13-search", lambda: start("gallery"), lambda: tap("Search"))
+    shot("14-viewer-photo", lambda: start("gallery"), lambda: tap("Photo, .*", which=1))
+    shot("15-viewer-video", back, lambda: tap("Video, .*"), lambda: time.sleep(2))
+    shot("16-menu", lambda: start("gallery"), lambda: tap("More"))
+    shot("17-editor-filters", lambda: start("editor"))
+    for i, tool in enumerate(("Light", "Colour", "Curves", "Crop", "Markup"), 18):
+        shot(f"{i}-editor-{tool.lower()}", lambda: tap(tool))
+    adb("shell", "settings", "put", "system", "font_scale", "1.5")
+    shot("23-large-text-camera", start, lambda: tap("Camera controls"))
+    shot("24-large-text-photos", lambda: start("gallery"))
+    shot("25-large-text-viewer", lambda: tap("Photo, .*", which=1))
+    shot("26-large-text-editor", lambda: start("editor"), lambda: tap("Light"))
+    adb("shell", "settings", "put", "system", "font_scale", "1.0")
+    print(f"Saved in {folder}")
+    if missing:
+        sys.exit("Not reached:\n" + "\n".join(missing))
+
+
+if __name__ == "__main__":
+    main()
