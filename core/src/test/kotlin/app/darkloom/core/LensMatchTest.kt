@@ -53,8 +53,16 @@ class LensMatchTest {
         }, at(frame))
     }
 
+    /** How many stops brighter a middle tone is drawn. */
+    private fun LensMatch.Correction.stops(colour: Int, light: Float = 0.15f): Float {
+        val at = LookMath.toEncoded(light) * (Curves.STEPS - 1)
+        val low = at.toInt()
+        val out = curve[low * 3 + colour] + (curve[(low + 1) * 3 + colour] - curve[low * 3 + colour]) * (at - low)
+        return log2(LookMath.toLinear(out) / light)
+    }
+
     private fun assertStops(expected: FloatArray, seen: LensMatch.Correction, tolerance: Float = 0.03f) {
-        for (i in 0..2) assertEquals(expected[i], log2(seen.gain[i]), tolerance)
+        for (i in 0..2) assertEquals(expected[i], seen.stops(i), tolerance)
     }
 
     @Test fun aNewLensStartsLikeTheOldOneAndThenLetsGo() {
@@ -65,7 +73,7 @@ class LensMatchTest {
         var last = match.see(warmer, 7)
         for (i in 8..240) {
             val now = match.see(warmer, i)
-            for (c in 0..2) assertTrue("It jumped while letting go", abs(log2(now.gain[c] / last.gain[c])) < 0.02f)
+            for (c in 0..2) assertTrue("It jumped while letting go", abs(now.stops(c) - last.stops(c)) < 0.02f)
             last = now
         }
         assertStops(none, last, 0.01f)
@@ -186,7 +194,7 @@ class LensMatchTest {
         assertStops(none, match.see(noise, 1), 0f)
         // Unless the light is known, as it is when the exposure is set by hand.
         match.lensChanged(at(2), stops = -1.5f)
-        assertStops(floatArrayOf(1.5f, 1.5f, 1.5f), match.see(IntArray(same.size) { same[(it * 37) % same.size] }, 2), 0f)
+        assertStops(floatArrayOf(1.5f, 1.5f, 1.5f), match.see(IntArray(same.size) { same[(it * 37) % same.size] }, 2), 0.001f)
     }
 
     /** Up close, the view moves too far to hide. The light can still be matched. */
@@ -213,11 +221,22 @@ class LensMatchTest {
         assertEquals(1.1f, other.see(wall, 61).zoom, 0.001f)
     }
 
-    @Test fun aGainMultipliesLight() {
-        val plain = Look(exposure = 1f).uniforms()
-        val stage = plain.withGain(floatArrayOf(0.5f, 1f, 2f)).stages.first()
-        assertEquals(plain.stages.first().gainR * 0.5f, stage.gainR, 1e-6f)
-        assertEquals(plain.stages.first().gainB * 2f, stage.gainB, 1e-6f)
+    /** What a phone did four pictures after the telephoto lens took over: dark places changed, bright ones did not. */
+    @Test fun aChangeOfOnlyTheDarkTonesIsHidden() {
+        val match = LensMatch().apply { isNearChange = true }
+        match.see(same, 0)
+        fun brighter(light: Float) = light * 2f.pow(0.6f * (1 - light / 0.3f).coerceIn(0f, 1f))
+        val now = IntArray(same.size) { place ->
+            listOf(16, 8, 0).fold(0xFF) { argb, shift ->
+                val light = brighter(LookMath.toLinear(((same[place] shr shift) and 0xFF) / 255f))
+                (argb shl 8) or (LookMath.toEncoded(light) * 255).roundToInt()
+            }
+        }
+        val seen = match.see(now, 1)
+        for (light in listOf(0.05f, 0.1f, 0.2f)) {
+            assertEquals(log2(light / brighter(light)), seen.stops(1, brighter(light)), 0.06f)
+        }
+        assertEquals(0f, seen.stops(1, 0.4f), 0.06f)
     }
 
     private companion object {

@@ -17,7 +17,7 @@ Everything stays on the phone: no account, cloud or analytics.
   processing and adds `AutoLook`: live through `LookPreview` and `LiveViewfinder`, and on the saved photo through `PhotoDeveloper`,
   which measures the photo itself because it can differ from the preview (flash, HDR). RAW + JPEG always uses NATURAL. Video has no look yet.
   `Lenses` describes each lens from what the phone reports, so never assume a model's lenses. Android picks the lens itself.
-  `ZoomGlide` moves every zoom, and `LensMatch` (`core`) hides what is left of the jump in video (brightness, colour and
+  `ZoomGlide` moves every zoom, and `LensMatch` (`core`) hides what is left of the jump in video (tones, colour, size and
   position), then fades to nothing.
   `LensSwitchTest` measures the jumps on a real phone; the emulator has one lens.
   With RAW on, each lens is opened by itself, because RAW from the combined camera always comes from the main one.
