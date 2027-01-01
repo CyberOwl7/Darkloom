@@ -26,6 +26,7 @@ room3 {
 }
 
 dependencies {
+    implementation(project(":design"))
     implementation(project(":engine"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

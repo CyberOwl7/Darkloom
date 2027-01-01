@@ -9,9 +9,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -25,6 +23,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.darkloom.camera.CameraModel
 import app.darkloom.camera.CameraScreen
 import app.darkloom.cutout.CutOutScreen
+import app.darkloom.design.DarkloomTheme
 import app.darkloom.eraser.EraserModel
 import app.darkloom.gallery.GalleryScreen
 import app.darkloom.gallery.PhotoSearch
@@ -43,7 +42,7 @@ class MainActivity : ComponentActivity() {
         // The app is always dark, so the clock and icons must be light even when the phone uses the light theme.
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            DarkloomTheme {
                 Surface(Modifier.fillMaxSize()) { Darkloom() }
             }
         }
@@ -63,6 +62,7 @@ private fun Darkloom() {
     var screen by rememberSaveable { mutableStateOf(Screen.CAMERA) }
     var editing by rememberSaveable { mutableStateOf<Uri?>(null) }
     var cutting by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var saved by rememberSaveable { mutableStateOf<Uri?>(null) }
     when (screen) {
         Screen.CAMERA -> CameraScreen(camera, onOpenGallery = { screen = Screen.GALLERY })
         Screen.GALLERY -> {
@@ -71,12 +71,15 @@ private fun Darkloom() {
                 onOpenCamera = { screen = Screen.CAMERA },
                 onEdit = {
                     editing = it.uri
+                    saved = null
                     screen = if (it.isVideo) Screen.VIDEO_EDITOR else Screen.PHOTO_EDITOR
                 },
                 onCutOut = {
                     cutting = it.uri
                     screen = Screen.CUT_OUT
                 },
+                show = saved,
+                onShown = { saved = null },
                 extraMenu = buildMap {
                     if (BuildConfig.UPDATE_URL.isNotEmpty()) {
                         put("Check for updates") { updates.check(BuildConfig.UPDATE_URL) }
@@ -90,7 +93,16 @@ private fun Darkloom() {
                 UpdateDialog(updates)
             }
         }
-        Screen.PHOTO_EDITOR -> editing?.let { PhotoEditorScreen(it, eraser, onClose = { screen = Screen.GALLERY }) }
+        Screen.PHOTO_EDITOR -> editing?.let {
+            PhotoEditorScreen(
+                it, eraser,
+                onClose = { screen = Screen.GALLERY },
+                onSaved = { copy ->
+                    saved = copy
+                    screen = Screen.GALLERY
+                },
+            )
+        }
         Screen.VIDEO_EDITOR -> editing?.let { VideoEditorScreen(it, onClose = { screen = Screen.GALLERY }) }
         Screen.CUT_OUT -> cutting?.let { CutOutScreen(it, onClose = { screen = Screen.GALLERY }) }
         Screen.ENGINE_TEST -> {

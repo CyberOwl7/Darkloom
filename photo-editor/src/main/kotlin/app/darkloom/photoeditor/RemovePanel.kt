@@ -7,11 +7,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
+import app.darkloom.design.SlimSlider
 import kotlin.math.hypot
 
 /** The remove tool. What the user covers waits here until they tap Remove, because each removal takes a while. */
@@ -81,12 +82,12 @@ internal class RemoveState(private val model: EditorModel) {
 
     @Composable
     fun Panel() = Column {
-        Text("Cover something with your finger, with its shadow, then tap Remove.")
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Cover something with your finger, with its shadow, then tap Remove.", Modifier.padding(horizontal = SIDE, vertical = 8.dp))
+        Row(Modifier.padding(horizontal = SIDE), verticalAlignment = Alignment.CenterVertically) {
             Text("Size", Modifier.width(84.dp), style = MaterialTheme.typography.labelLarge)
-            Slider(slider, { slider = it }, Modifier.weight(1f).semantics { contentDescription = "Size" })
+            SlimSlider("Size", slider, { slider = it }, Modifier.weight(1f))
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = SIDE), verticalAlignment = Alignment.CenterVertically) {
             Button(
                 onClick = {
                     val removal = Removal(covered.map { Stroke(0, it.size, it.points) })

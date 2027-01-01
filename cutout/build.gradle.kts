@@ -21,6 +21,7 @@ android {
 
 dependencies {
     implementation(project(":engine"))
+    implementation(project(":design"))
     implementation(libs.litert)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

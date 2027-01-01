@@ -55,6 +55,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":design"))
     implementation(project(":engine"))
     implementation(project(":camera"))
     implementation(project(":gallery"))

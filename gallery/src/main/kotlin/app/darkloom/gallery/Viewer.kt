@@ -4,6 +4,9 @@ import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -13,15 +16,20 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -33,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -47,10 +56,15 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import app.darkloom.design.RoundButton
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 /** Shows one photo or video at a time, full screen, with the rest of [items] a swipe away. */
 @Composable
@@ -87,25 +101,43 @@ internal fun Viewer(
                 PhotoPage(item, model.pictures, active) { showBars = !showBars }
             }
         }
-        if (showBars || current?.isVideo == true) {
-            Row(
-                Modifier.fillMaxWidth().background(BAR).statusBarsPadding().padding(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                BarButton(R.drawable.gallery_back, "Back", onClick = onClose)
-                if (current != null) Text(describe(current), color = Color.White)
-            }
-            Row(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(BAR).navigationBarsPadding().padding(4.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-            ) {
-                ItemActions(model, place, listOfNotNull(current), library, onEdit, onCutOut, onDone = {})
+        AnimatedVisibility(showBars || current?.isVideo == true, enter = fadeIn(), exit = fadeOut()) {
+            Box(Modifier.fillMaxSize()) {
+                Row(
+                    Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(SHADE, Color.Transparent)))
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                        .padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RoundButton(R.drawable.gallery_back, "Back", onClick = onClose)
+                    if (current != null) {
+                        val taken = Instant.ofEpochMilli(current.takenMs).atZone(ZoneId.systemDefault())
+                        Column(Modifier.padding(start = 8.dp)) {
+                            Text(DAY.format(taken), color = Color.White, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                TIME.format(taken), color = Color.White.copy(alpha = 0.8f),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                }
+                Row(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, SHADE)))
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                        .padding(start = 8.dp, end = 8.dp, top = 24.dp, bottom = 4.dp),
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    ItemActions(model, place, listOfNotNull(current), library, onEdit, onCutOut, onDone = {})
+                }
             }
         }
     }
 }
 
-private val BAR = Color.Black.copy(alpha = 0.5f)
+/** Dark enough for white words over a bright sky. */
+private val SHADE = Color.Black.copy(alpha = 0.75f)
+private val TIME = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
 
 /** Lets Ultra HDR photos and HDR videos use the screen's extra brightness. */
 @Composable
@@ -190,7 +222,7 @@ private const val ZOOMED_PIXELS = 4096
 @OptIn(UnstableApi::class)
 @Composable
 private fun VideoPage(item: MediaItem, pictures: ImageLoader, active: Boolean) {
-    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(vertical = 56.dp)) {
+    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(top = 56.dp, bottom = 72.dp)) {
         if (!active) {
             AsyncImage(item.thumbnail, describe(item), pictures, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             return@Box

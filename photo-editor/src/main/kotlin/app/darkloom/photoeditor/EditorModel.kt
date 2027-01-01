@@ -186,13 +186,13 @@ internal class EditorModel(context: Context, private val photo: Uri, eraser: Era
         scope.launch { attempt { looks.save(all) } }
     }
 
-    /** Saves at full size. Returns false if that failed, with the reason in [message]. */
-    suspend fun save(updateCopy: Boolean): Boolean {
-        val from = opened ?: return false
+    /** Saves at full size. Returns the saved photo, or null if that failed, with the reason in [message]. */
+    suspend fun save(updateCopy: Boolean): Uri? {
+        val from = opened ?: return null
         history.settle()
         isSaving = true
         try {
-            return attempt { files.save(from.source, edit, from.copy.takeIf { updateCopy }) } != null
+            return attempt { files.save(from.source, edit, from.copy.takeIf { updateCopy }) }
         } finally {
             isSaving = false
         }
