@@ -54,8 +54,14 @@ jobs:
         with:
           api-level: 34
           arch: x86_64
-          target: google_apis
-          script: ./gradlew --continue :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :photo-editor:connectedDebugAndroidTest :search:connectedDebugAndroidTest
+          # Plain Android without Google Play services, because Darkloom must never need them.
+          target: default
+          # The default emulator has a 320-pixel screen and no moving camera picture.
+          profile: pixel_7
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back virtualscene
+          script: |
+            python3 tools/no_google_test.py
+            ./gradlew --continue :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :photo-editor:connectedDebugAndroidTest :search:connectedDebugAndroidTest
       - name: Show failed tests
         if: failure()
         run: |
@@ -72,4 +78,6 @@ jobs:
         if: always()
         with:
           name: emulator-test-results
-          path: "*/build/outputs/androidTest-results/"
+          path: |
+            */build/outputs/androidTest-results/
+            build/no-google-failure.png
