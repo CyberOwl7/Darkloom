@@ -11,11 +11,14 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
 import android.util.Log
+import android.util.Size
 import androidx.activity.ComponentActivity
+import androidx.annotation.OptIn
 import androidx.camera.camera2.interop.applyCamera2InteropAsync
 import androidx.camera.camera2.interop.cameraCharacteristics
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
@@ -34,13 +37,17 @@ import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
+import java.io.FileOutputStream
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
- * Measures how fast the camera delivers full-size pictures in a row, with the exposure set by hand. It saves
- * nothing and only writes to the log. Use it on a real phone: an emulator's numbers mean nothing.
+ * Measures how fast the camera delivers full-size pictures in a row, with the exposure set by hand. It
+ * only writes to the log, unless asked to keep a burst. Use it on a real phone: an emulator's numbers mean nothing.
  */
 @RunWith(AndroidJUnit4::class)
 class BurstSpeedTest {
@@ -78,21 +85,52 @@ class BurstSpeedTest {
         val largest = largestYuv()
         for (shutterNs in SHUTTERS) {
             val seen = Collections.synchronizedList(mutableListOf<Seen>())
-            val stream = ImageAnalysis.Builder()
-                .setResolutionSelector(
-                    ResolutionSelector.Builder().setResolutionStrategy(
-                        ResolutionStrategy(largest, ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER),
-                    ).build(),
-                )
-                .setBackpressureStrategy(ImageAnalysis.STRATEGY_BLOCK_PRODUCER)
-                .build()
-                .apply { setAnalyzer(background) { picture -> seen += picture.seen() } }
+            val stream = fullSizeStream(largest) { seen += it.seen() }
             val camera = bind("Stream", stream) ?: return
             expose(camera, shutterNs)
             waitFor { seen.count { it.hasShutter(shutterNs) } >= PICTURES }
             report("Stream, asked for $largest", shutterNs, seen.filter { it.hasShutter(shutterNs) }.take(PICTURES))
             onMain { provider.unbindAll() }
         }
+    }
+
+    /**
+     * Keeps one burst as raw planes, for tuning the merging on a PC. Runs only with `-e keepBurst true`. The files show
+     * whatever is before the camera and stay in this test app's own folder, until it is uninstalled.
+     */
+    @Test fun keepOneBurst() {
+        assumeTrue("Not asked to keep pictures", InstrumentationRegistry.getArguments().getString("keepBurst") == "true")
+        val shutterNs = InstrumentationRegistry.getArguments().getString("shutterNs")?.toLong() ?: SHUTTERS.first()
+        val folder = File(context.getExternalFilesDir(null), "burst").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        val about = StringBuilder()
+        val done = CountDownLatch(PICTURES)
+        var kept = 0
+        val stream = fullSizeStream(largestYuv()) { picture ->
+            picture.use {
+                if (kept == PICTURES) return@fullSizeStream
+                val exposure = exposureOf(it)
+                if (exposure == null || !isNear(exposure.shutterNs, shutterNs)) return@fullSizeStream
+                about.append("$kept ${it.width}x${it.height} turn ${it.imageInfo.rotationDegrees} taken ${it.imageInfo.timestamp} ")
+                about.append("iso ${exposure.iso} shutter ${exposure.shutterNs} ${it.dataSpace()}")
+                for ((i, plane) in it.planes.withIndex()) {
+                    about.append(" plane$i row ${plane.rowStride} pixel ${plane.pixelStride}")
+                    FileOutputStream(File(folder, "$kept-$i.raw")).channel.use { file -> file.write(plane.buffer.duplicate().apply { rewind() }) }
+                }
+                about.append("\n")
+                kept++
+                done.countDown()
+            }
+        }
+        val camera = bind("Keeping a burst", stream) ?: return
+        expose(camera, shutterNs)
+        done.await(20, TimeUnit.SECONDS)
+        onMain { provider.unbindAll() }
+        background.submit { }.get()
+        File(folder, "about.txt").writeText(about.toString())
+        Log.i(TAG, "Kept $kept pictures in $folder. Writing them takes time, so their gaps are not the camera's.")
     }
 
     @Test fun photosOneAfterAnother() {
@@ -139,12 +177,30 @@ class BurstSpeedTest {
         fun hasShutter(ns: Long) = exposure != null && isNear(exposure.shutterNs, ns)
     }
 
-    private fun ImageProxy.seen(): Seen = use {
-        // The camera may report the exposure a moment after the picture itself.
+    private fun fullSizeStream(size: Size, onPicture: (ImageProxy) -> Unit) = ImageAnalysis.Builder()
+        .setResolutionSelector(
+            ResolutionSelector.Builder().setResolutionStrategy(
+                ResolutionStrategy(size, ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER),
+            ).build(),
+        )
+        .setBackpressureStrategy(ImageAnalysis.STRATEGY_BLOCK_PRODUCER)
+        .build()
+        .apply { setAnalyzer(background, onPicture) }
+
+    /** The camera may report it a moment after the picture itself. */
+    private fun exposureOf(picture: ImageProxy): ManualSettings.Exposure? {
         val end = SystemClock.uptimeMillis() + 50
-        while (it.imageInfo.timestamp !in exposures && SystemClock.uptimeMillis() < end) SystemClock.sleep(2)
-        Seen(it.imageInfo.timestamp, SystemClock.uptimeMillis(), "${it.width}x${it.height}", exposures[it.imageInfo.timestamp])
+        while (picture.imageInfo.timestamp !in exposures && SystemClock.uptimeMillis() < end) SystemClock.sleep(2)
+        return exposures[picture.imageInfo.timestamp]
     }
+
+    private fun ImageProxy.seen(): Seen = use {
+        val arrived = SystemClock.uptimeMillis()
+        Seen(it.imageInfo.timestamp, arrived, "${it.width}x${it.height}", exposureOf(it))
+    }
+
+    @OptIn(ExperimentalGetImage::class)
+    private fun ImageProxy.dataSpace() = "dataSpace ${image?.dataSpace}"
 
     private fun report(name: String, shutterNs: Long, seen: List<Seen>) {
         val gaps = seen.zipWithNext { a, b -> (b.takenNs - a.takenNs) / 1_000_000 }
