@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -51,9 +52,11 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
@@ -297,6 +300,25 @@ fun SliderRow(
                 contentPadding = PaddingValues(horizontal = 4.dp),
             ) { Text(show(value), maxLines = 1, style = style) }
         }
+    }
+}
+
+/** A filter or a saved look, shown on a small [picture]. */
+@Composable
+fun LookSample(name: String, picture: ImageBitmap?, isSelected: Boolean, onClick: () -> Unit) {
+    val accent = MaterialTheme.colorScheme.primary
+    Column(
+        Modifier.width(72.dp).selectable(isSelected, role = Role.RadioButton, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier.size(72.dp).border(2.dp, if (isSelected) accent else Color.Transparent, MaterialTheme.shapes.medium)
+                .padding(4.dp).clip(MaterialTheme.shapes.small).background(Color.DarkGray),
+        ) { if (picture != null) Image(picture, null, Modifier.size(72.dp), contentScale = ContentScale.Crop) }
+        Text(
+            name, Modifier.padding(top = 4.dp), if (isSelected) accent else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium,
+        )
     }
 }
 

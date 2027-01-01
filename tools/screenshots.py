@@ -194,7 +194,8 @@ def main():
     shot("29-viewer-bars-hidden", lambda: start("gallery"), lambda: tap("Photo, .*", which=1),
          lambda: adb("shell", "input", "tap", "500", "1000"), lambda: time.sleep(1))
     shot("34-video-editor", lambda: start("video editor"))
-    shot("35-video-look", lambda: tap("Look"))
+    shot("35-video-filters", lambda: tap("Filters"), lambda: time.sleep(4), lambda: tap("Vivid"))
+    shot("35b-video-light", lambda: tap("Light"))
     shot("36-video-speed", lambda: tap("Speed"))
     shot("37-video-volume", lambda: tap("Volume"))
     shot("38-video-clip-selected", lambda: tap("Volume"), lambda: tap("Timeline"))
@@ -204,10 +205,10 @@ def main():
     shot("32-sideways-editor", lambda: tap("Edit"), lambda: time.sleep(3), lambda: tap("Light"))
     shot("33-sideways-curves", lambda: tap("Curves"))
     shot("40-sideways-video-editor", lambda: start("video editor"), turn)
-    shot("41-sideways-video-look", lambda: tap("Look"))
+    shot("41-sideways-video-light", lambda: tap("Light"))
     turn(0)
     adb("shell", "settings", "put", "system", "font_scale", "1.5")
-    shot("42-large-text-video-editor", lambda: start("video editor"), lambda: tap("Look"))
+    shot("42-large-text-video-editor", lambda: start("video editor"), lambda: tap("Light"))
     adb("shell", "settings", "put", "system", "font_scale", "1.0")
     print(f"Saved in {folder}")
     if missing:

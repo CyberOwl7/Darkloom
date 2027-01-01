@@ -43,7 +43,7 @@ import app.darkloom.design.SliderRow
 import app.darkloom.design.ToolButton
 import app.darkloom.design.scrollSideways
 
-private enum class Panel { SPEED, VOLUME, LOOK, MUSIC, STYLE }
+private enum class Panel { SPEED, VOLUME, FILTERS, LIGHT, COLOUR, MUSIC, STYLE }
 
 /** The buttons under the timeline. What they offer follows what is selected. */
 @Composable
@@ -81,7 +81,9 @@ internal fun ColumnScope.Tools(
                         set(it, "volume ${clip.id}")
                     }
                 }
-                Panel.LOOK -> LookPanel(model, edit, clip)
+                Panel.FILTERS -> FilterPanel(model, edit, clip)
+                Panel.LIGHT -> LightPanel(model, edit, clip)
+                Panel.COLOUR -> ColourPanel(model, edit, clip)
                 Panel.MUSIC -> MusicPanel(model, edit, onAddMusic) { panel = null }
                 Panel.STYLE -> caption?.let { StylePanel(model, edit, it) }
                 null -> Unit
@@ -117,7 +119,9 @@ internal fun ColumnScope.Tools(
         }
         Tool(R.drawable.video_speed, "Speed", on = open == Panel.SPEED) { toggle(Panel.SPEED) }
         Tool(R.drawable.video_volume, "Volume", on = open == Panel.VOLUME) { toggle(Panel.VOLUME) }
-        Tool(R.drawable.video_look, "Look", on = open == Panel.LOOK) { toggle(Panel.LOOK) }
+        Tool(R.drawable.video_filters, "Filters", on = open == Panel.FILTERS) { toggle(Panel.FILTERS) }
+        Tool(R.drawable.video_light, "Light", on = open == Panel.LIGHT) { toggle(Panel.LIGHT) }
+        Tool(R.drawable.video_colour, "Colour", on = open == Panel.COLOUR) { toggle(Panel.COLOUR) }
         Tool(R.drawable.video_text, "Text") { writing = Caption("", y = 0.8f) }
         Tool(R.drawable.video_sticker, "Sticker") { stickers = true }
         Tool(R.drawable.video_music, "Music", on = open == Panel.MUSIC) {
@@ -162,7 +166,7 @@ private fun VideoEditorModel.moveClip(edit: VideoEdit, clip: Clip, by: Int) {
 }
 
 /** Space at the sides of a panel. Rows that scroll go past it, to the edge of the screen. */
-private val SIDE = 20.dp
+internal val SIDE = 20.dp
 
 /** Enough for four sliders. */
 private val PANEL = 208.dp
@@ -180,28 +184,60 @@ private fun SpeedPanel(clip: Clip, onPick: (Float) -> Unit) {
     }
 }
 
-@Composable
-private fun LookPanel(model: VideoEditorModel, edit: VideoEdit, clip: Clip) {
-    val look = clip.look
-    fun set(new: Look, name: String?) =
-        model.change(edit.change(clip.id) { it.copy(look = new) }, gesture = name?.let { "$it ${clip.id}" })
+private fun VideoEditorModel.setLook(edit: VideoEdit, clip: Clip, look: Look, gesture: String? = null) =
+    change(edit.change(clip.id) { it.copy(look = look) }, gesture?.let { "$it ${clip.id}" })
 
-    @Composable
-    fun LookSlider(title: String, value: Float, range: ClosedFloatingPointRange<Float> = -1f..1f, with: (Float) -> Look) =
-        Setting(model, title, value, range, onReset = { set(with(0f), null) }) { set(with(it), title) }
-    LookSlider("Exposure", look.exposure, -2f..2f) { look.copy(exposure = it) }
-    LookSlider("Contrast", look.contrast) { look.copy(contrast = it) }
-    LookSlider("Colour", look.saturation) { look.copy(saturation = it) }
-    LookSlider("Warmth", look.temperature) { look.copy(temperature = it) }
-    LookSlider("Tint", look.tint) { look.copy(tint = it) }
+@Composable
+private fun FilterPanel(model: VideoEditorModel, edit: VideoEdit, clip: Clip) {
+    val look = clip.look
+    FilterRow(clip, model::frame) { model.setLook(edit, clip, it) }
+    look.filter?.let { filter ->
+        LookSetting(model, edit, clip, "Strength", filter.strength, 0f..1f, neutral = 1f) {
+            copy(filter = filter.copy(strength = it))
+        }
+    }
     Row(Modifier.padding(horizontal = SIDE - 12.dp)) {
-        TextButton(onClick = { set(Look.NEUTRAL, null) }, enabled = look != Look.NEUTRAL) { Text("Reset") }
+        TextButton(onClick = { model.setLook(edit, clip, Look.NEUTRAL) }, enabled = look != Look.NEUTRAL) { Text("Reset look") }
         if (edit.clips.size > 1) {
             TextButton(onClick = { model.change(edit.copy(clips = edit.clips.map { it.copy(look = look) })) }) {
                 Text("Use on all clips")
             }
         }
     }
+}
+
+// The same settings in the same places as in the photo editor.
+
+@Composable
+private fun LightPanel(model: VideoEditorModel, edit: VideoEdit, clip: Clip) {
+    val look = clip.look
+    LookSetting(model, edit, clip, "Exposure", look.exposure, -2f..2f) { copy(exposure = it) }
+    LookSetting(model, edit, clip, "Contrast", look.contrast) { copy(contrast = it) }
+    LookSetting(model, edit, clip, "Highlights", look.highlights) { copy(highlights = it) }
+    LookSetting(model, edit, clip, "Shadows", look.shadows) { copy(shadows = it) }
+}
+
+@Composable
+private fun ColourPanel(model: VideoEditorModel, edit: VideoEdit, clip: Clip) {
+    val look = clip.look
+    LookSetting(model, edit, clip, "Warmth", look.temperature) { copy(temperature = it) }
+    LookSetting(model, edit, clip, "Tint", look.tint) { copy(tint = it) }
+    LookSetting(model, edit, clip, "Vibrance", look.vibrance) { copy(vibrance = it) }
+    LookSetting(model, edit, clip, "Saturation", look.saturation) { copy(saturation = it) }
+}
+
+@Composable
+private fun LookSetting(
+    model: VideoEditorModel,
+    edit: VideoEdit,
+    clip: Clip,
+    title: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float> = -1f..1f,
+    neutral: Float = 0f,
+    with: Look.(Float) -> Look,
+) = Setting(model, title, value, range, neutral, onReset = { model.setLook(edit, clip, clip.look.with(neutral)) }) {
+    model.setLook(edit, clip, clip.look.with(it), title)
 }
 
 @Composable
