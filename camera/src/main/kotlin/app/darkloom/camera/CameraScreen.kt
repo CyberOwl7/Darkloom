@@ -271,7 +271,7 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
 }
 
 @Composable
-private fun Viewfinder(model: CameraModel, showGrid: Boolean) {
+internal fun Viewfinder(model: CameraModel, showGrid: Boolean) {
     var tap by remember { mutableStateOf<Offset?>(null) }
     LaunchedEffect(tap) {
         if (tap != null) {
@@ -451,7 +451,7 @@ private fun KeepUpright() {
 }
 
 @Composable
-private fun FollowRotation(model: CameraModel) {
+internal fun FollowRotation(model: CameraModel) {
     val context = LocalContext.current
     val view = LocalView.current
     val configuration = LocalConfiguration.current
