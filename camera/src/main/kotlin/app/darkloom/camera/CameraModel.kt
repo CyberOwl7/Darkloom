@@ -1001,6 +1001,11 @@ class CameraModel internal constructor(
         }
         takingPhoto = true
         val press = nightPress
+        Log.i(
+            TAG,
+            "Photo: night mode on $autoNight, offered $hasNightPhotos, dark $isDark, phone's advice $nightAdvice, " +
+                "flash $flash, by hand ${manual != ManualSettings()}, exposure ${frameWatcher.latest}",
+        )
         if (autoNight && isDark && canTakeNightPhoto && press != null) {
             holdStill = true
             press.complete(NightShot(zoom?.zoomRatio ?: 1f, shownZoom, exposureStep))
