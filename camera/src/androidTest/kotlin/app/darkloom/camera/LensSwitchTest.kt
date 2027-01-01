@@ -123,7 +123,13 @@ class LensSwitchTest {
                 onMain { model.zoomTo(lens.zoom * 1.1f) }
                 SystemClock.sleep(3_500)
             }
-        }) { _, video -> Log.i(TAG, "buttons: %.1f pictures a second".format(compare("buttons", video).rate)) }
+        }) { _, video ->
+            keep(video, "buttons")
+            val measured = compare("buttons", video)
+            Log.i(TAG, "buttons: biggest step ${measured.biggest} stops, %.1f pictures a second".format(measured.rate))
+            // The view changes so fast here that the measure itself is rough.
+            assertTrue("It jumps by ${measured.biggest} stops", measured.biggest < 0.3f)
+        }
     }
 
     /**
@@ -262,7 +268,7 @@ class LensSwitchTest {
             }
         }) { _, video ->
             measured = compare(title, video)
-            if (!matching && !byHand) keep(video, title)
+            if (!byHand) keep(video, title)
         }
         onMain { model.onFrame = null }
         val reports = synchronized(frames) { frames.toList() }

@@ -12,7 +12,9 @@ import kotlin.math.pow
  */
 internal class ZoomGlide(ratio: Float) {
     private var place = log2(ratio)
-    private var speed = 0f
+    /** In doublings a second. */
+    var speed = 0f
+        private set
 
     val ratio get() = 2f.pow(place)
 

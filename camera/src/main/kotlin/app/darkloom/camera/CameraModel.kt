@@ -562,9 +562,11 @@ class CameraModel internal constructor(
                 val now = SystemClock.uptimeMillis()
                 val isMoving = glide.move(zoomTarget, zoomPace, (now - last) / 1000f)
                 last = now
+                match?.zoomSpeed = glide.speed
                 camera?.cameraControl?.setZoomRatio(glide.ratio.coerceIn(range.minZoomRatio, range.maxZoomRatio))
             } while (isMoving)
             match?.isNearChange = false
+            match?.zoomSpeed = 0f
         }
     }
 

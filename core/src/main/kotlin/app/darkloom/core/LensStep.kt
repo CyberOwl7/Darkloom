@@ -3,27 +3,31 @@ package app.darkloom.core
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.log2
+import kotlin.math.sqrt
 
 /**
  * What changed between two pictures of nearly the same view. Places are compared only after lining the pictures up:
  * comparing the whole pictures would mistake a bright wall coming into view for a brighter lens.
  */
 class LensStep private constructor(
-    /** How much brighter red, green and blue became, in stops. 0 if the parts of the picture disagree about it. */
+    /** How much brighter red, green and blue became, in stops. 0 if that could be chance. */
     val stops: FloatArray,
     /** Where the view moved, as a share of the width and height. 0 where the picture has too little detail to tell. */
     val x: Float,
     val y: Float,
+    /** How far from the middle things are now, as a multiple of before. Over 1 if the view got closer. */
+    val scale: Float,
     /** How far apart the middle half of all places is, in stops. Another lens also draws fine detail differently. */
     private val spread: Float,
     /** How much of the change is left in the parts of the picture when [stops] are taken away. 0 is none, 1 is all. */
     private val left: Float,
 ) {
     /** A cut in light over the whole picture. Something moving through it changes only a part. */
-    val isSudden: Boolean get() = isSudden(stops)
+    val isSudden: Boolean get() = isSudden(stops) && left < MOST_LEFT
 
     override fun toString() =
-        "stops ${stops.joinToString { "%.3f".format(it) }}, moved %.4f %.4f, spread %.3f, left %.2f".format(x, y, spread, left)
+        "stops ${stops.joinToString { "%.3f".format(it) }}, moved %.4f %.4f, scale %.4f, spread %.3f, left %.2f"
+            .format(x, y, scale, spread, left)
 
     companion object {
         /** A quick look at two rough pictures, which may be wrong. [between] is certain but slower. */
@@ -47,6 +51,7 @@ class LensStep private constructor(
             var spread = 0f
             var changed = 0f
             var left = 0f
+            var isCertain = false
             val stops = FloatArray(3) { colour ->
                 val changes = Changes(before.size / 4)
                 val parts = Array(PARTS * PARTS) { Changes(before.size / 4 / (PARTS * PARTS)) }
@@ -59,17 +64,23 @@ class LensStep private constructor(
                 }
                 val middle = changes.middle() ?: return null
                 spread = maxOf(spread, changes.spread())
-                for (part in parts.mapNotNull { it.middle() }) {
-                    changed += abs(part)
-                    left += abs(part - middle)
+                val steps = parts.mapNotNull { it.middle() }.sorted()
+                for (step in steps) {
+                    changed += abs(step)
+                    left += abs(step - middle)
+                }
+                if (steps.size >= PARTS) {
+                    val typical = steps[steps.size / 2]
+                    // 1.85 turns the middle deviation into how far off the middle of many parts may be.
+                    val chance = 1.85f * steps.map { abs(it - typical) }.sorted()[steps.size / 2] / sqrt(steps.size.toFloat())
+                    if (abs(middle) > 2 * chance) isCertain = true
                 }
                 middle
             }
             if (spread > MOST_SPREAD) return null
-            // A brighter lens is brighter everywhere. If the parts disagree, a correction could make things worse.
             val share = if (changed > 0f) left / changed else 1f
-            val agreed = if (share < MOST_LEFT) stops else FloatArray(3)
-            return LensStep(agreed, view.dx / width, view.dy / height, spread, share)
+            val certain = if (isCertain) stops else FloatArray(3)
+            return LensStep(certain, view.dx / width, view.dy / height, view.scale, spread, share)
         }
 
         private fun isSudden(stops: FloatArray): Boolean {
@@ -107,13 +118,18 @@ class LensStep private constructor(
             val oldHalf = old.half()
             val newHalf = new.half()
 
-            val rough = Search(oldHalf.half(), newHalf.half(), every = 2)
-            for (scale in SCALES) rough.around(View(scale, 0f, 0f), REACH)
+            val oldQuarter = oldHalf.half()
+            val newQuarter = newHalf.half()
+            val roughs = SCALES.map { scale ->
+                Search(oldQuarter, newQuarter, every = 2).apply { around(View(scale, 0f, 0f), REACH) }
+            }
             // A plain wall, or a scene with much movement, fits everywhere about as well.
-            if (rough.least > MOST_LIKE_ELSEWHERE * rough.average) return View(1f, 0f, 0f)
+            if (roughs.minOf { it.least } > MOST_LIKE_ELSEWHERE * roughs.map { it.average }.average()) return View(1f, 0f, 0f)
 
+            // So small, the pictures do not show the scale well. So look at the best place of each once more.
             val half = Search(oldHalf, newHalf, every = 2)
-            val around = rough.best.twice()
+            for (rough in roughs) half.around(rough.best.twice(), 1)
+            val around = half.best
             for (more in ZOOMS) half.around(View(around.scale + more, around.dx, around.dy), 1)
             val near = Search(old, new, every = 4)
             val closer = half.best.twice()
@@ -129,7 +145,7 @@ class LensStep private constructor(
                 return if (curve <= 0f) 0f else ((a - b) / (2 * curve)).coerceIn(-0.5f, 0.5f)
             }
             return View(
-                best.scale,
+                best.scale + 0.0075f * between(best.scaled(-0.0075f), best.scaled(0.0075f)),
                 best.dx + between(best.moved(-1, 0), best.moved(1, 0)),
                 best.dy + between(best.moved(0, -1), best.moved(0, 1)),
             )
@@ -160,6 +176,7 @@ class LensStep private constructor(
         }
 
         fun twice() = View(scale, dx * 2, dy * 2)
+        fun scaled(more: Float) = View(scale + more, dx, dy)
         fun moved(x: Int, y: Int) = View(scale, dx + x, dy + y)
     }
 

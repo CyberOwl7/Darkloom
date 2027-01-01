@@ -117,20 +117,21 @@ class LensMatchTest {
 
     /** The lenses sit side by side, so the view jumps at the change, here while the zoom moves too. */
     @Test fun aMovedViewIsMovedBackAndThenLetGo() {
-        for (zoom in listOf(1f, 1.04f)) {
+        for (zoom in listOf(1f, 1.04f, 0.96f)) {
             val match = LensMatch().apply { isNearChange = true }
             for (i in 0..30) match.see(same, i)
             val seen = match.see(picture(warm, moveX = 0.006f, moveY = -0.025f, zoom = zoom), 31)
             assertStops(hidden, seen, 0.05f)
             assertEquals(0.006f, seen.x, 0.005f)
             assertEquals(-0.025f, seen.y, 0.005f)
-            assertEquals(1.08f, seen.zoom, 0.005f)
+            // What was 1.1 times enlarged looks the same through the closer lens when enlarged that much less.
+            assertEquals(1.1f / zoom, seen.zoom, 0.01f)
             match.isNearChange = false
             val after = picture(warm, moveX = 0.006f, moveY = -0.025f, zoom = zoom)
             var last = seen
-            for (i in 32..200) {
+            for (i in 32..260) {
                 val now = match.see(after, i)
-                assertTrue("It jumped while letting go", abs(now.y - last.y) < 0.003f && abs(now.zoom - last.zoom) < 0.005f)
+                assertTrue("It jumped while letting go", abs(now.y - last.y) < 0.003f && abs(now.zoom - last.zoom) < 0.007f)
                 assertTrue("It shows more than there is", abs(now.y) <= (1 - 1 / now.zoom) / 2 + 1e-6f)
                 last = now
             }
@@ -183,6 +184,14 @@ class LensMatchTest {
         // Unless the light is known, as it is when the exposure is set by hand.
         match.lensChanged(at(2), stops = -1.5f)
         assertStops(floatArrayOf(1.5f, 1.5f, 1.5f), match.see(IntArray(same.size) { same[(it * 37) % same.size] }, 2), 0f)
+    }
+
+    /** Only the lens makes the picture jump in size. The zoom itself has to go on. */
+    @Test fun theZoomGoesOnThroughAChange() {
+        val match = LensMatch().apply { isNearChange = true; zoomSpeed = log2(1.03f) * 30 }
+        for (i in 0..30) match.see(same, i)
+        match.lensChanged(at(31))
+        assertEquals(1.1f / 1.02f, match.see(picture(zoom = 1.05f), 31).zoom, 0.01f)
     }
 
     @Test fun aGainMultipliesLight() {

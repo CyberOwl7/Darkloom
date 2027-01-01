@@ -2,6 +2,7 @@ package app.darkloom.core
 
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.pow
 
 /**
@@ -31,7 +32,7 @@ class LensMatch(private val onHidden: (String) -> Unit = {}, private val clockGa
     class Correction(
         /** What to multiply linear red, green and blue by. */
         val gain: FloatArray,
-        /** How much to enlarge the picture around its middle. */
+        /** How much to enlarge the picture around its middle. Never below 1. */
         val zoom: Float,
         /** Where to move the view, as a share of the picture's width and height. */
         val x: Float,
@@ -40,11 +41,16 @@ class LensMatch(private val onHidden: (String) -> Unit = {}, private val clockGa
 
     /**
      * Set while the zoom is about to reach another lens. A sudden change is then taken for the new lens even before
-     * the phone says so. Lenses also sit side by side, so the view moves a little. Moving it back needs some
-     * picture beyond the edges, which comes from enlarging it slightly in time.
+     * the phone says so. Lenses also sit side by side and are never quite as long as the phone says, so the view
+     * moves and changes size a little. Undoing that needs some picture beyond the edges, which comes from
+     * enlarging it slightly in time.
      */
     @Volatile
     var isNearChange = false
+
+    /** How fast the zoom moves, in doublings a second. That much change in size is meant, not a jump. */
+    @Volatile
+    var zoomSpeed = 0f
 
     /** [stops] is how much brighter the new lens should be, if that can be known. */
     private class Change(val timestampNs: Long, val stops: Float?)
@@ -58,6 +64,8 @@ class LensMatch(private val onHidden: (String) -> Unit = {}, private val clockGa
     /** Red, green and blue, in stops. */
     private val match = FloatArray(3)
     private var enlarged = 0f
+    /** What undoes the change in size, as a power of e. Over 0 shows more of the scene. */
+    private var wider = 0f
     private var x = 0f
     private var y = 0f
 
@@ -81,20 +89,22 @@ class LensMatch(private val onHidden: (String) -> Unit = {}, private val clockGa
             val rough = pictures.rough()
             val last = roughBefore
             val isSuspect = last != null && LensStep.mayHaveJumped(last, rough)
-            if (hasBefore && (change != null || isSuspect)) compare(pictures, change)
+            if (hasBefore && (change != null || isSuspect)) compare(pictures, change, (timestampNs - beforeNs) / 1e9f)
             roughBefore = rough
         } else {
             roughBefore = null
         }
         beforeNs = timestampNs
         // Never show what lies beyond the edges.
-        val room = (1 - 1 / (1 + enlarged)) / 2
+        wider = minOf(wider, ln(1 + enlarged))
+        val shown = exp(wider) / (1 + enlarged)
+        val room = (1 - shown) / 2
         x = x.coerceIn(-room, room)
         y = y.coerceIn(-room, room)
-        return Correction(FloatArray(3) { 2f.pow(match[it]) }, 1 + enlarged, x, y)
+        return Correction(FloatArray(3) { 2f.pow(match[it]) }, 1 / shown, x, y)
     }
 
-    private fun compare(pictures: Pictures, change: Change?) {
+    private fun compare(pictures: Pictures, change: Change?, seconds: Float) {
         val started = System.nanoTime()
         val before = pictures.before()
         val now = pictures.now()
@@ -105,6 +115,7 @@ class LensMatch(private val onHidden: (String) -> Unit = {}, private val clockGa
         if (step != null) {
             x += step.x
             y += step.y
+            if (isNearChange) wider += ln(step.scale) - zoomSpeed * ln(2f) * seconds
         }
         val seen = step?.stops?.takeIf { stops -> stops.any { it != 0f } }
         (seen ?: change?.stops?.let { known -> FloatArray(3) { known } })?.let(::hide)
@@ -117,6 +128,7 @@ class LensMatch(private val onHidden: (String) -> Unit = {}, private val clockGa
         for (i in match.indices) match[i] *= exp(-seconds / LIGHT_FADE)
         x *= exp(-seconds / PLACE_FADE)
         y *= exp(-seconds / PLACE_FADE)
+        wider *= exp(-seconds / PLACE_FADE)
         val wanted = if (isNearChange) ROOM else 0f
         enlarged += (wanted - enlarged) * (1 - exp(-seconds / if (isNearChange) ENLARGE_TIME else SHRINK_TIME))
     }
@@ -156,8 +168,8 @@ class LensMatch(private val onHidden: (String) -> Unit = {}, private val clockGa
         private const val LIGHT_FADE = 1.2f
         private const val PLACE_FADE = 0.5f
         private const val ENLARGE_TIME = 0.15f
-        private const val SHRINK_TIME = 0.8f
-        private const val ROOM = 0.08f
+        private const val SHRINK_TIME = 1.2f
+        private const val ROOM = 0.1f
         private const val ALERT_NS = 1_000_000_000L
         private const val CLOCKS_AGREE_NS = 2_000_000_000L
         private const val TIMESTAMP_SLACK_NS = 1_000_000L
