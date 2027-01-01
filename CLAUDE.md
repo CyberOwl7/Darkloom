@@ -11,6 +11,7 @@ Everything stays on the phone: no account, cloud or analytics.
   `GainMaps` (Ultra HDR), `LookStore` (the user's saved looks), `LookVideoEffect`
   (Media3 playback and export), `LookPreview` (the camera screen), `LookCameraEffect` (the engine test
   screen; CameraX refuses effects beside Ultra HDR and RAW photos), `PathCheck` (compares the paths).
+- `design`: the look of every screen. `DarkloomTheme` (colours, type, corners), `Controls` (buttons, switches, sliders, empty screens).
 - `camera`: `CameraModel` runs CameraX and holds the screen's state. `ManualControls` is the only file using Camera2.
   `PhotoStyle.NATURAL` asks the phone for the standard sRGB curve and no sharpening. `ENHANCED` keeps the phone's
   processing and adds `AutoLook`: live through `LookPreview` and `LiveViewfinder`, and on the saved photo through `PhotoDeveloper`,
@@ -25,7 +26,7 @@ Everything stays on the phone: no account, cloud or analytics.
 - `app`: `MainActivity` joins the parts. The stage 1 test screen is under Gallery > More > Engine test.
 
 Put each new part in its own module (next: `video-editor`), depending on
-`engine` and never on each other. `app` joins them.
+`engine` and `design` and never on each other. `app` joins them.
 
 ## Rules
 
@@ -47,6 +48,13 @@ Put each new part in its own module (next: `video-editor`), depending on
 - RAW photos are saved as DNG beside a JPEG of the same name. That JPEG is not Ultra HDR, because CameraX cannot do both.
 - Versions live in `gradle/libs.versions.toml`. Stable releases only.
 - Media3's `CompositionPlayer` is experimental, so the video editor starts with one video track.
+
+## Screens
+
+- Use the controls in `design` before Material's own, and add a shared one there rather than styling a button in one screen.
+- The app is always dark with untinted greys, so the colours of a photo are seen as they are. Amber marks what is chosen; red is only for recording.
+- Main controls sit at the bottom, in reach of a thumb. Settings few people need start hidden.
+- Icons are outlines on a 24 grid with round 1.8 strokes. An icon without a word beside it needs a description.
 
 ## Build and test
 

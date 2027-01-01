@@ -9,9 +9,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -24,6 +22,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.darkloom.camera.CameraModel
 import app.darkloom.camera.CameraScreen
+import app.darkloom.design.DarkloomTheme
 import app.darkloom.gallery.GalleryScreen
 import app.darkloom.gallery.PhotoSearch
 import app.darkloom.gallery.uri
@@ -39,7 +38,7 @@ class MainActivity : ComponentActivity() {
         // The app is always dark, so the clock and icons must be light even when the phone uses the light theme.
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            DarkloomTheme {
                 Surface(Modifier.fillMaxSize()) { Darkloom() }
             }
         }

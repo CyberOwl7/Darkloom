@@ -19,19 +19,25 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -46,10 +52,11 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -58,11 +65,15 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import app.darkloom.design.EmptyState
+import app.darkloom.design.PillSwitch
+import app.darkloom.design.RoundButton
+import app.darkloom.design.ToolButton
+import java.time.ZoneId
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.ZoneId
-import java.util.Locale
 
 private enum class Access { NONE, CHOSEN_ONLY, ALL }
 
@@ -135,15 +146,11 @@ private fun AskForPhotos(asked: Boolean, onAsk: () -> Unit, onOpenCamera: () -> 
     // Android stops showing the question after two refusals; only its settings can change it then.
     val blocked = asked &&
         activity?.shouldShowRequestPermissionRationale(Manifest.permission.READ_MEDIA_IMAGES) == false
-    Column(
-        Modifier.fillMaxSize().safeDrawingPadding().padding(32.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
+    EmptyState(
+        R.drawable.gallery_album,
+        "Allow Darkloom to see your photos and videos to browse them here. They stay on this phone.",
+        Modifier.fillMaxSize().safeDrawingPadding(),
     ) {
-        Text(
-            "Allow Darkloom to see your photos and videos to browse them here. They stay on this phone.",
-            textAlign = TextAlign.Center,
-        )
         Button(
             onClick = {
                 if (blocked) {
@@ -210,23 +217,22 @@ private fun Browser(
         }
     }
 
+    val showBar = selection.isNotEmpty() || (place == Place.All && query == null)
+    // Photos scroll on under the bar at the bottom. This is the room that the last of them need to come out from under it.
+    val bottom = WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding() + if (showBar) BOTTOM_BAR else 0.dp
+
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         // The viewer covers this, so screen readers should not find it underneath.
         val covered = if (model.viewing != null) Modifier.clearAndSetSemantics { } else Modifier
-        Column(Modifier.fillMaxSize().safeDrawingPadding().then(covered)) {
+        val sides = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+        Column(Modifier.fillMaxSize().windowInsetsPadding(sides).then(covered)) {
             if (selection.isNotEmpty()) {
-                SelectionBar(model, place, selected, current) { picked = emptySet() }
+                SelectionBar(selected.size) { picked = emptySet() }
             } else if (query != null) {
                 SearchBar(query, { model.query = it }, onClose = { model.query = null })
                 status?.let { SearchStatus(it, search::turnOn, onTurnOff = { scope.launch { search.turnOff() } }) }
             } else {
-                TitleBar(model, place, current, items, onChooseMore, onOpenCamera, extraMenu)
-            }
-            if (place == Place.All && selection.isEmpty() && query == null) {
-                PrimaryTabRow(selectedTabIndex = if (model.showAlbums) 1 else 0) {
-                    Tab(!model.showAlbums, { model.showAlbums = false }, text = { Text("Photos") })
-                    Tab(model.showAlbums, { model.showAlbums = true }, text = { Text("Albums") })
-                }
+                TitleBar(model, place, current, items, onChooseMore, extraMenu)
             }
             if (onChooseMore != null && place == Place.All && !model.showAlbums && query == null) {
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -237,13 +243,13 @@ private fun Browser(
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 when {
                     current == null || (query != null && found == null) -> CircularProgressIndicator()
-                    query != null && items.isEmpty() -> NothingFound(query)
+                    query != null && items.isEmpty() -> NothingFound(query, Modifier.padding(bottom = bottom))
                     query == null && place == Place.All && model.showAlbums ->
-                        AlbumGrid(current, model.pictures) { model.place = it }
-                    items.isEmpty() -> Text(emptyText(place), Modifier.padding(32.dp), textAlign = TextAlign.Center)
+                        AlbumGrid(current, model.pictures, bottom) { model.place = it }
+                    items.isEmpty() -> EmptyState(emptyIcon(place), emptyText(place), Modifier.padding(bottom = bottom))
                     else -> grids.SaveableStateProvider(if (query == null) place.toString() else "search $query") {
                         MediaGrid(
-                            items, model.pictures, selection,
+                            items, model.pictures, selection, bottom,
                             onOpen = { model.viewing = it.id },
                             onToggle = { picked = if (it.id in picked) picked - it.id else picked + it.id },
                         )
@@ -251,10 +257,53 @@ private fun Browser(
                 }
             }
         }
+        if (showBar) {
+            BottomBar(Modifier.align(Alignment.BottomCenter).then(covered)) {
+                if (selection.isNotEmpty()) {
+                    Row(
+                        Modifier.widthIn(max = 480.dp).fillMaxWidth().clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .padding(horizontal = 20.dp, vertical = 2.dp),
+                    ) { ItemActions(model, place, selected, current, onDone = { picked = emptySet() }) }
+                } else {
+                    PillSwitch(
+                        listOf("Photos", "Albums"), if (model.showAlbums) 1 else 0,
+                        colour = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) { model.showAlbums = it == 1 }
+                    RoundButton(
+                        R.drawable.gallery_camera, "Open camera", Modifier.padding(start = 12.dp),
+                        colour = MaterialTheme.colorScheme.surfaceContainerHigh, onClick = onOpenCamera,
+                    )
+                }
+            }
+        }
         model.viewing?.let { id ->
             Viewer(model, place, items, current, startId = id, onEdit, onClose = { model.viewing = null })
         }
     }
+}
+
+private val BOTTOM_BAR = 88.dp
+
+/** Holds the controls that float over the photos, and darkens the photos behind them. */
+@Composable
+private fun BottomBar(modifier: Modifier, content: @Composable RowScope.() -> Unit) {
+    val background = MaterialTheme.colorScheme.background
+    Row(
+        modifier.fillMaxWidth()
+            .background(Brush.verticalGradient(listOf(Color.Transparent, background.copy(alpha = 0.9f))))
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+            .padding(start = 12.dp, end = 12.dp, top = 24.dp, bottom = 12.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+        content = content,
+    )
+}
+
+private fun emptyIcon(place: Place) = when (place) {
+    Place.Favourites -> R.drawable.gallery_favourite_off
+    Place.Trash -> R.drawable.gallery_delete
+    else -> R.drawable.gallery_album
 }
 
 private fun emptyText(place: Place) = when (place) {
@@ -272,7 +321,6 @@ private fun TitleBar(
     library: Library?,
     items: List<MediaItem>,
     onChooseMore: (() -> Unit)?,
-    onOpenCamera: () -> Unit,
     extraMenu: Map<String, () -> Unit>,
 ) {
     val context = LocalContext.current
@@ -280,7 +328,7 @@ private fun TitleBar(
     var renaming by remember { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
     val title = when (place) {
-        Place.All -> "Gallery"
+        Place.All -> if (model.showAlbums) "Albums" else "Photos"
         Place.Favourites -> "Favourites"
         Place.Trash -> "Trash"
         is Place.Folder -> items.firstOrNull()?.folderName ?: "Folder"
@@ -314,22 +362,21 @@ private fun TitleBar(
             else -> Unit
         }
     }
-    Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (place != Place.All) BarButton(R.drawable.gallery_back, "Back") { model.place = Place.All }
+    Row(Modifier.fillMaxWidth().padding(4.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (place != Place.All) RoundButton(R.drawable.gallery_back, "Back") { model.place = Place.All }
         Text(
             title,
             Modifier.weight(1f).padding(horizontal = 12.dp),
-            style = MaterialTheme.typography.titleLarge,
+            style = if (place == Place.All) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         if (place == Place.All) {
-            BarButton(R.drawable.gallery_search, "Search") { model.query = "" }
-            BarButton(R.drawable.gallery_camera, "Open camera", onClick = onOpenCamera)
+            RoundButton(R.drawable.gallery_search, "Search") { model.query = "" }
         }
         if (actions.isNotEmpty()) {
             Box {
-                BarButton(R.drawable.gallery_more, "More") { menu = true }
+                RoundButton(R.drawable.gallery_more, "More") { menu = true }
                 DropdownMenu(menu, { menu = false }) {
                     for ((name, action) in actions) {
                         DropdownMenuItem(
@@ -353,23 +400,16 @@ private fun TitleBar(
 }
 
 @Composable
-private fun SelectionBar(
-    model: GalleryViewModel,
-    place: Place,
-    selected: List<MediaItem>,
-    library: Library?,
-    onClear: () -> Unit,
-) {
-    Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        BarButton(R.drawable.gallery_close, "Cancel selection", onClick = onClear)
-        Text("${selected.size}", Modifier.weight(1f).padding(horizontal = 8.dp), style = MaterialTheme.typography.titleLarge)
-        ItemActions(model, place, selected, library, onDone = onClear)
+private fun SelectionBar(count: Int, onClear: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(4.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+        RoundButton(R.drawable.gallery_close, "Cancel selection", onClick = onClear)
+        Text("$count selected", Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.titleLarge)
     }
 }
 
 /** The buttons for a selection in the grid or for the one photo in the viewer. */
 @Composable
-internal fun ItemActions(
+internal fun RowScope.ItemActions(
     model: GalleryViewModel,
     place: Place,
     items: List<MediaItem>,
@@ -380,30 +420,30 @@ internal fun ItemActions(
     val context = LocalContext.current
     var adding by remember { mutableStateOf(false) }
     val some = items.isNotEmpty()
+    val each = Modifier.weight(1f)
     if (place == Place.Trash) {
-        BarButton(R.drawable.gallery_restore, "Restore", some) { model.restore(items, onDone) }
-        BarButton(R.drawable.gallery_delete, "Delete for good", some) { model.deleteForGood(items, onDone) }
+        ToolButton(R.drawable.gallery_restore, "Restore", each, enabled = some) { model.restore(items, onDone) }
+        ToolButton(R.drawable.gallery_delete, "Delete", each, "Delete for good", some) { model.deleteForGood(items, onDone) }
         return
     }
+    ToolButton(R.drawable.gallery_share, "Share", each, enabled = some && items.size <= SHARE_LIMIT) { share(context, items) }
     val single = items.singleOrNull()
     if (onEdit != null && single != null && single.canEdit) {
-        BarButton(R.drawable.gallery_edit, "Edit") { onEdit(single) }
+        ToolButton(R.drawable.gallery_edit, "Edit", each) { onEdit(single) }
     }
     val favourite = some && items.all { it.isFavourite }
-    BarButton(
-        if (favourite) R.drawable.gallery_favourite else R.drawable.gallery_favourite_off,
-        if (favourite) "Remove from favourites" else "Add to favourites",
-        some,
+    ToolButton(
+        if (favourite) R.drawable.gallery_favourite else R.drawable.gallery_favourite_off, "Favourite", each,
+        if (favourite) "Remove from favourites" else "Add to favourites", some, isOn = favourite,
     ) { model.favourite(items, !favourite, onDone) }
-    BarButton(R.drawable.gallery_share, "Share", some && items.size <= SHARE_LIMIT) { share(context, items) }
-    BarButton(R.drawable.gallery_add, "Add to album", some) { adding = true }
+    ToolButton(R.drawable.gallery_add, "Album", each, "Add to album", some) { adding = true }
     if (place is Place.UserAlbum) {
-        BarButton(R.drawable.gallery_close, "Remove from this album", some) {
+        ToolButton(R.drawable.gallery_close, "Remove", each, "Remove from this album", some) {
             model.removeFromAlbum(place.id, items)
             onDone()
         }
     }
-    BarButton(R.drawable.gallery_delete, "Move to trash", some) { model.trash(items, onDone) }
+    ToolButton(R.drawable.gallery_delete, "Trash", each, "Move to trash", some) { model.trash(items, onDone) }
     if (adding) {
         AddToAlbumDialog(
             library?.albumNames.orEmpty(),
@@ -447,9 +487,4 @@ private fun share(context: Context, items: List<MediaItem>) {
         for (item in items.drop(1)) addItem(ClipData.Item(item.uri))
     }
     context.startActivity(Intent.createChooser(send, null))
-}
-
-@Composable
-internal fun BarButton(icon: Int, label: String, enabled: Boolean = true, onClick: () -> Unit) {
-    IconButton(onClick, enabled = enabled) { Icon(painterResource(icon), label) }
 }

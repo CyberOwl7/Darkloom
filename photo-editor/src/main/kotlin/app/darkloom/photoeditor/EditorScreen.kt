@@ -14,21 +14,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryScrollableTabRow
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -46,17 +44,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.LifecycleStartEffect
+import app.darkloom.design.RoundButton
+import app.darkloom.design.ToolButton
 import kotlinx.coroutines.launch
 
-private enum class Tool(val title: String) {
-    FILTERS("Filters"), LIGHT("Light"), COLOUR("Colour"), CURVES("Curves"), CROP("Crop"), MARKUP("Markup")
+private enum class Tool(val title: String, val icon: Int) {
+    FILTERS("Filters", R.drawable.photo_filters), LIGHT("Light", R.drawable.photo_light),
+    COLOUR("Colour", R.drawable.photo_colour), CURVES("Curves", R.drawable.photo_curves),
+    CROP("Crop", R.drawable.photo_crop), MARKUP("Markup", R.drawable.photo_markup),
 }
 
 /** Edits one photo. The original is never changed: saving makes a copy, which can be opened and adjusted again. */
@@ -96,6 +97,7 @@ fun PhotoEditorScreen(photo: Uri, onClose: () -> Unit) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             TopBar(model, leave, save)
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val wide = maxWidth > maxHeight
                 val picture = @Composable { modifier: Modifier ->
                     Box(modifier.padding(8.dp), contentAlignment = Alignment.Center) {
                         when {
@@ -107,12 +109,14 @@ fun PhotoEditorScreen(photo: Uri, onClose: () -> Unit) {
                     }
                 }
                 val controls = @Composable { modifier: Modifier ->
-                    Column(modifier.background(MaterialTheme.colorScheme.surface)) {
-                        PrimaryScrollableTabRow(selectedTabIndex = tool.ordinal, edgePadding = 0.dp) {
-                            for (t in Tool.entries) Tab(tool == t, { tool = t }, text = { Text(t.title) })
-                        }
+                    Column(modifier) {
                         if (model.original != null) {
-                            Box(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            Box(
+                                // Tools share one height, so that the photo stays still when the tool changes.
+                                Modifier.weight(1f, fill = wide).heightIn(min = PANEL).fillMaxWidth()
+                                    .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
                                 when (tool) {
                                     Tool.FILTERS -> FilterPanel(model)
                                     Tool.LIGHT -> LightPanel(model)
@@ -123,9 +127,14 @@ fun PhotoEditorScreen(photo: Uri, onClose: () -> Unit) {
                                 }
                             }
                         }
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).selectableGroup()) {
+                            for (t in Tool.entries) {
+                                ToolButton(t.icon, t.title, Modifier.weight(1f), isOn = tool == t) { tool = t }
+                            }
+                        }
                     }
                 }
-                if (maxWidth > maxHeight) {
+                if (wide) {
                     Row(Modifier.fillMaxSize()) {
                         picture(Modifier.weight(1f).fillMaxHeight())
                         controls(Modifier.width(360.dp).fillMaxHeight())
@@ -157,20 +166,20 @@ fun PhotoEditorScreen(photo: Uri, onClose: () -> Unit) {
     }
 }
 
+/** Enough for four sliders. */
+private val PANEL = 208.dp
+
 @Composable
 private fun TopBar(model: EditorModel, onClose: () -> Unit, onSave: (updateCopy: Boolean) -> Unit) {
     var choosing by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClose) { Icon(painterResource(R.drawable.photo_close), "Close") }
+        RoundButton(R.drawable.photo_close, "Close", onClick = onClose)
         Spacer(Modifier.weight(1f))
-        IconButton(model.history::undo, enabled = model.history.canUndo) {
-            Icon(painterResource(R.drawable.photo_undo), "Undo")
-        }
-        IconButton(model.history::redo, enabled = model.history.canRedo) {
-            Icon(painterResource(R.drawable.photo_redo), "Redo")
-        }
-        Box {
-            TextButton(
+        RoundButton(R.drawable.photo_undo, "Undo", enabled = model.history.canUndo, onClick = model.history::undo)
+        RoundButton(R.drawable.photo_redo, "Redo", enabled = model.history.canRedo, onClick = model.history::redo)
+        Spacer(Modifier.width(8.dp))
+        Box(Modifier.padding(end = 8.dp)) {
+            Button(
                 onClick = { if (model.canUpdateCopy) choosing = true else onSave(false) },
                 enabled = model.hasChanges && !model.isSaving,
             ) { Text("Save") }
