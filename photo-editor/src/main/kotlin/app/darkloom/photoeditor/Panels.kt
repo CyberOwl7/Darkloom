@@ -2,38 +2,22 @@ package app.darkloom.photoeditor
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,21 +28,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke as Outline
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.darkloom.core.Curve
 import app.darkloom.core.Curves
@@ -66,13 +44,23 @@ import app.darkloom.core.Filters
 import app.darkloom.core.Framing
 import app.darkloom.core.Look
 import app.darkloom.core.NamedLook
+import app.darkloom.design.Choice
+import app.darkloom.design.ColourDots
+import app.darkloom.design.LookSample
+import app.darkloom.design.RoundButton
+import app.darkloom.design.SliderRow
+import app.darkloom.design.SlimSlider
+import app.darkloom.design.TextDialog
+import app.darkloom.design.scrollSideways
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
+/** Space at the sides of a panel. Rows that scroll go past it, to the edge of the screen. */
+private val SIDE = 20.dp
+
 /** One setting. Tapping its number puts it back to the middle. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun Setting(
     title: String,
@@ -83,34 +71,10 @@ internal fun Setting(
     show: (Float) -> String = { "${(it * 100).roundToInt()}" },
     set: Edit.(Float) -> Edit,
 ) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        // Grows with the text size, so that no title is broken in the middle of a word.
-        val fontScale = LocalDensity.current.fontScale
-        val titleWidth = 84.dp * fontScale
-        val interactions = remember { MutableInteractionSource() }
-        val state = remember(range) { SliderState(value, trackRange = range) }
-        state.value = value
-        Text(title, Modifier.width(titleWidth), style = MaterialTheme.typography.labelLarge)
-        Slider(
-            state = state,
-            onValueChange = { new -> model.drag { set(new) } },
-            onValueChangeFinished = model::settle,
-            // The gap keeps a finger on the far end of the slider off the reset button.
-            modifier = Modifier.weight(1f).padding(end = 8.dp).semantics { contentDescription = title },
-            interactionSource = interactions,
-            // Room around the handle, so that it can also be held by its outer side at both ends.
-            thumb = { SliderDefaults.Thumb(interactions, Modifier.padding(horizontal = 5.dp)) },
-            // The room above is part of the gap beside the handle, which stays as wide as usual.
-            track = { SliderDefaults.Track(it, thumbTrackGapSize = 1.dp) },
-        )
-        TextButton(
-            onClick = { model.change { set(neutral) } },
-            enabled = value != neutral,
-            // Wider for large text, so that the end of the number is not cut off.
-            modifier = Modifier.width(maxOf(72.dp, 48.dp * fontScale)).semantics { contentDescription = "Reset $title" },
-            contentPadding = PaddingValues(horizontal = 4.dp),
-        ) { Text(show(value), maxLines = 1) }
-    }
+    SliderRow(
+        title, value, { new -> model.drag { set(new) } }, model::settle, Modifier.padding(horizontal = SIDE),
+        range, neutral, show, onReset = { model.change { set(neutral) } },
+    )
 }
 
 @Composable
@@ -142,17 +106,21 @@ internal fun FilterPanel(model: EditorModel) = Column {
     var deleting by remember { mutableStateOf<NamedLook?>(null) }
     val look = model.edit.look
     val filter = look.filter
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    // A saved look may hold a filter too, but only the saved look is then marked. "None" takes all of it away.
+    val current = model.savedLooks.find { it.look == look }
+    LazyRow(contentPadding = PaddingValues(horizontal = SIDE), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
-            Sample("None", model.original, isSelected = filter == null) { model.change { withLook { copy(filter = null) } } }
+            Sample("None", model.original, isSelected = current == null && filter == null) {
+                model.change { if (current != null) copy(look = Look.NEUTRAL) else withLook { copy(filter = null) } }
+            }
         }
         items(Filters.all, key = { "filter ${it.name}" }) { named ->
-            Sample(named.name, model.samples[named.look], filter?.copy(strength = 1f) == named.look) {
+            Sample(named.name, model.samples[named.look], current == null && filter?.copy(strength = 1f) == named.look) {
                 model.change { withLook { copy(filter = named.look) } }
             }
         }
         items(model.savedLooks, key = { "saved ${it.name}" }) { named ->
-            Sample(named.name, model.samples[named.look], look == named.look) { model.change { copy(look = named.look) } }
+            Sample(named.name, model.samples[named.look], named == current) { model.change { copy(look = named.look) } }
         }
     }
     if (filter != null) {
@@ -160,9 +128,8 @@ internal fun FilterPanel(model: EditorModel) = Column {
             withLook { copy(filter = filter.copy(strength = it)) }
         }
     }
-    Row {
+    Row(Modifier.padding(horizontal = SIDE - 12.dp)) {
         TextButton({ naming = true }, enabled = look != Look.NEUTRAL) { Text("Save this look") }
-        val current = model.savedLooks.find { it.look == look }
         if (current != null) TextButton({ deleting = current }) { Text("Delete “${current.name}”") }
     }
     if (naming) {
@@ -177,24 +144,8 @@ internal fun FilterPanel(model: EditorModel) = Column {
 }
 
 @Composable
-private fun Sample(name: String, picture: Bitmap?, isSelected: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(8.dp)
-    Column(
-        Modifier.width(72.dp).selectable(isSelected, role = Role.RadioButton, onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        val outline = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent
-        Box(Modifier.size(72.dp).border(3.dp, outline, shape).padding(3.dp).clip(shape).background(Color.DarkGray)) {
-            if (picture != null) {
-                Image(
-                    remember(picture) { picture.asImageBitmap() }, null, Modifier.size(72.dp),
-                    contentScale = ContentScale.Crop,
-                )
-            }
-        }
-        Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
-    }
-}
+private fun Sample(name: String, picture: Bitmap?, isSelected: Boolean, onClick: () -> Unit) =
+    LookSample(name, remember(picture) { picture?.asImageBitmap() }, isSelected, onClick)
 
 private enum class Channel(
     val title: String,
@@ -212,17 +163,18 @@ private enum class Channel(
 @Composable
 internal fun CurvePanel(
     model: EditorModel,
-) = Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+) = Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(192.dp), verticalAlignment = Alignment.CenterVertically) {
     var channel by remember { mutableStateOf(Channel.ALL) }
     var selected by remember(channel) { mutableIntStateOf(-1) }
     val curve = channel.get(model.edit.look.curves)
     fun Edit.with(curve: Curve) = withLook { copy(curves = channel.set(curves, curve)) }
 
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (c in Channel.entries) FilterChip(c == channel, { channel = c }, { Text(c.title) })
+    // Beside the curve rather than above it, so that this panel is no taller than the others.
+    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+        for (c in Channel.entries) Choice(c.title, c == channel) { channel = c }
     }
     Canvas(
-        Modifier.padding(12.dp).widthIn(max = 220.dp).aspectRatio(1f)
+        Modifier.padding(6.dp).fillMaxHeight().aspectRatio(1f)
             .semantics { contentDescription = "${channel.title} curve" }
             .pointerInput(channel) {
                 awaitEachGesture {
@@ -271,21 +223,21 @@ internal fun CurvePanel(
             drawCircle(channel.colour, (if (i == selected) 8.dp else 5.dp).toPx(), at)
         }
     }
-    Row {
+    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
         TextButton(
             onClick = {
                 model.change { with(curve.remove(selected)) }
                 selected = -1
             },
             enabled = selected in 1 until curve.points.lastIndex,
-        ) { Text("Remove point") }
+        ) { Text("Remove point", textAlign = TextAlign.Center) }
         TextButton(
             onClick = {
                 model.change { with(Curve()) }
                 selected = -1
             },
             enabled = !curve.isStraight,
-        ) { Text("Reset curve") }
+        ) { Text("Reset", textAlign = TextAlign.Center) }
     }
 }
 
@@ -300,30 +252,28 @@ internal fun CropPanel(model: EditorModel, aspect: Float?, onAspect: (Float?) ->
     val photo = model.original ?: return@Column
     val framing = model.edit.framing
     val frame = framing.frameAspect(photo.width, photo.height)
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.scrollSideways().padding(horizontal = SIDE), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for ((title, shape) in SHAPES) {
             val wanted = if (shape == 0f) frame else shape
-            FilterChip(
+            Choice(
+                title,
                 selected = if (wanted == null) aspect == null else aspect != null && abs(aspect - wanted) < 0.001f,
                 onClick = {
                     onAspect(wanted)
                     if (wanted != null) model.change { copy(framing = framing.cropTo(wanted, frame)) }
                 },
-                label = { Text(title) },
             )
         }
     }
     Setting("Straighten", framing.angle, model, -45f..45f, show = { String.format(Locale.getDefault(), "%.1f°", it) }) {
         copy(framing = this.framing.copy(angle = it))
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton({
+    Row(Modifier.padding(horizontal = SIDE - 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        RoundButton(R.drawable.photo_turn, "Turn right") {
             model.change { copy(framing = framing.turned()) }
             onAspect(aspect?.let { 1 / it })
-        }) { Icon(painterResource(R.drawable.photo_turn), "Turn right") }
-        IconButton({ model.change { copy(framing = framing.flipped()) } }) {
-            Icon(painterResource(R.drawable.photo_flip), "Mirror")
         }
+        RoundButton(R.drawable.photo_flip, "Mirror") { model.change { copy(framing = framing.flipped()) } }
         TextButton(
             onClick = {
                 onAspect(null)
@@ -352,37 +302,21 @@ internal fun MarkupPanel(
     onEditText: () -> Unit,
     onDeleteText: () -> Unit,
 ) = Column {
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (t in MarkTool.entries) FilterChip(t == tool, { onTool(t) }, { Text(t.title) })
+    Row(Modifier.scrollSideways().padding(horizontal = SIDE), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (t in MarkTool.entries) Choice(t.title, t == tool) { onTool(t) }
     }
     if (tool == MarkTool.ERASER) {
-        Text("Touch a line or words to remove them.", Modifier.padding(vertical = 16.dp))
+        Text("Touch a line or words to remove them.", Modifier.padding(horizontal = SIDE, vertical = 16.dp))
         return@Column
     }
-    Row(Modifier.horizontalScroll(rememberScrollState())) {
-        for ((name, value) in MARK_COLOURS) {
-            Box(
-                Modifier.size(48.dp).selectable(value == colour, role = Role.RadioButton) { onColour(value) }
-                    .semantics { contentDescription = name },
-                contentAlignment = Alignment.Center,
-            ) {
-                val ring = if (value == colour) MaterialTheme.colorScheme.primary else Color.Gray
-                Box(
-                    Modifier.size(if (value == colour) 36.dp else 28.dp).background(Color(value), CircleShape)
-                        .border(if (value == colour) 3.dp else 1.dp, ring, CircleShape),
-                )
-            }
-        }
-    }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    // The dots have room around them to touch, which would otherwise put them out of line.
+    Row(Modifier.scrollSideways().padding(horizontal = SIDE - 10.dp)) { ColourDots(MARK_COLOURS, colour, onColour) }
+    Row(Modifier.padding(horizontal = SIDE), verticalAlignment = Alignment.CenterVertically) {
         Text("Size", Modifier.width(84.dp), style = MaterialTheme.typography.labelLarge)
-        Slider(
-            size, onSize, Modifier.weight(1f).semantics { contentDescription = "Size" },
-            onValueChangeFinished = onSizeDone,
-        )
+        SlimSlider("Size", size, onSize, Modifier.weight(1f), onDone = onSizeDone)
     }
     if (tool == MarkTool.TEXT) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = SIDE), verticalAlignment = Alignment.CenterVertically) {
             if (hasSelection) {
                 TextButton(onEditText) { Text("Change words") }
                 TextButton(onDeleteText) { Text("Delete") }
