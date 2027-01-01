@@ -1,7 +1,7 @@
 package app.darkloom.search
 
-import android.content.ContentResolver
 import android.content.ContentUris
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
@@ -20,7 +20,12 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /** Names what is in a photo and reads the writing in it, using models inside the app. */
-internal class PhotoReader(private val resolver: ContentResolver) : Closeable {
+internal class PhotoReader(context: Context) : Closeable {
+    init {
+        OnPhoneContext.startMlKit(context)
+    }
+
+    private val resolver = context.contentResolver
     private val labeler = ImageLabeling.getClient(
         ImageLabelerOptions.Builder().setConfidenceThreshold(LEAST_SURE).build(),
     )
