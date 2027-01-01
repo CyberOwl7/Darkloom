@@ -2,7 +2,6 @@ package app.darkloom.camera
 
 import androidx.camera.video.Quality
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,17 +10,27 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import app.darkloom.design.Choice
+import app.darkloom.design.SlimSlider
+import app.darkloom.design.scrollSideways
 import kotlin.math.roundToInt
 
 private val QUALITY_NAMES = listOf(
@@ -44,16 +53,19 @@ internal fun ControlPanel(
     Column(
         Modifier.fillMaxWidth()
             .padding(horizontal = 12.dp)
-            .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f), MaterialTheme.shapes.large)
             .heightIn(max = 320.dp)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         Choices("Timer") {
             for (seconds in listOf(0, 3, 10)) {
                 Choice(if (seconds == 0) "Off" else "$seconds s", timer == seconds, enabled) { onTimer(seconds) }
             }
-            Choice("Grid", grid) { onGrid(!grid) }
+        }
+        Choices("Grid") {
+            Choice("Off", !grid) { onGrid(false) }
+            Choice("On", grid) { onGrid(true) }
         }
         if (model.sceneModes.isNotEmpty()) {
             Choices("Automatic") {
@@ -96,68 +108,93 @@ internal fun ControlPanel(
                 model.exposureStep.toFloat(), steps.first.toFloat()..steps.last.toFloat(),
             ) { model.setExposure(it.roundToInt()) }
         }
-        val iso = limits.iso
-        val shutter = limits.shutterNs
-        if (iso != null && shutter != null) {
-            Choices("Exposure") {
-                Choice("Auto", exposure == null) { model.change(manual.copy(exposure = null)) }
-                Choice("Manual", exposure != null) { if (exposure == null) model.startManualExposure() }
-            }
-            if (exposure != null) {
-                LabelledSlider(
-                    "ISO", "${exposure.iso}",
-                    StopScale.toPosition(exposure.iso.toDouble(), iso.first.toDouble(), iso.last.toDouble()),
-                ) { model.change(manual.copy(exposure = exposure.copy(iso = isoAt(it, iso)))) }
-                LabelledSlider(
-                    "Shutter", shutterLabel(exposure.shutterNs),
-                    StopScale.toPosition(
-                        exposure.shutterNs.toDouble(), shutter.first.toDouble(), shutter.last.toDouble(),
-                    ),
-                ) { model.change(manual.copy(exposure = exposure.copy(shutterNs = shutterAt(it, shutter)))) }
-            }
-        }
-        // Each lens has its own closest distance.
-        limits.closestFocus?.let { widest -> model.lens?.closestFocus?.takeIf { it > 0f } ?: widest }?.let { closest ->
-            Choices("Focus") {
-                Choice("Auto", manual.focus == null) { model.change(manual.copy(focus = null)) }
-                Choice("Manual", manual.focus != null) {
-                    if (manual.focus == null) model.change(manual.copy(focus = 0f))
-                }
-            }
-            manual.focus?.let { focus ->
-                LabelledSlider("Distance", if (focus < 0.05f) "Far" else "%.2f m".format(1 / focus), focus, 0f..closest) {
-                    model.change(manual.copy(focus = it))
-                }
-            }
-        }
-        if (limits.whiteBalances.isNotEmpty()) {
-            Choices("White") {
-                Choice("Auto", manual.whiteBalance == null) { model.change(manual.copy(whiteBalance = null)) }
-                for ((value, name) in WHITE_BALANCES) {
-                    if (value in limits.whiteBalances) {
-                        Choice(name, manual.whiteBalance == value) { model.change(manual.copy(whiteBalance = value)) }
+        val hasManual = limits.hasExposure || limits.closestFocus != null || limits.whiteBalances.isNotEmpty()
+        if (hasManual) {
+            // Most photos need none of these, so they stay out of the way until asked for.
+            var showManual by rememberSaveable { mutableStateOf(manual != ManualSettings()) }
+            Row(
+                Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
+                    .toggleable(showManual, role = Role.Switch) {
+                        showManual = it
+                        // Hidden settings must not go on changing photos.
+                        if (!it) model.change(ManualSettings())
                     }
+                    .heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Manual controls", Modifier.weight(1f), color = Color.White, style = MaterialTheme.typography.labelLarge)
+                Switch(showManual, null)
+            }
+            if (showManual) ManualPanel(model)
+        }
+    }
+}
+
+@Composable
+private fun ManualPanel(model: CameraModel) {
+    val limits = model.features.manual
+    val manual = model.manual
+    val exposure = manual.exposure
+    val iso = limits.iso
+    val shutter = limits.shutterNs
+    if (iso != null && shutter != null) {
+        Choices("Exposure") {
+            Choice("Auto", exposure == null) { model.change(manual.copy(exposure = null)) }
+            Choice("Manual", exposure != null) { if (exposure == null) model.startManualExposure() }
+        }
+        if (exposure != null) {
+            LabelledSlider(
+                "ISO", "${exposure.iso}",
+                StopScale.toPosition(exposure.iso.toDouble(), iso.first.toDouble(), iso.last.toDouble()),
+            ) { model.change(manual.copy(exposure = exposure.copy(iso = isoAt(it, iso)))) }
+            LabelledSlider(
+                "Shutter", shutterLabel(exposure.shutterNs),
+                StopScale.toPosition(
+                    exposure.shutterNs.toDouble(), shutter.first.toDouble(), shutter.last.toDouble(),
+                ),
+            ) { model.change(manual.copy(exposure = exposure.copy(shutterNs = shutterAt(it, shutter)))) }
+        }
+    }
+    // Each lens has its own closest distance.
+    limits.closestFocus?.let { widest -> model.lens?.closestFocus?.takeIf { it > 0f } ?: widest }?.let { closest ->
+        Choices("Focus") {
+            Choice("Auto", manual.focus == null) { model.change(manual.copy(focus = null)) }
+            Choice("Manual", manual.focus != null) {
+                if (manual.focus == null) model.change(manual.copy(focus = 0f))
+            }
+        }
+        manual.focus?.let { focus ->
+            LabelledSlider("Distance", if (focus < 0.05f) "Far" else "%.2f m".format(1 / focus), focus, 0f..closest) {
+                model.change(manual.copy(focus = it))
+            }
+        }
+    }
+    if (limits.whiteBalances.isNotEmpty()) {
+        Choices("White") {
+            Choice("Auto", manual.whiteBalance == null) { model.change(manual.copy(whiteBalance = null)) }
+            for ((value, name) in WHITE_BALANCES) {
+                if (value in limits.whiteBalances) {
+                    Choice(name, manual.whiteBalance == value) { model.change(manual.copy(whiteBalance = value)) }
                 }
             }
         }
     }
 }
+
+/** Grows with the text size, so that no label is broken in the middle of a word. */
+@Composable
+private fun labelWidth() = 84.dp * LocalDensity.current.fontScale
 
 @Composable
 private fun Choices(label: String, content: @Composable () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        Modifier.fillMaxWidth().scrollSideways(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, Modifier.width(80.dp), color = Color.White, style = MaterialTheme.typography.labelLarge)
+        Text(label, Modifier.width(labelWidth()), color = Color.White, style = MaterialTheme.typography.labelLarge)
         content()
     }
-}
-
-@Composable
-private fun Choice(label: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
-    FilterChip(selected, onClick, { Text(label) }, enabled = enabled)
 }
 
 @Composable
@@ -169,11 +206,11 @@ private fun LabelledSlider(
     onChange: (Float) -> Unit,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.width(80.dp), color = Color.White, style = MaterialTheme.typography.labelLarge)
-        Slider(position, onChange, Modifier.weight(1f), valueRange = range)
+        Text(label, Modifier.width(labelWidth()), color = Color.White, style = MaterialTheme.typography.labelLarge)
+        SlimSlider(label, position, onChange, Modifier.weight(1f), range, origin = if (range.start < 0) 0f else range.start)
         Text(
-            value, Modifier.width(84.dp).padding(start = 8.dp),
-            color = Color.White, maxLines = 1, style = MaterialTheme.typography.labelMedium,
+            value, Modifier.width(72.dp * LocalDensity.current.fontScale).padding(start = 8.dp),
+            color = Color.White, maxLines = 1, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.End,
         )
     }
 }

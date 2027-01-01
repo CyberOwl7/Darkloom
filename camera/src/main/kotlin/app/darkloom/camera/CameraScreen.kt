@@ -17,27 +17,48 @@ import androidx.activity.result.contract.ActivityResultContracts.RequestPermissi
 import androidx.camera.compose.CameraXViewfinder
 import androidx.camera.core.ImageCapture
 import androidx.camera.viewfinder.core.ImplementationMode
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,17 +72,28 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.toRect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -71,13 +103,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import app.darkloom.design.EmptyState
+import app.darkloom.design.PillSwitch
+import app.darkloom.design.RecordRed
+import app.darkloom.design.RoundButton
+import app.darkloom.design.Shade
+import app.darkloom.design.pressable
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.abs
-import kotlin.math.roundToInt
-
-private val SHADE = Color.Black.copy(alpha = 0.45f)
 
 @Composable
 fun CameraScreen(model: CameraModel, onOpenGallery: () -> Unit) {
@@ -105,12 +141,11 @@ private fun AskForCamera(onAnswer: (Boolean) -> Unit, onOpenGallery: () -> Unit)
         refused = !it && activity?.shouldShowRequestPermissionRationale(Manifest.permission.CAMERA) == false
         onAnswer(it)
     }
-    Column(
-        Modifier.fillMaxSize().safeDrawingPadding().padding(32.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
+    EmptyState(
+        R.drawable.camera_camera,
+        "Darkloom needs the camera to take photos and videos.",
+        Modifier.fillMaxSize().safeDrawingPadding(),
     ) {
-        Text("Darkloom needs the camera to take photos and videos.", textAlign = TextAlign.Center, color = Color.White)
         Button(
             onClick = {
                 if (refused && activity != null) {
@@ -148,8 +183,10 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
             model.message = null
         }
     }
-    // A countdown or an early press must not go off after the user has left the app.
     LifecycleResumeEffect(model) {
+        // The last photo may have been deleted in another app.
+        scope.launch { model.loadLastCapture() }
+        // A countdown or an early press must not go off after the user has left the app.
         onPauseOrDispose {
             countdownJob?.cancel()
             countdown = 0
@@ -172,17 +209,28 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
         else -> askForVideo.launch(forVideo.toTypedArray())
     }
 
-    Viewfinder(model, showGrid)
+    PlacedViewfinder(model, showGrid)
 
     Column(Modifier.fillMaxSize().safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            FlashButton(model)
-            if (recording) RecordingTime(model)
-            RoundButton(R.drawable.camera_tune, "Camera controls") { showPanel = !showPanel }
+        // The video picture is narrower, and its buttons lie on it.
+        val side = if (model.mode == CameraMode.PHOTO) 8.dp else 28.dp
+        Box(Modifier.fillMaxWidth().height(TOP_BAR).padding(horizontal = side)) {
+            FlashButton(model, Modifier.align(Alignment.CenterStart))
+            if (recording) {
+                RecordingTime(model, Modifier.align(Alignment.Center))
+            } else if (model.mode == CameraMode.PHOTO) {
+                PillSwitch(
+                    PhotoStyle.entries.map { if (it == PhotoStyle.NATURAL) "Natural" else "Enhanced" },
+                    selected = model.usedStyle.ordinal,
+                    modifier = Modifier.align(Alignment.Center),
+                    enabled = model.canPickStyle && countdown == 0 && !model.takingPhoto,
+                    onSelect = { model.pickStyle(PhotoStyle.entries[it]) },
+                )
+            }
+            RoundButton(
+                R.drawable.camera_tune, "Camera controls", Modifier.align(Alignment.CenterEnd),
+                colour = Shade, tint = if (showPanel) MaterialTheme.colorScheme.primary else Color.White,
+            ) { showPanel = !showPanel }
         }
         (model.problem ?: when {
             model.canMove -> "Saving the photo"
@@ -198,7 +246,11 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
                 ) { Text("$countdown", fontSize = 96.sp, color = Color.White) }
             }
         }
-        if (showPanel) {
+        AnimatedVisibility(
+            showPanel,
+            enter = fadeIn() + slideInVertically { it / 4 },
+            exit = fadeOut() + slideOutVertically { it / 4 },
+        ) {
             ControlPanel(
                 model, timer, { timer = it }, showGrid, { showGrid = it }, enabled = !recording,
             )
@@ -207,38 +259,8 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
             SceneChip(scene, model.isAutomatic(scene), enabled = !model.takingPhoto) { model.setAutomatic(scene, it) }
         }
         ZoomButtons(model)
-        if (model.mode == CameraMode.PHOTO) {
-            Row(
-                Modifier.background(SHADE, RoundedCornerShape(12.dp)).padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                for (style in PhotoStyle.entries) {
-                    FilterChip(
-                        selected = model.usedStyle == style,
-                        enabled = model.canPickStyle && countdown == 0 && !model.takingPhoto,
-                        onClick = { model.pickStyle(style) },
-                        label = { Text(if (style == PhotoStyle.NATURAL) "Natural" else "Enhanced") },
-                    )
-                }
-            }
-        }
-        if (!recording) {
-            Row(
-                Modifier.background(SHADE, RoundedCornerShape(12.dp)).padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                for (mode in CameraMode.entries) {
-                    FilterChip(
-                        selected = model.mode == mode,
-                        enabled = countdown == 0 && !model.takingPhoto,
-                        onClick = { model.switchMode(mode) },
-                        label = { Text(if (mode == CameraMode.PHOTO) "Photo" else "Video") },
-                    )
-                }
-            }
-        }
         Row(
-            Modifier.fillMaxWidth().padding(vertical = 16.dp),
+            Modifier.fillMaxWidth().padding(vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -247,6 +269,7 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
                 RoundButton(
                     if (paused) R.drawable.camera_resume else R.drawable.camera_pause,
                     if (paused) "Resume recording" else "Pause recording",
+                    Modifier.size(SIDE_BUTTON), colour = Shade,
                     onClick = model::togglePause,
                 )
             } else {
@@ -272,18 +295,71 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
                 }
             }
             if (model.features.canSwitch && !recording) {
-                RoundButton(R.drawable.camera_switch, "Switch camera", enabled = countdown == 0) {
+                RoundButton(
+                    R.drawable.camera_switch, "Switch camera", Modifier.size(SIDE_BUTTON),
+                    enabled = countdown == 0, colour = Shade,
+                ) {
                     model.switchLens()
                 }
             } else {
-                Box(Modifier.size(56.dp))
+                Box(Modifier.size(SIDE_BUTTON))
+            }
+        }
+        // Keeps its place while recording, so that the shutter button does not move.
+        Box(Modifier.padding(bottom = 8.dp).height(48.dp)) {
+            if (!recording) {
+                PillSwitch(
+                    CameraMode.entries.map { if (it == CameraMode.PHOTO) "Photo" else "Video" },
+                    selected = model.mode.ordinal,
+                    enabled = countdown == 0 && !model.takingPhoto,
+                    onSelect = { model.switchMode(CameraMode.entries[it]) },
+                )
             }
         }
     }
 }
 
+private val TOP_BAR = 64.dp
+/** The shutter button and the Photo / Video switch. */
+private val BOTTOM_CONTROLS = 164.dp
+private val SIDE_BUTTON = 56.dp
+private val CORNER = 24.dp
+
+/** On a tall screen the picture is at the top, and the black space under it is left for the controls. */
 @Composable
-internal fun Viewfinder(model: CameraModel, showGrid: Boolean) {
+private fun PlacedViewfinder(model: CameraModel, showGrid: Boolean) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val photo = model.mode == CameraMode.PHOTO
+        val place = when {
+            maxHeight < maxWidth * (if (photo) 1.7f else 2f) -> Modifier.fillMaxSize()
+            photo ->
+                Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                    .padding(top = TOP_BAR).aspectRatio(3 / 4f).roundCorners()
+            // A little narrower than the screen, so that the picture ends above the shutter button.
+            else ->
+                Modifier.align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical))
+                    .padding(bottom = BOTTOM_CONTROLS).aspectRatio(9 / 16f, matchHeightConstraintsFirst = true).roundCorners()
+        }
+        Viewfinder(model, showGrid, place)
+    }
+}
+
+/** Covers the corners instead of clipping, because Android draws the camera's picture in a layer of its own. */
+private fun Modifier.roundCorners() = drawWithCache {
+    val corners = Path().apply {
+        fillType = PathFillType.EvenOdd
+        addRect(size.toRect())
+        addRoundRect(RoundRect(size.toRect(), CornerRadius(CORNER.toPx())))
+    }
+    onDrawWithContent {
+        drawContent()
+        drawPath(corners, Color.Black)
+    }
+}
+
+@Composable
+internal fun Viewfinder(model: CameraModel, showGrid: Boolean, modifier: Modifier = Modifier.fillMaxSize()) {
     var tap by remember { mutableStateOf<Offset?>(null) }
     LaunchedEffect(tap) {
         if (tap != null) {
@@ -291,15 +367,22 @@ internal fun Viewfinder(model: CameraModel, showGrid: Boolean) {
             tap = null
         }
     }
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    val blink = remember { Animatable(0f) }
+    LaunchedEffect(model.takingPhoto) {
+        if (model.takingPhoto) {
+            blink.snapTo(0.7f)
+            blink.animateTo(0f, tween(220))
+        }
+    }
+    Box(modifier, contentAlignment = Alignment.Center) {
         val request = model.surface ?: return@Box
         val live = model.live
         if (live == null) {
             CameraXViewfinder(
                 surfaceRequest = request,
                 modifier = Modifier.fillMaxSize().pinchToZoom(model),
-                // The embedded kind keeps its surface while the app is hidden. The other kind loses it, and getting a new
-                // one restarts the camera, which would leave a gap in the recording.
+                // The embedded kind keeps its surface while the app is hidden, so a recording goes on undisturbed. The other
+                // kind may lose it, and setting up the camera for a new one could leave a gap.
                 implementationMode = if (model.mode == CameraMode.VIDEO) ImplementationMode.EMBEDDED else ImplementationMode.EXTERNAL,
                 alignment = Alignment.Center,
                 contentScale = ContentScale.Fit,
@@ -312,15 +395,31 @@ internal fun Viewfinder(model: CameraModel, showGrid: Boolean) {
             LiveViewfinder(model, live, onTapToFocus = { tap = it })
         }
         if (showGrid) Thirds(model.mode)
-        tap?.let {
-            Box(
-                Modifier.align(Alignment.TopStart)
-                    .offset { IntOffset(it.x.roundToInt() - 32.dp.roundToPx(), it.y.roundToInt() - 32.dp.roundToPx()) }
-                    .size(64.dp)
-                    .border(1.5.dp, Color.White, CircleShape),
-            )
-        }
+        tap?.let { FocusRing(it) }
+        Canvas(Modifier.fillMaxSize()) { if (blink.value > 0) drawRect(Color.Black, alpha = blink.value) }
     }
+}
+
+@Composable
+private fun BoxScope.FocusRing(at: Offset) {
+    val accent = MaterialTheme.colorScheme.primary
+    val scale = remember(at) { Animatable(1.5f) }
+    LaunchedEffect(at) { scale.animateTo(1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium)) }
+    Box(
+        Modifier.align(AbsoluteAlignment.TopLeft)
+            .absoluteOffset { IntOffset(at.x.roundToInt() - 32.dp.roundToPx(), at.y.roundToInt() - 32.dp.roundToPx()) }
+            .size(64.dp)
+            .graphicsLayer {
+                scaleX = scale.value
+                scaleY = scale.value
+            }
+            .drawBehind {
+                // The dark edges keep the bright ring visible on any colour.
+                val radius = size.minDimension / 2 - 2.dp.toPx()
+                drawCircle(Color.Black.copy(alpha = 0.5f), radius, style = Stroke(4.dp.toPx()))
+                drawCircle(accent, radius, style = Stroke(2.dp.toPx()))
+            },
+    )
 }
 
 /** Rule-of-thirds lines over the picture itself, not over the black bars beside it. */
@@ -336,43 +435,42 @@ private fun Thirds(mode: CameraMode) {
         for (i in 1..2) {
             val x = left + width * i / 3
             val y = top + height * i / 3
-            drawLine(Color.White.copy(alpha = 0.5f), Offset(x, top), Offset(x, top + height), 1.dp.toPx())
-            drawLine(Color.White.copy(alpha = 0.5f), Offset(left, y), Offset(left + width, y), 1.dp.toPx())
-        }
-    }
-}
-
-@Composable
-private fun FlashButton(model: CameraModel) {
-    when {
-        !model.features.hasFlash -> Box(Modifier.size(56.dp))
-        model.mode == CameraMode.VIDEO -> RoundButton(
-            if (model.torch) R.drawable.camera_flash_on else R.drawable.camera_flash_off,
-            if (model.torch) "Turn light off" else "Turn light on",
-            onClick = model::toggleTorch,
-        )
-        // Flash is part of automatic exposure, so it is off while exposure is manual.
-        model.manual.exposure != null -> Box(Modifier.size(56.dp))
-        else -> {
-            val (icon, name) = when (model.flash) {
-                ImageCapture.FLASH_MODE_ON -> R.drawable.camera_flash_on to "Flash on"
-                ImageCapture.FLASH_MODE_OFF -> R.drawable.camera_flash_off to "Flash off"
-                else -> R.drawable.camera_flash_auto to "Flash automatic"
+            // The dark edges keep the lines visible in front of white.
+            for ((colour, thick) in listOf(Color.Black.copy(alpha = 0.3f) to 3.dp, Color.White.copy(alpha = 0.8f) to 1.dp)) {
+                drawLine(colour, Offset(x, top), Offset(x, top + height), thick.toPx())
+                drawLine(colour, Offset(left, y), Offset(left + width, y), thick.toPx())
             }
-            RoundButton(icon, name, onClick = model::nextFlash)
         }
     }
 }
 
 @Composable
-private fun RecordingTime(model: CameraModel) {
+private fun FlashButton(model: CameraModel, modifier: Modifier) {
+    // Flash is part of automatic exposure, so it is off while exposure is manual.
+    if (!model.features.hasFlash || (model.mode == CameraMode.PHOTO && model.manual.exposure != null)) return
+    val (icon, name) = when {
+        model.mode == CameraMode.VIDEO ->
+            if (model.torch) R.drawable.camera_flash_on to "Turn light off" else R.drawable.camera_flash_off to "Turn light on"
+        model.flash == ImageCapture.FLASH_MODE_ON -> R.drawable.camera_flash_on to "Flash on"
+        model.flash == ImageCapture.FLASH_MODE_OFF -> R.drawable.camera_flash_off to "Flash off"
+        else -> R.drawable.camera_flash_auto to "Flash automatic"
+    }
+    val lit = icon == R.drawable.camera_flash_on
+    RoundButton(
+        icon, name, modifier, colour = Shade, tint = if (lit) MaterialTheme.colorScheme.primary else Color.White,
+        onClick = if (model.mode == CameraMode.VIDEO) model::toggleTorch else model::nextFlash,
+    )
+}
+
+@Composable
+private fun RecordingTime(model: CameraModel, modifier: Modifier) {
     val silent = !model.isAllowed(Manifest.permission.RECORD_AUDIO)
     val paused = model.recordingState == RecordingState.PAUSED
     Text(
         durationLabel(model.recordedNs) + (if (paused) " paused" else "") + (if (silent) ", no sound" else ""),
-        Modifier.background(if (paused) SHADE else Color(0xFFB3261E), RoundedCornerShape(8.dp))
-            .padding(horizontal = 12.dp, vertical = 4.dp),
+        modifier.background(if (paused) Shade else RecordRed, CircleShape).padding(horizontal = 16.dp, vertical = 8.dp),
         color = Color.White,
+        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
     )
 }
 
@@ -390,16 +488,29 @@ internal val SceneMode.label get() = if (this == SceneMode.NIGHT) "Night" else "
 private fun ZoomButtons(model: CameraModel) {
     val steps = model.zoomSteps.ifEmpty { return }
     val zoom = model.shownZoom
+    // A camera with one lens has nothing to choose, but a pinch should still show how far it went.
+    if (steps.size == 1 && abs(zoom - steps.first()) < 0.05f) return
     val active = steps.lastOrNull { it <= zoom + 0.01f } ?: steps.first()
-    Row(
-        Modifier.padding(4.dp).background(SHADE, CircleShape),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
+    val haptics = LocalHapticFeedback.current
+    Row(Modifier.padding(4.dp).background(Shade, CircleShape)) {
         for (step in steps) {
-            TextButton(onClick = { model.zoomTo(step) }) {
+            val isActive = step == active
+            Box(
+                Modifier.clip(CircleShape)
+                    .selectable(isActive, role = Role.RadioButton) {
+                        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        model.zoomTo(step)
+                    }
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp).padding(5.dp)
+                    .background(if (isActive) Color.Black.copy(alpha = 0.6f) else Color.Transparent, CircleShape)
+                    .padding(horizontal = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
                 Text(
-                    zoomLabel(if (step == active) zoom else step),
-                    color = if (step == active) MaterialTheme.colorScheme.primary else Color.White,
+                    zoomLabel(if (isActive) zoom else step),
+                    color = if (isActive) MaterialTheme.colorScheme.primary else Color.White,
+                    maxLines = 1,
+                    style = MaterialTheme.typography.labelMedium,
                 )
             }
         }
@@ -410,12 +521,14 @@ private fun ZoomButtons(model: CameraModel) {
 private fun GalleryButton(model: CameraModel, enabled: Boolean, onClick: () -> Unit) {
     val picture = model.lastCapture
     if (picture == null) {
-        RoundButton(R.drawable.camera_gallery, "Open gallery", enabled, onClick)
+        RoundButton(R.drawable.camera_gallery, "Open gallery", Modifier.size(SIDE_BUTTON), enabled, Shade, onClick = onClick)
     } else {
         Image(
             remember(picture) { picture.asImageBitmap() },
             "Open gallery",
-            Modifier.size(56.dp).clip(CircleShape).clickable(enabled, role = Role.Button, onClick = onClick),
+            Modifier.size(SIDE_BUTTON).clip(RoundedCornerShape(16.dp))
+                .border(2.dp, Color.White.copy(alpha = 0.8f), RoundedCornerShape(16.dp))
+                .clickable(enabled, role = Role.Button, onClick = onClick),
             contentScale = ContentScale.Crop,
         )
     }
@@ -428,39 +541,44 @@ private fun Shutter(model: CameraModel, recording: Boolean, onClick: () -> Unit)
         model.mode == CameraMode.VIDEO -> "Start recording"
         else -> "Take photo"
     }
+    val haptics = LocalHapticFeedback.current
+    val interactions = remember { MutableInteractionSource() }
+    val colour by animateColorAsState(
+        when {
+            model.takingPhoto || model.shutterWaiting -> Color.Gray
+            model.mode == CameraMode.VIDEO -> RecordRed
+            else -> Color.White
+        },
+        label = "shutter",
+    )
+    // The round button becomes a small square while recording.
+    val size by animateDpAsState(if (recording) 32.dp else 66.dp, label = "size")
+    val corner by animateDpAsState(if (recording) 8.dp else 33.dp, label = "corner")
     Box(
-        Modifier.size(80.dp)
+        Modifier.size(84.dp)
             .border(4.dp, Color.White, CircleShape)
             .clip(CircleShape)
-            .clickable(enabled = !model.takingPhoto && !model.shutterWaiting, role = Role.Button, onClick = onClick)
+            .clickable(
+                interactions, null, enabled = !model.takingPhoto && !model.shutterWaiting, role = Role.Button,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                    onClick()
+                },
+            )
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
-    ) {
-        val colour = when {
-            model.takingPhoto || model.shutterWaiting -> Color.Gray
-            model.mode == CameraMode.VIDEO -> Color(0xFFE53935)
-            else -> Color.White
-        }
-        Box(
-            Modifier.size(if (recording) 32.dp else 62.dp)
-                .background(colour, if (recording) RoundedCornerShape(6.dp) else CircleShape),
-        )
-    }
-}
-
-@Composable
-internal fun RoundButton(icon: Int, label: String, enabled: Boolean = true, onClick: () -> Unit) {
-    IconButton(onClick, Modifier.size(56.dp).padding(4.dp).background(SHADE, CircleShape), enabled) {
-        Icon(painterResource(icon), label, tint = if (enabled) Color.White else Color.Gray)
-    }
+    ) { Box(Modifier.pressable(interactions).size(size).background(colour, RoundedCornerShape(corner))) }
 }
 
 @Composable
 private fun Notice(text: String) {
     Text(
         text,
-        Modifier.padding(8.dp).background(SHADE, RoundedCornerShape(8.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
+        Modifier.padding(8.dp).background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         color = Color.White,
+        textAlign = TextAlign.Center,
+        style = MaterialTheme.typography.bodyMedium,
     )
 }
 

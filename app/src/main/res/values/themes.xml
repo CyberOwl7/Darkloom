@@ -1,0 +1,7 @@
+<resources>
+    <!-- What Android shows before the first screen is drawn. Compose draws everything after that. -->
+    <style name="Theme.Darkloom" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowSplashScreenBackground">@android:color/black</item>
+    </style>
+</resources>

@@ -10,7 +10,9 @@ import androidx.room3.Room
 import androidx.sqlite.driver.AndroidSQLiteDriver
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -64,7 +66,8 @@ class SearchTest {
             index.turnOn()
             index.update()
             assertTrue(id in index.find("lighthouse"))
-            assertEquals(index.state.value.total, index.state.value.read)
+            // Turning it on also starts the background job, which may be reading the photo again just now.
+            withTimeout(30_000) { index.state.first { it.total > 0 && it.read == it.total } }
             resolver.delete(uri, null, null)
             deleted = true
             index.update()
