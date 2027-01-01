@@ -174,6 +174,18 @@ def main():
     shot("25-large-text-viewer", lambda: tap("Photo, .*", which=1))
     shot("26-large-text-editor", lambda: start("editor"), lambda: tap("Light"))
     adb("shell", "settings", "put", "system", "font_scale", "1.0")
+    shot("27-camera-grid-and-countdown", start, lambda: tap("Camera controls"), lambda: tap("On"), lambda: tap("10 s"),
+         lambda: tap("Camera controls"), lambda: tap("Take photo"))
+    shot("28-countdown-stopped", lambda: tap("Take photo"))
+    shot("29-viewer-bars-hidden", lambda: start("gallery"), lambda: tap("Photo, .*", which=1),
+         lambda: adb("shell", "input", "tap", "500", "1000"), lambda: time.sleep(1))
+    adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
+    adb("shell", "settings", "put", "system", "user_rotation", "1")
+    shot("30-sideways-photos", lambda: start("gallery"))
+    shot("31-sideways-viewer", lambda: tap("Photo, .*", which=1))
+    shot("32-sideways-editor", lambda: start("editor"), lambda: tap("Light"))
+    shot("33-sideways-curves", lambda: tap("Curves"))
+    adb("shell", "settings", "put", "system", "user_rotation", "0")
     print(f"Saved in {folder}")
     if missing:
         sys.exit("Not reached:\n" + "\n".join(missing))
