@@ -1,36 +1,43 @@
 package app.darkloom.gallery
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.flow.Flow
+import app.darkloom.design.EmptyState
+import app.darkloom.design.RoundButton
 import java.text.Normalizer
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.TextStyle
 import java.util.Locale
+import kotlinx.coroutines.flow.Flow
 
 /** Finds photos by what is in them. The app supplies it, so the gallery does not know how it works. */
 interface PhotoSearch {
@@ -97,31 +104,47 @@ internal fun SearchBar(query: String, onQuery: (String) -> Unit, onClose: () -> 
     val focusManager = LocalFocusManager.current
     // Coming back from a photo keeps the results in view instead of opening the keyboard over them.
     LaunchedEffect(Unit) { if (query.isEmpty()) focus.requestFocus() }
-    Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        BarButton(R.drawable.gallery_back, "Close search", onClick = onClose)
-        TextField(
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RoundButton(R.drawable.gallery_back, "Close search", onClick = onClose)
+        BasicTextField(
             query, onQuery,
-            Modifier.weight(1f).focusRequester(focus),
-            placeholder = { Text("Beach, receipt, May 2026") },
+            Modifier.weight(1f).focusRequester(focus).semantics { contentDescription = "Search" },
             singleLine = true,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = Color.Transparent,
-                unfocusedContainerColor = Color.Transparent,
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent,
-            ),
+            decorationBox = { field ->
+                Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) {
+                        Text("Beach, receipt, May 2026", color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    }
+                    field()
+                }
+            },
         )
-        if (query.isNotEmpty()) BarButton(R.drawable.gallery_close, "Clear") { onQuery("") }
+        if (query.isNotEmpty()) RoundButton(R.drawable.gallery_close, "Clear") { onQuery("") }
     }
 }
 
 /** Offers to look inside photos, or says how far that has come. */
 @Composable
-internal fun SearchStatus(state: PhotoSearch.State, onTurnOn: () -> Unit, onTurnOff: () -> Unit) {
+internal fun SearchStatus(state: PhotoSearch.State, explain: Boolean, onTurnOn: () -> Unit, onTurnOff: () -> Unit) {
+    if (!state.isOn && !explain) {
+        // The results need the room.
+        TextButton(onTurnOn, Modifier.padding(horizontal = 12.dp)) { Text("Look inside my photos too") }
+        return
+    }
     if (!state.isOn) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+            Modifier.padding(12.dp).fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.shapes.large).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Text(
                 "Dates, folders, \"video\" and \"favourite\" work now. To also find things and writing inside " +
                     "photos, Darkloom has to look at each one. It does this on your phone and sends nothing anywhere.",
@@ -148,10 +171,10 @@ internal fun SearchStatus(state: PhotoSearch.State, onTurnOn: () -> Unit, onTurn
 }
 
 @Composable
-internal fun NothingFound(query: String) {
-    Text(
+internal fun NothingFound(query: String, modifier: Modifier) {
+    EmptyState(
+        R.drawable.gallery_search,
         if (searchWords(query).isEmpty()) "Type what you are looking for" else "Nothing found for \"${query.trim()}\"",
-        Modifier.padding(32.dp),
-        textAlign = TextAlign.Center,
+        modifier,
     )
 }

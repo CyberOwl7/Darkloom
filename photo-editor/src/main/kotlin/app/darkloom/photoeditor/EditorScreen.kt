@@ -14,27 +14,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AlertDialogDefaults
-import androidx.compose.material3.BasicAlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryScrollableTabRow
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -52,25 +43,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.LifecycleStartEffect
+import app.darkloom.design.RoundButton
+import app.darkloom.design.TextDialog
+import app.darkloom.design.ToolButton
 import kotlinx.coroutines.launch
 
-private enum class Tool(val title: String) {
-    FILTERS("Filters"), LIGHT("Light"), COLOUR("Colour"), CURVES("Curves"), CROP("Crop"), MARKUP("Markup")
+private enum class Tool(val title: String, val icon: Int) {
+    FILTERS("Filters", R.drawable.photo_filters), LIGHT("Light", R.drawable.photo_light),
+    COLOUR("Colour", R.drawable.photo_colour), CURVES("Curves", R.drawable.photo_curves),
+    CROP("Crop", R.drawable.photo_crop), MARKUP("Markup", R.drawable.photo_markup),
 }
 
 /** Edits one photo. The original is never changed: saving makes a copy, which can be opened and adjusted again. */
 @Composable
-fun PhotoEditorScreen(photo: Uri, onClose: () -> Unit) {
+fun PhotoEditorScreen(photo: Uri, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val model = remember(photo) { EditorModel(context.applicationContext, photo) }
@@ -89,9 +79,10 @@ fun PhotoEditorScreen(photo: Uri, onClose: () -> Unit) {
     BackHandler { if (!model.isSaving) leave() }
     val save = { updateCopy: Boolean ->
         scope.launch {
-            if (model.save(updateCopy)) {
-                Toast.makeText(context, if (updateCopy) "Copy updated" else "Saved a copy", Toast.LENGTH_SHORT).show()
-                onClose()
+            model.save(updateCopy)?.let {
+                val news = if (updateCopy) "Copy updated" else "Saved as a copy. The original is unchanged."
+                Toast.makeText(context, news, Toast.LENGTH_SHORT).show()
+                onSaved(it)
             }
         }
         Unit
@@ -105,6 +96,7 @@ fun PhotoEditorScreen(photo: Uri, onClose: () -> Unit) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             TopBar(model, leave, save)
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val wide = maxWidth > maxHeight
                 val picture = @Composable { modifier: Modifier ->
                     Box(modifier.padding(8.dp), contentAlignment = Alignment.Center) {
                         when {
@@ -116,12 +108,14 @@ fun PhotoEditorScreen(photo: Uri, onClose: () -> Unit) {
                     }
                 }
                 val controls = @Composable { modifier: Modifier ->
-                    Column(modifier.background(MaterialTheme.colorScheme.surface)) {
-                        PrimaryScrollableTabRow(selectedTabIndex = tool.ordinal, edgePadding = 0.dp) {
-                            for (t in Tool.entries) Tab(tool == t, { tool = t }, text = { Text(t.title) })
-                        }
+                    Column(modifier) {
                         if (model.original != null) {
-                            Box(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            Box(
+                                // Tools share one height, so that the photo stays still when the tool changes.
+                                Modifier.weight(1f, fill = wide).heightIn(min = PANEL).fillMaxWidth()
+                                    .verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
                                 when (tool) {
                                     Tool.FILTERS -> FilterPanel(model)
                                     Tool.LIGHT -> LightPanel(model)
@@ -132,9 +126,14 @@ fun PhotoEditorScreen(photo: Uri, onClose: () -> Unit) {
                                 }
                             }
                         }
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).selectableGroup()) {
+                            for (t in Tool.entries) {
+                                ToolButton(t.icon, t.title, Modifier.weight(1f), isOn = tool == t) { tool = t }
+                            }
+                        }
                     }
                 }
-                if (maxWidth > maxHeight) {
+                if (wide) {
                     Row(Modifier.fillMaxSize()) {
                         picture(Modifier.weight(1f).fillMaxHeight())
                         controls(Modifier.width(360.dp).fillMaxHeight())
@@ -166,20 +165,20 @@ fun PhotoEditorScreen(photo: Uri, onClose: () -> Unit) {
     }
 }
 
+/** Enough for four sliders. */
+private val PANEL = 208.dp
+
 @Composable
 private fun TopBar(model: EditorModel, onClose: () -> Unit, onSave: (updateCopy: Boolean) -> Unit) {
     var choosing by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClose) { Icon(painterResource(R.drawable.photo_close), "Close") }
+        RoundButton(R.drawable.photo_close, "Close", onClick = onClose)
         Spacer(Modifier.weight(1f))
-        IconButton(model.history::undo, enabled = model.history.canUndo) {
-            Icon(painterResource(R.drawable.photo_undo), "Undo")
-        }
-        IconButton(model.history::redo, enabled = model.history.canRedo) {
-            Icon(painterResource(R.drawable.photo_redo), "Redo")
-        }
-        Box {
-            TextButton(
+        RoundButton(R.drawable.photo_undo, "Undo", enabled = model.history.canUndo, onClick = model.history::undo)
+        RoundButton(R.drawable.photo_redo, "Redo", enabled = model.history.canRedo, onClick = model.history::redo)
+        Spacer(Modifier.width(8.dp))
+        Box(Modifier.padding(end = 8.dp)) {
+            Button(
                 onClick = { if (model.canUpdateCopy) choosing = true else onSave(false) },
                 enabled = model.hasChanges && !model.isSaving,
             ) { Text("Save") }
@@ -298,62 +297,6 @@ internal fun ConfirmDialog(title: String, text: String, action: String, onDismis
         },
         dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
     )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun TextDialog(
-    title: String,
-    label: String,
-    start: String,
-    action: String,
-    singleLine: Boolean,
-    onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit,
-) {
-    // Typing continues at the end of words that are already there.
-    var field by rememberSaveable(stateSaver = TextFieldValue.Saver) {
-        mutableStateOf(TextFieldValue(start, TextRange(start.length)))
-    }
-    // On a phone held sideways, the keyboard leaves room for only one row.
-    val isShort = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } < 600.dp
-    val confirm = {
-        if (field.text.isNotBlank()) {
-            onDismiss()
-            onConfirm(field.text.trim())
-        }
-    }
-    val input = @Composable { modifier: Modifier ->
-        OutlinedTextField(
-            field, { field = it }, modifier,
-            label = { Text(if (isShort) title else label) },
-            keyboardOptions = KeyboardOptions(imeAction = if (singleLine) ImeAction.Done else ImeAction.Default),
-            keyboardActions = KeyboardActions(onDone = { confirm() }),
-            singleLine = singleLine,
-            maxLines = if (singleLine || isShort) 1 else Int.MAX_VALUE,
-        )
-    }
-    val cancelButton = @Composable { TextButton(onDismiss) { Text("Cancel") } }
-    val confirmButton = @Composable { TextButton(confirm, enabled = field.text.isNotBlank()) { Text(action) } }
-    if (isShort) {
-        BasicAlertDialog(onDismiss) {
-            Surface(shape = AlertDialogDefaults.shape, color = AlertDialogDefaults.containerColor) {
-                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    input(Modifier.weight(1f))
-                    cancelButton()
-                    confirmButton()
-                }
-            }
-        }
-    } else {
-        AlertDialog(
-            onDismissRequest = onDismiss,
-            title = { Text(title) },
-            text = { input(Modifier) },
-            confirmButton = confirmButton,
-            dismissButton = cancelButton,
-        )
-    }
 }
 
 /** Lets an Ultra HDR photo use the screen's extra brightness, as it will after saving. */

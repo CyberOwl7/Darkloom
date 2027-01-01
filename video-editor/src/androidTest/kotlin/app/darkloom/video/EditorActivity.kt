@@ -5,9 +5,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.darkColorScheme
+import app.darkloom.design.DarkloomTheme
 import java.io.File
 
 /**
@@ -34,7 +33,7 @@ class EditorActivity : ComponentActivity() {
             files.save(video, edit.copy(music = music?.let(files::readMusic)))
         }
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            DarkloomTheme {
                 Surface { VideoEditorScreen(video, onClose = ::finish) }
             }
         }
