@@ -7,6 +7,7 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import android.provider.MediaStore
 import android.util.Size
+import app.darkloom.engine.RawPictures
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.label.ImageLabeling
@@ -27,10 +28,12 @@ internal class PhotoReader(private val resolver: ContentResolver) : Closeable {
 
     suspend fun read(photo: Photo): String {
         val uri = photo.uri
+        val isRaw = "dng" in photo.mimeType
         val small = resolver.loadThumbnail(uri, Size(SMALL, SMALL), null)
+            .let { if (isRaw) RawPictures.upright(resolver, uri, it) else it }
         val labels = labeler.process(InputImage.fromBitmap(small, 0)).await().map { it.text }
         // Opening a RAW file or a video at full size is slow, and Android's small picture is enough for large writing.
-        val large = if (photo.isVideo || "dng" in photo.mimeType) small else decode(uri)
+        val large = if (photo.isVideo || isRaw) small else decode(uri)
         val text = recognizer.process(InputImage.fromBitmap(large, 0)).await().text
         return (labels.joinToString(" ") + "\n" + text).take(MOST_CHARACTERS)
     }
