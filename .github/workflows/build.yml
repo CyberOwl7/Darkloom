@@ -56,6 +56,9 @@ jobs:
           arch: x86_64
           # Plain Android without Google Play services, because Darkloom must never need them.
           target: default
+          # The default emulator has a 320-pixel screen and no moving camera picture.
+          profile: pixel_7
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back virtualscene
           script: |
             python3 tools/no_google_test.py
             ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :search:connectedDebugAndroidTest

@@ -63,6 +63,7 @@ def wait_for(name, seconds=30, package=PACKAGE):
 def tap(name, **options):
     place = wait_for(name, **options)
     adb("shell", "input", "tap", *place)
+    print(f"Tapped '{name}' at {', '.join(place)}", flush=True)
     time.sleep(1)
     return place
 
