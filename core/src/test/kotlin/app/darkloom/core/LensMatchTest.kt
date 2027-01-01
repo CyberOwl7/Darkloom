@@ -192,6 +192,12 @@ class LensMatchTest {
         for (i in 0..30) match.see(same, i)
         match.lensChanged(at(31))
         assertEquals(1.1f / 1.02f, match.see(picture(zoom = 1.05f), 31).zoom, 0.01f)
+        // Too plain to tell the size. That must not hold up the zoom.
+        val other = LensMatch().apply { isNearChange = true; zoomSpeed = log2(1.03f) * 30 }
+        val wall = IntArray(same.size) { 0x808080 }
+        for (i in 0..30) other.see(wall, i)
+        other.lensChanged(at(31))
+        assertEquals(1.1f, other.see(wall, 31).zoom, 0.001f)
     }
 
     @Test fun aGainMultipliesLight() {
