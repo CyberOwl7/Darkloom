@@ -67,6 +67,14 @@ internal fun ControlPanel(
             Choice("Off", !grid) { onGrid(false) }
             Choice("On", grid) { onGrid(true) }
         }
+        if (model.sceneModes.isNotEmpty()) {
+            Choices("Automatic") {
+                for (scene in model.sceneModes) {
+                    val on = model.isAutomatic(scene)
+                    Choice(scene.label, on, enabled && !model.takingPhoto) { model.setAutomatic(scene, !on) }
+                }
+            }
+        }
         if (model.mode == CameraMode.PHOTO && features.hasRaw) {
             Choices("Save as") {
                 Choice("JPEG", !model.raw, enabled && !model.takingPhoto) { model.saveRaw(false) }

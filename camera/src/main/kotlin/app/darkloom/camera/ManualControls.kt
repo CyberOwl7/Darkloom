@@ -165,6 +165,8 @@ private fun sensor(id: String, camera: CameraCharacteristics): Sensor? {
         pixels = pixels.width.toLong() * pixels.height,
         closestFocus = camera.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f,
         isSteadied = steadying?.contains(CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON) == true,
+        measuresFocus = camera.get(CameraCharacteristics.LENS_INFO_FOCUS_DISTANCE_CALIBRATION) !=
+            CameraMetadata.LENS_INFO_FOCUS_DISTANCE_CALIBRATION_UNCALIBRATED,
     )
 }
 
@@ -178,6 +180,8 @@ internal data class FrameReport(
     val cameraId: String?,
     val exposure: ManualSettings.Exposure?,
     val zoom: Float?,
+    /** In dioptres (1 / metres). */
+    val focus: Float?,
     val result: TotalCaptureResult,
 )
 
@@ -219,6 +223,7 @@ internal class FrameWatcher(
                 cameraId = id,
                 exposure = exposure,
                 zoom = result.get(CaptureResult.CONTROL_ZOOM_RATIO),
+                focus = own.get(CaptureResult.LENS_FOCUS_DISTANCE),
                 result = result,
             ),
         )

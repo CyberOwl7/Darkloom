@@ -99,19 +99,17 @@ fun Bitmap.fillGainmap(place: RectF, cover: FloatArray, side: Int) {
 /** Works inwards from the edge of what is [covered], giving each pixel the average of its known neighbours. */
 internal fun fillFromEdges(pixels: IntArray, covered: BooleanArray, width: Int, height: Int) {
     val known = BooleanArray(pixels.size) { !covered[it] }
-    var left = covered.indices.filter { covered[it] }
-    while (left.isNotEmpty()) {
-        val found = left.mapNotNull { i ->
-            val near = neighbours(i, width, height).filter { known[it] }
-            if (near.isEmpty()) null else i to average(pixels, near)
-        }
-        if (found.isEmpty()) return
-        for ((i, value) in found) {
+    var next = covered.indices.filter { i -> covered[i] && neighbours(i, width, height).any { known[it] } }
+    while (next.isNotEmpty()) {
+        val found = next.map { i -> average(pixels, neighbours(i, width, height).filter { known[it] }) }
+        for ((i, value) in next.zip(found)) {
             pixels[i] = value
             known[i] = true
         }
-        left = left.filter { !known[it] }
+        // Only what touches these can be next. Looking through the whole area each time is slow for a large one.
+        next = next.flatMap { neighbours(it, width, height) }.filter { !known[it] }.distinct()
     }
+    if (known.none { it }) return
     // Evens out the streaks that meet in the middle.
     repeat(8) {
         val smoother = covered.indices.filter { covered[it] }.map { it to average(pixels, neighbours(it, width, height)) }

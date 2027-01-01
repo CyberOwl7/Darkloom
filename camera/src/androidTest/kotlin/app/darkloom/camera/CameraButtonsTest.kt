@@ -1,6 +1,7 @@
 package app.darkloom.camera
 
 import android.content.Intent
+import android.graphics.Rect
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
@@ -160,7 +161,8 @@ class CameraButtonsTest {
 
     private fun openControls() {
         waitFor("There is no button for the controls") { find("Camera controls") != null }
-        find("Camera controls")!!.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        val button = Rect().also { find("Camera controls")!!.getBoundsInScreen(it) }
+        shell("input tap ${button.centerX()} ${button.centerY()}")
         waitFor("The controls did not open") { find(IN_CONTROLS) != null }
     }
 

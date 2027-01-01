@@ -95,7 +95,9 @@ internal class ObjectRemover(private val eraser: Eraser) {
         val part = Surroundings.of(removal, photo.width, photo.height) ?: return Patch(removal, RectF(), null, FloatArray(0))
         val square = Bitmap.createBitmap(photo, part.left, part.top, part.width, part.height).shrink(SIDE, SIDE)
         val cover = cover(removal, part, photo.width, photo.height)
-        val picture = eraser.fill(square.pixels(), BooleanArray(cover.size) { cover[it] >= 0.5f })
+        val hole = BooleanArray(cover.size) { cover[it] >= 0.5f }
+        val pixels = square.pixels()
+        val picture = level(pixels, eraser.fill(pixels, hole), hole, SIDE)
         val soft = soften(cover)
         for (i in picture.indices) picture[i] = ((soft[i] * 255 + 0.5f).toInt() shl 24) or (picture[i] and 0xFFFFFF)
         val place = RectF(
@@ -103,17 +105,6 @@ internal class ObjectRemover(private val eraser: Eraser) {
             (part.left + part.width).toFloat() / photo.width, (part.top + part.height).toFloat() / photo.height,
         )
         return Patch(removal, place, Bitmap.createBitmap(picture, SIDE, SIDE, Bitmap.Config.ARGB_8888), soft)
-    }
-
-    /** 1 where the finger went and a little around it, because fingers leave out edges and shadows. */
-    private fun cover(removal: Removal, part: Surroundings, width: Int, height: Int): FloatArray {
-        val scaleX = SIDE.toFloat() / part.width
-        val scaleY = SIDE.toFloat() / part.height
-        val place = Placement(floatArrayOf(scaleX, 0f, -part.left * scaleX, 0f, scaleY, -part.top * scaleY), width, height)
-        val mask = Bitmap.createBitmap(SIDE, SIDE, Bitmap.Config.ARGB_8888)
-        val wider = removal.strokes.map { Stroke(Color.WHITE, it.size + 2 * GROW / place.unit, it.points) }
-        MarkPainter.draw(Canvas(mask), wider, place)
-        return mask.pixels().let { pixels -> FloatArray(pixels.size) { (pixels[it] ushr 24) / 255f } }
     }
 
     /** Fades the cover out over its last few pixels, without ever reaching outside it. */
@@ -144,13 +135,32 @@ internal class ObjectRemover(private val eraser: Eraser) {
         for (patch in patches) if (patch.picture != null) photo.fillGainmap(patch.place, patch.cover, SIDE)
     }
 
-    private fun Bitmap.pixels() = IntArray(width * height).also { getPixels(it, 0, width, 0, 0, width, height) }
+    companion object {
+        private const val SIDE = Eraser.SIDE
+        private const val GROW = 4
 
-    private companion object {
-        const val SIDE = Eraser.SIDE
-        const val GROW = 4
+        /** The part of the photo that the inside of a ring may have. What the model makes up for more than this is a blur. */
+        private const val LARGEST_RING = 0.2f
+
+        /**
+         * How much of each place in [part] is taken out of a photo of this size: 1 where the finger went, a little around
+         * it, because fingers leave out edges and shadows, and inside a ring that is not too large.
+         */
+        fun cover(removal: Removal, part: Surroundings, width: Int, height: Int): FloatArray {
+            val scaleX = SIDE.toFloat() / part.width
+            val scaleY = SIDE.toFloat() / part.height
+            val place = Placement(floatArrayOf(scaleX, 0f, -part.left * scaleX, 0f, scaleY, -part.top * scaleY), width, height)
+            val mask = Bitmap.createBitmap(SIDE, SIDE, Bitmap.Config.ARGB_8888)
+            val wider = removal.strokes.map { Stroke(Color.WHITE, it.size + 2 * GROW / place.unit, it.points) }
+            MarkPainter.draw(Canvas(mask), wider, place)
+            val cover = mask.pixels().let { pixels -> FloatArray(pixels.size) { (pixels[it] ushr 24) / 255f } }
+            fillEnclosed(cover, SIDE, LARGEST_RING * width * scaleX * height * scaleY)
+            return cover
+        }
     }
 }
+
+private fun Bitmap.pixels() = IntArray(width * height).also { getPixels(it, 0, width, 0, 0, width, height) }
 
 /**
  * A copy that can be drawn on. Android turns the gain map into colours along with the photo, and the grey one that

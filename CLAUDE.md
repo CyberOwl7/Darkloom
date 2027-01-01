@@ -22,6 +22,9 @@ Everything stays on the phone: no account, cloud or analytics.
   `ZoomGlide` moves every zoom, and `LensMatch` (`core`) hides what is left of the jump in video (tones, colour, size and
   position), then fades to nothing.
   `LensSwitchTest` measures the jumps on a real phone; the emulator has one lens.
+  `SceneModes` decides when it is dark or close. Dark photos use the phone's own night mode (CameraX Extensions), which
+  needs the camera for itself: the camera closes for one photo and opens again. Phones without one take an ordinary photo.
+  Dark videos can use Android's low light boost, which is off until asked for because it leaves about 10 pictures a second. Close-ups zoom to just under 1x, which makes Android use the ultra-wide lens.
   With RAW on, each lens is opened by itself, because RAW from the combined camera always comes from the main one.
   The app has one `CameraModel` for two screens: `MainActivity`, and `LockScreenCamera` for the phone's camera shortcut while
   it is locked. `takeOver` hands the camera from one to the other. Nothing from before may be shown over the lock screen.
