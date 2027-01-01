@@ -1,10 +1,14 @@
 package app.darkloom.engine
 
+import android.os.Build
 import androidx.exifinterface.media.ExifInterface
 import app.darkloom.core.Shot
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /** Carries when and how a photo was taken from one file to another. */
@@ -20,10 +24,7 @@ object PhotoDetails {
             val source = from()?.use(::ExifInterface) ?: return
             val target = ExifInterface(to)
             shot?.let {
-                target.setAttribute(ExifInterface.TAG_EXPOSURE_TIME, it.seconds?.toString())
-                target.setAttribute(ExifInterface.TAG_F_NUMBER, it.aperture?.toString())
-                target.setAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, it.iso?.toString())
-                target.setAttribute(ExifInterface.TAG_FOCAL_LENGTH, it.focalLength?.let { mm -> "${(mm * 1000).roundToInt()}/1000" })
+                target.set(it)
                 target.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, source.getAttribute(ExifInterface.TAG_DATETIME))
             }
             for (tag in TAGS) source.getAttribute(tag)?.let { target.setAttribute(tag, it) }
@@ -36,6 +37,36 @@ object PhotoDetails {
         } catch (_: IOException) {
             // The picture itself is already in the file.
         }
+    }
+
+    /** For a photo the app took itself, just now. [to] is upright. */
+    fun add(to: File, shot: Shot) {
+        try {
+            val target = ExifInterface(to)
+            target.set(shot)
+            val now = ZonedDateTime.now()
+            val time = now.format(DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss", Locale.US))
+            val zone = now.format(DateTimeFormatter.ofPattern("xxx", Locale.US))
+            for (tag in listOf(ExifInterface.TAG_DATETIME, ExifInterface.TAG_DATETIME_ORIGINAL, ExifInterface.TAG_DATETIME_DIGITIZED)) {
+                target.setAttribute(tag, time)
+            }
+            for (tag in listOf(ExifInterface.TAG_OFFSET_TIME, ExifInterface.TAG_OFFSET_TIME_ORIGINAL, ExifInterface.TAG_OFFSET_TIME_DIGITIZED)) {
+                target.setAttribute(tag, zone)
+            }
+            target.setAttribute(ExifInterface.TAG_MAKE, Build.MANUFACTURER)
+            target.setAttribute(ExifInterface.TAG_MODEL, Build.MODEL)
+            target.setAttribute(ExifInterface.TAG_SOFTWARE, "Darkloom")
+            target.saveAttributes()
+        } catch (_: IOException) {
+            // The picture itself is already in the file.
+        }
+    }
+
+    private fun ExifInterface.set(shot: Shot) {
+        setAttribute(ExifInterface.TAG_EXPOSURE_TIME, shot.seconds?.toString())
+        setAttribute(ExifInterface.TAG_F_NUMBER, shot.aperture?.toString())
+        setAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, shot.iso?.toString())
+        setAttribute(ExifInterface.TAG_FOCAL_LENGTH, shot.focalLength?.let { mm -> "${(mm * 1000).roundToInt()}/1000" })
     }
 
     // Android hides a photo's place from apps without a separate permission, so it is not listed.

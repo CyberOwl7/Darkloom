@@ -1,14 +1,8 @@
 package app.darkloom.camera
 
-import android.annotation.SuppressLint
-import android.graphics.Color
-import android.hardware.DataSpace
 import android.os.SystemClock
 import android.util.Size
-import androidx.annotation.OptIn
-import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
-import androidx.camera.core.ImageProxy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import app.darkloom.core.PlainLight
@@ -97,22 +91,3 @@ internal class LightMeter(
         const val SMALLEST_STEP = 0.08f
     }
 }
-
-/** A small copy of the frame in black and white, which is all that brightness needs. */
-// Lint does not know that an image's data space is one of the DataSpace numbers.
-@SuppressLint("WrongConstant")
-@OptIn(ExperimentalGetImage::class)
-private fun ImageProxy.greys(): IntArray {
-    val plane = planes[0]
-    val isLimited = image?.let { DataSpace.getRange(it.dataSpace) == DataSpace.RANGE_LIMITED } == true
-    return IntArray(WIDTH * HEIGHT) { i ->
-        val x = (i % WIDTH) * width / WIDTH
-        val y = (i / WIDTH) * height / HEIGHT
-        val stored = plane.buffer.get(y * plane.rowStride + x * plane.pixelStride).toInt() and 0xFF
-        val tone = if (isLimited) ((stored - 16) * 255 / 219).coerceIn(0, 255) else stored
-        Color.rgb(tone, tone, tone)
-    }
-}
-
-private const val WIDTH = 64
-private const val HEIGHT = 48

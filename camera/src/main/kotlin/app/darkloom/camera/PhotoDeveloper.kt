@@ -11,6 +11,7 @@ import android.util.Log
 import app.darkloom.core.Glow
 import app.darkloom.core.Look
 import app.darkloom.core.Scene
+import app.darkloom.core.Shot
 import app.darkloom.engine.PhotoDetails
 import app.darkloom.engine.PhotoRenderer
 import app.darkloom.engine.addGlow
@@ -38,6 +39,38 @@ internal class PhotoDeveloper(private val context: Context, private val folder: 
         return File(waiting, "$name.jpg").also { synchronized(current) { current += it } }
     }
 
+    /**
+     * Keeps [photo] in [capture] and frees its memory. Then it gets its [look], or goes into the library as it is.
+     * Returns its place there, or null if it could not be saved yet.
+     */
+    suspend fun keep(photo: Bitmap, shot: Shot, capture: File, look: ((Scene) -> Look)?): Uri? {
+        val written = withContext(Dispatchers.IO) {
+            try {
+                capture.outputStream().use { photo.compress(Bitmap.CompressFormat.JPEG, if (look == null) JPEG_QUALITY else 100, it) }
+                    .also { if (it) PhotoDetails.add(capture, shot) }
+            } catch (e: IOException) {
+                Log.e(TAG, "The photo could not be kept", e)
+                false
+            } finally {
+                photo.recycle()
+            }
+        }
+        if (!written) {
+            capture.delete()
+            forget(capture)
+            return null
+        }
+        if (look != null) return develop(capture, look)
+        return withContext(Dispatchers.IO) {
+            publish(capture)?.also { capture.delete() }.also { forget(capture) }
+        }
+    }
+
+    /** Call this for a [newFile] that will not be used after all. */
+    fun forget(capture: File) {
+        synchronized(current) { current -= capture }
+    }
+
     /** Returns the photo's place in the library, or null if it could not be saved there yet. */
     suspend fun develop(capture: File, look: (Scene) -> Look): Uri? = withContext(Dispatchers.IO) {
         oneAtATime.withLock {
@@ -56,7 +89,7 @@ internal class PhotoDeveloper(private val context: Context, private val folder: 
                 publish(if (developed) finished else capture)?.also { capture.delete() }
             } finally {
                 finished.delete()
-                synchronized(current) { current -= capture }
+                forget(capture)
             }
         }
     }

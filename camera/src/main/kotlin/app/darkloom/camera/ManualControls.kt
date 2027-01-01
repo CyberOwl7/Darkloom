@@ -52,9 +52,11 @@ internal fun manualLimits(info: CameraInfo): ManualLimits {
 /**
  * What the phone's own processing can be asked to leave out. A standard curve switches off the
  * maker's extra contrast and colour, which is where one phone's photos differ most from the scene.
- * Noise reduction is never switched off, because grain is no truer to the scene than its absence.
+ * Noise reduction is only switched off for a burst, because grain is no truer to the scene than its absence.
  */
-internal data class PlainProcessing(val curve: Curve? = null, val canSkipSharpening: Boolean = false) {
+internal data class PlainProcessing(
+    val curve: Curve? = null, val canSkipSharpening: Boolean = false, val canKeepGrain: Boolean = false,
+) {
     enum class Curve { PRESET, POINTS }
 }
 
@@ -70,6 +72,8 @@ internal fun plainProcessing(info: CameraInfo): PlainProcessing {
             else -> null
         },
         canSkipSharpening = CameraMetadata.EDGE_MODE_OFF in edges,
+        canKeepGrain = camera.get(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES)
+            ?.contains(CameraMetadata.NOISE_REDUCTION_MODE_OFF) == true,
     )
 }
 
@@ -97,8 +101,11 @@ internal fun standardCurve(brightening: Float = 0f): FloatArray {
 /**
  * Replaces everything set before, so an empty [ManualSettings] is fully automatic. [plain] is null
  * when the phone may process the picture its own way, and then [brightening] does nothing.
+ * For a [burst], colour stays as it was and the pictures keep their grain, which merging removes better.
  */
-internal fun CameraControl.applySettings(manual: ManualSettings, plain: PlainProcessing?, brightening: Float, watcher: FrameWatcher) {
+internal fun CameraControl.applySettings(
+    manual: ManualSettings, plain: PlainProcessing?, brightening: Float, watcher: FrameWatcher, burst: BurstStart? = null,
+) {
     applyCamera2InteropAsync {
         // Without this, CameraX adds to the earlier options and nothing could return to automatic.
         clearAllCaptureRequestOptions()
@@ -128,6 +135,15 @@ internal fun CameraControl.applySettings(manual: ManualSettings, plain: PlainPro
             setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, it)
         }
         manual.whiteBalance?.let { setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, it) }
+        if (burst != null) {
+            setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_OFF)
+            setCaptureRequestOption(CaptureRequest.COLOR_CORRECTION_MODE, CameraMetadata.COLOR_CORRECTION_MODE_TRANSFORM_MATRIX)
+            setCaptureRequestOption(CaptureRequest.COLOR_CORRECTION_GAINS, burst.gains)
+            setCaptureRequestOption(CaptureRequest.COLOR_CORRECTION_TRANSFORM, burst.transform)
+            if (plain?.canKeepGrain == true) {
+                setCaptureRequestOption(CaptureRequest.NOISE_REDUCTION_MODE, CameraMetadata.NOISE_REDUCTION_MODE_OFF)
+            }
+        }
     }
 }
 

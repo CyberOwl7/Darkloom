@@ -2,12 +2,15 @@ package app.darkloom.camera
 
 import android.Manifest
 import android.content.Intent
+import android.graphics.ImageDecoder
 import android.os.SystemClock
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.camera.core.CameraSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.lifecycle.awaitInstance
+import androidx.exifinterface.media.ExifInterface
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
@@ -27,7 +30,7 @@ class NightPhotoTest {
     private lateinit var activity: ComponentActivity
     private lateinit var model: CameraModel
 
-    private fun openCamera() {
+    private fun openCamera(prepare: (CameraModel) -> Unit = {}) {
         instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.CAMERA)
         val provider = runBlocking { ProcessCameraProvider.awaitInstance(context) }
         assumeTrue("No back camera", provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA))
@@ -36,6 +39,7 @@ class NightPhotoTest {
         onMain {
             model = CameraModel(context)
             model.pretendDark = true
+            prepare(model)
             activity.setContent { CameraScreen(model, onOpenGallery = {}) }
         }
         waitFor("The camera did not open") { model.zoom != null }
@@ -75,6 +79,33 @@ class NightPhotoTest {
         model.lastSaved?.let { context.contentResolver.delete(it, null, null) }
     }
 
+    /** Six or more pictures merged into one at full size. The photo is checked, not how good it looks. */
+    @Test fun ourOwnBurstBecomesOnePhoto() {
+        openCamera { it.mergesOwn = true }
+        assumeTrue("This camera cannot be set by hand", SceneMode.NIGHT in model.sceneModes)
+        for (style in PhotoStyle.entries) {
+            onMain { model.pickStyle(style) }
+            SystemClock.sleep(3_000)
+            val before = model.lastSaved
+            onMain { model.takePhoto() }
+            assertTrue("$style: night mode was not used", model.holdStill)
+            waitFor("$style: no photo was saved", seconds = 120) { model.lastSaved != before }
+            val uri = checkNotNull(model.lastSaved)
+            try {
+                assertTrue("$style: another way was used", model.lastBurst == uri)
+                val exif = checkNotNull(context.contentResolver.openInputStream(uri)).use(::ExifInterface)
+                assertTrue(exif.getAttributeDouble(ExifInterface.TAG_EXPOSURE_TIME, 0.0) > 0)
+                val photo = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri))
+                Log.i("NightBurst", "$style: saved ${photo.width}x${photo.height}, gain map ${photo.hasGainmap()}")
+                assertTrue("The phone is upright, so the photo is too", photo.height > photo.width)
+            } finally {
+                context.contentResolver.delete(uri, null, null)
+            }
+            waitFor("The camera did not open again") { model.zoom != null }
+        }
+        onMain { model.pickStyle(PhotoStyle.NATURAL) }
+    }
+
     @Test fun nightModeCanBeTurnedOff() {
         openCamera()
         onMain { model.setAutomatic(SceneMode.NIGHT, false) }
@@ -97,8 +128,8 @@ class NightPhotoTest {
 
     private fun onMain(action: () -> Unit) = instrumentation.runOnMainSync(action)
 
-    private fun waitFor(failure: String, condition: () -> Boolean) {
-        val end = SystemClock.uptimeMillis() + 30_000
+    private fun waitFor(failure: String, seconds: Int = 30, condition: () -> Boolean) {
+        val end = SystemClock.uptimeMillis() + seconds * 1_000
         while (!condition()) {
             if (SystemClock.uptimeMillis() > end) throw AssertionError("$failure. ${model.message} ${model.problem}")
             SystemClock.sleep(100)
