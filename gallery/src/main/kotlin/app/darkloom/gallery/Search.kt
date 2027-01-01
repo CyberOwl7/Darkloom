@@ -133,7 +133,12 @@ internal fun SearchBar(query: String, onQuery: (String) -> Unit, onClose: () -> 
 
 /** Offers to look inside photos, or says how far that has come. */
 @Composable
-internal fun SearchStatus(state: PhotoSearch.State, onTurnOn: () -> Unit, onTurnOff: () -> Unit) {
+internal fun SearchStatus(state: PhotoSearch.State, explain: Boolean, onTurnOn: () -> Unit, onTurnOff: () -> Unit) {
+    if (!state.isOn && !explain) {
+        // The results need the room.
+        TextButton(onTurnOn, Modifier.padding(horizontal = 12.dp)) { Text("Look inside my photos too") }
+        return
+    }
     if (!state.isOn) {
         Column(
             Modifier.padding(12.dp).fillMaxWidth()

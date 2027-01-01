@@ -302,6 +302,8 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
 }
 
 private val TOP_BAR = 64.dp
+/** The shutter button and the Photo / Video switch. */
+private val BOTTOM_CONTROLS = 164.dp
 private val SIDE_BUTTON = 56.dp
 private val CORNER = 24.dp
 
@@ -310,14 +312,16 @@ private val CORNER = 24.dp
 private fun Viewfinder(model: CameraModel, showGrid: Boolean) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val photo = model.mode == CameraMode.PHOTO
-        val place = if (maxHeight < maxWidth * 1.7f) {
-            Modifier.fillMaxSize()
-        } else {
-            Modifier.fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
-                .padding(top = if (photo) TOP_BAR else 0.dp)
-                .aspectRatio(if (photo) 3 / 4f else 9 / 16f)
-                .roundCorners()
+        val place = when {
+            maxHeight < maxWidth * (if (photo) 1.7f else 2f) -> Modifier.fillMaxSize()
+            photo ->
+                Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                    .padding(top = TOP_BAR).aspectRatio(3 / 4f).roundCorners()
+            // A little narrower than the screen, so that the picture ends above the shutter button.
+            else ->
+                Modifier.align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical))
+                    .padding(bottom = BOTTOM_CONTROLS).aspectRatio(9 / 16f, matchHeightConstraintsFirst = true).roundCorners()
         }
         Picture(model, showGrid, place)
     }
@@ -386,7 +390,9 @@ private fun BoxScope.FocusRing(at: Offset) {
                 scaleX = scale.value
                 scaleY = scale.value
             }
-            .border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape),
+            // The dark ring outside the bright one keeps it visible on any colour.
+            .border(4.dp, Color.Black.copy(alpha = 0.5f), CircleShape).padding(1.dp)
+            .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape),
     )
 }
 

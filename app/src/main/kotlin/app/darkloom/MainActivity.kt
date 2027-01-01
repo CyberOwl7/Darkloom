@@ -56,6 +56,7 @@ private fun Darkloom() {
     val updates = viewModel<UpdateModel>()
     var screen by rememberSaveable { mutableStateOf(Screen.CAMERA) }
     var editing by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var saved by rememberSaveable { mutableStateOf<Uri?>(null) }
     when (screen) {
         Screen.CAMERA -> CameraScreen(camera, onOpenGallery = { screen = Screen.GALLERY })
         Screen.GALLERY -> {
@@ -64,8 +65,11 @@ private fun Darkloom() {
                 onOpenCamera = { screen = Screen.CAMERA },
                 onEdit = {
                     editing = it.uri
+                    saved = null
                     screen = Screen.PHOTO_EDITOR
                 },
+                show = saved,
+                onShown = { saved = null },
                 extraMenu = buildMap {
                     if (BuildConfig.UPDATE_URL.isNotEmpty()) {
                         put("Check for updates") { updates.check(BuildConfig.UPDATE_URL) }
@@ -79,7 +83,16 @@ private fun Darkloom() {
                 UpdateDialog(updates)
             }
         }
-        Screen.PHOTO_EDITOR -> editing?.let { PhotoEditorScreen(it, onClose = { screen = Screen.GALLERY }) }
+        Screen.PHOTO_EDITOR -> editing?.let {
+            PhotoEditorScreen(
+                it,
+                onClose = { screen = Screen.GALLERY },
+                onSaved = { copy ->
+                    saved = copy
+                    screen = Screen.GALLERY
+                },
+            )
+        }
         Screen.ENGINE_TEST -> {
             BackHandler { screen = Screen.GALLERY }
             EngineLab()

@@ -62,7 +62,7 @@ private enum class Tool(val title: String, val icon: Int) {
 
 /** Edits one photo. The original is never changed: saving makes a copy, which can be opened and adjusted again. */
 @Composable
-fun PhotoEditorScreen(photo: Uri, onClose: () -> Unit) {
+fun PhotoEditorScreen(photo: Uri, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val model = remember(photo) { EditorModel(context.applicationContext, photo) }
@@ -81,9 +81,10 @@ fun PhotoEditorScreen(photo: Uri, onClose: () -> Unit) {
     BackHandler { if (!model.isSaving) leave() }
     val save = { updateCopy: Boolean ->
         scope.launch {
-            if (model.save(updateCopy)) {
-                Toast.makeText(context, if (updateCopy) "Copy updated" else "Saved a copy", Toast.LENGTH_SHORT).show()
-                onClose()
+            model.save(updateCopy)?.let {
+                val news = if (updateCopy) "Copy updated" else "Saved as a copy. The original is unchanged."
+                Toast.makeText(context, news, Toast.LENGTH_SHORT).show()
+                onSaved(it)
             }
         }
         Unit

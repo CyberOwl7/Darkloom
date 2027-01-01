@@ -2,6 +2,7 @@ package app.darkloom.gallery
 
 import android.Manifest
 import android.content.ClipData
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -43,6 +44,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -92,12 +94,17 @@ private fun access(context: Context): Access {
     }
 }
 
-/** [onEdit] opens the editor for one item. [extraMenu] adds the app's own entries to the menu, by name. */
+/**
+ * [show] is a new photo to open as soon as Android lists it, and [onShown] says that it is open.
+ * [onEdit] opens the editor for one item. [extraMenu] adds the app's own entries to the menu, by name.
+ */
 @Composable
 fun GalleryScreen(
     search: PhotoSearch,
     onOpenCamera: () -> Unit,
     onEdit: (MediaItem) -> Unit,
+    show: Uri? = null,
+    onShown: () -> Unit = {},
     extraMenu: Map<String, () -> Unit> = emptyMap(),
 ) {
     val context = LocalContext.current
@@ -135,6 +142,8 @@ fun GalleryScreen(
             onChooseMore = { permissions.launch(PERMISSIONS) }.takeIf { access == Access.CHOSEN_ONLY },
             onOpenCamera,
             onEdit,
+            show,
+            onShown,
             extraMenu,
         )
     }
@@ -173,6 +182,8 @@ private fun Browser(
     onChooseMore: (() -> Unit)?,
     onOpenCamera: () -> Unit,
     onEdit: (MediaItem) -> Unit,
+    show: Uri?,
+    onShown: () -> Unit,
     extraMenu: Map<String, () -> Unit>,
 ) {
     val library by model.library.collectAsStateWithLifecycle()
@@ -199,6 +210,14 @@ private fun Browser(
     val items = if (query == null) inPlace else found.orEmpty()
     // A picked photo can disappear, for example when another app deletes it.
     val selected = remember(items, picked) { if (picked.isEmpty()) emptyList() else items.filter { it.id in picked } }
+    LaunchedEffect(show, items) {
+        // A copy saved from an album or a search may not belong there. Then the original stays open.
+        val id = show?.let(ContentUris::parseId)
+        if (id != null && items.any { it.id == id }) {
+            model.viewing = id
+            onShown()
+        }
+    }
     val selection = remember(selected) { selected.mapTo(HashSet()) { it.id } }
 
     if (query != null && status?.isOn == true) {
@@ -230,7 +249,7 @@ private fun Browser(
                 SelectionBar(selected.size) { picked = emptySet() }
             } else if (query != null) {
                 SearchBar(query, { model.query = it }, onClose = { model.query = null })
-                status?.let { SearchStatus(it, search::turnOn, onTurnOff = { scope.launch { search.turnOff() } }) }
+                status?.let { SearchStatus(it, query.isEmpty(), search::turnOn, onTurnOff = { scope.launch { search.turnOff() } }) }
             } else {
                 TitleBar(model, place, current, items, onChooseMore, extraMenu)
             }
@@ -278,7 +297,7 @@ private fun Browser(
             }
         }
         model.viewing?.let { id ->
-            Viewer(model, place, items, current, startId = id, onEdit, onClose = { model.viewing = null })
+            key(id) { Viewer(model, place, items, current, startId = id, onEdit, onClose = { model.viewing = null }) }
         }
     }
 }

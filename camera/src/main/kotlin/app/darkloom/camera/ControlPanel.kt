@@ -2,7 +2,6 @@ package app.darkloom.camera
 
 import androidx.camera.video.Quality
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,6 +30,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.darkloom.design.Choice
 import app.darkloom.design.SlimSlider
+import app.darkloom.design.scrollSideways
 import kotlin.math.roundToInt
 
 private val QUALITY_NAMES = listOf(
@@ -175,7 +175,7 @@ private fun labelWidth() = 84.dp * LocalDensity.current.fontScale
 @Composable
 private fun Choices(label: String, content: @Composable () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        Modifier.fillMaxWidth().scrollSideways(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

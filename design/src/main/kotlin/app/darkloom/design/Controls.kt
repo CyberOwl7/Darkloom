@@ -7,6 +7,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -38,10 +40,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -68,6 +74,30 @@ fun Modifier.pressable(interactions: InteractionSource): Modifier {
         scaleX = scale
         scaleY = scale
     }
+}
+
+/** Scrolls sideways. An edge with more behind it fades out, so that nobody misses what is there. */
+@Composable
+fun Modifier.scrollSideways(): Modifier {
+    val state = rememberScrollState()
+    // A layer of its own lets the fade remove what was drawn instead of painting over it.
+    return graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            val fade = 32.dp.toPx()
+            val forward = state.canScrollForward
+            val back = state.canScrollBackward
+            val isRtl = layoutDirection == LayoutDirection.Rtl
+            if (if (isRtl) back else forward) {
+                val line = Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), size.width - fade, size.width)
+                drawRect(line, Offset(size.width - fade, 0f), Size(fade, size.height), blendMode = BlendMode.DstIn)
+            }
+            if (if (isRtl) forward else back) {
+                val line = Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), 0f, fade)
+                drawRect(line, Offset.Zero, Size(fade, size.height), blendMode = BlendMode.DstIn)
+            }
+        }
+        .horizontalScroll(state)
 }
 
 /** An icon in a circle. [colour] is transparent in a plain bar and [Shade] on top of a picture. */

@@ -7,21 +7,20 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -60,6 +59,7 @@ import app.darkloom.core.NamedLook
 import app.darkloom.design.Choice
 import app.darkloom.design.RoundButton
 import app.darkloom.design.SlimSlider
+import app.darkloom.design.scrollSideways
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -203,17 +203,18 @@ private enum class Channel(
 @Composable
 internal fun CurvePanel(
     model: EditorModel,
-) = Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+) = Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(192.dp), verticalAlignment = Alignment.CenterVertically) {
     var channel by remember { mutableStateOf(Channel.ALL) }
     var selected by remember(channel) { mutableIntStateOf(-1) }
     val curve = channel.get(model.edit.look.curves)
     fun Edit.with(curve: Curve) = withLook { copy(curves = channel.set(curves, curve)) }
 
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    // Beside the curve rather than above it, so that this panel is no taller than the others.
+    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
         for (c in Channel.entries) Choice(c.title, c == channel) { channel = c }
     }
     Canvas(
-        Modifier.padding(12.dp).widthIn(max = 220.dp).aspectRatio(1f)
+        Modifier.padding(6.dp).fillMaxHeight().aspectRatio(1f)
             .semantics { contentDescription = "${channel.title} curve" }
             .pointerInput(channel) {
                 awaitEachGesture {
@@ -262,21 +263,21 @@ internal fun CurvePanel(
             drawCircle(channel.colour, (if (i == selected) 8.dp else 5.dp).toPx(), at)
         }
     }
-    Row {
+    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
         TextButton(
             onClick = {
                 model.change { with(curve.remove(selected)) }
                 selected = -1
             },
             enabled = selected in 1 until curve.points.lastIndex,
-        ) { Text("Remove point") }
+        ) { Text("Remove point", textAlign = TextAlign.Center) }
         TextButton(
             onClick = {
                 model.change { with(Curve()) }
                 selected = -1
             },
             enabled = !curve.isStraight,
-        ) { Text("Reset curve") }
+        ) { Text("Reset", textAlign = TextAlign.Center) }
     }
 }
 
@@ -291,7 +292,7 @@ internal fun CropPanel(model: EditorModel, aspect: Float?, onAspect: (Float?) ->
     val photo = model.original ?: return@Column
     val framing = model.edit.framing
     val frame = framing.frameAspect(photo.width, photo.height)
-    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = SIDE), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.scrollSideways().padding(horizontal = SIDE), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for ((title, shape) in SHAPES) {
             val wanted = if (shape == 0f) frame else shape
             Choice(
@@ -341,14 +342,15 @@ internal fun MarkupPanel(
     onEditText: () -> Unit,
     onDeleteText: () -> Unit,
 ) = Column {
-    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = SIDE), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.scrollSideways().padding(horizontal = SIDE), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (t in MarkTool.entries) Choice(t.title, t == tool) { onTool(t) }
     }
     if (tool == MarkTool.ERASER) {
         Text("Touch a line or words to remove them.", Modifier.padding(horizontal = SIDE, vertical = 16.dp))
         return@Column
     }
-    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = SIDE)) {
+    // The dots have room around them to touch, which would otherwise put them out of line.
+    Row(Modifier.scrollSideways().padding(horizontal = SIDE - 10.dp)) {
         for ((name, value) in MARK_COLOURS) {
             Box(
                 Modifier.size(48.dp).selectable(value == colour, role = Role.RadioButton) { onColour(value) }

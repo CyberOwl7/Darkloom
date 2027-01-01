@@ -3,13 +3,14 @@
     ./gradlew :app:installDebug
     python tools/screenshots.py --into screenshots
 
-Use an emulator without photos of your own: this adds generated photos in DCIM/ScreenshotsTest and clears the app's data.
+Runs on an emulator only, never on a phone: this adds generated photos in DCIM/ScreenshotsTest and clears the app's data.
 Needs Python 3 with Pillow, and adb on the PATH. A screen it cannot reach is named at the end.
 """
 
 import argparse
 import io
 import math
+import os
 import re
 import subprocess
 import sys
@@ -124,6 +125,11 @@ def main():
     folder = parser.parse_args().into
     folder.mkdir(parents=True, exist_ok=True)
     missing = []
+    emulators = re.findall(r"^(emulator-\d+)\s+device$", adb("devices").replace("\r", ""), re.MULTILINE)
+    if not emulators:
+        sys.exit("No emulator is running.")
+    # Every adb command from here on goes to the emulator, also when a phone is connected.
+    os.environ["ANDROID_SERIAL"] = emulators[0]
 
     def shot(name, *steps):
         """Does the steps, then saves the screen, even when a step failed, to show why."""
@@ -159,6 +165,9 @@ def main():
     shot("17-editor-filters", lambda: start("editor"))
     for i, tool in enumerate(("Light", "Colour", "Curves", "Crop", "Markup"), 18):
         shot(f"{i}-editor-{tool.lower()}", lambda: tap(tool))
+    shot("22b-saved-copy", lambda: start("editor"), lambda: tap("Vivid"), lambda: tap("Save"), lambda: time.sleep(5))
+    shot("13b-search-results", lambda: start("gallery"), lambda: tap("Search"),
+         lambda: adb("shell", "input", "text", "december"), lambda: time.sleep(2))
     adb("shell", "settings", "put", "system", "font_scale", "1.5")
     shot("23-large-text-camera", start, lambda: tap("Camera controls"))
     shot("24-large-text-photos", lambda: start("gallery"))
