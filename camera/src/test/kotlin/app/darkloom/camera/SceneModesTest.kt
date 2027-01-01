@@ -1,5 +1,6 @@
 package app.darkloom.camera
 
+import app.darkloom.core.CameraTuning
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -21,10 +22,10 @@ class SceneModesTest {
 
     @Test fun lightIsMeasuredFromTheExposure() {
         assertEquals(0f, sceneLight(ManualSettings.Exposure(100, 1_000_000_000), 1f), 0.01f)
-        assertEquals(false, looksDark(light(iso = 50, shutterNs = 1_000_000)))
-        assertEquals(false, looksDark(light(iso = 400, shutterNs = 16_666_667)))
-        assertEquals(true, looksDark(light(iso = 3200, shutterNs = 66_666_667)))
-        assertNull(looksDark(3f))
+        assertEquals(false, looksDark(light(iso = 50, shutterNs = 1_000_000), CameraTuning.GENERAL))
+        assertEquals(false, looksDark(light(iso = 400, shutterNs = 16_666_667), CameraTuning.GENERAL))
+        assertEquals(true, looksDark(light(iso = 3200, shutterNs = 66_666_667), CameraTuning.GENERAL))
+        assertNull(looksDark(3f, CameraTuning.GENERAL))
     }
 
     @Test fun onlyALensThatFocusesCloserIsUsedForCloseUps() {
@@ -51,6 +52,15 @@ class SceneModesTest {
         assertNull("The lens has not changed yet", closeUp.isClose(main, 4f, 1f, isOn = true))
         assertEquals("Zoomed in", false, closeUp.isClose(main, 9f, 2f, isOn = false))
         assertEquals("Another lens", false, closeUp.isClose(telephoto, 3.3f, 5f, isOn = false))
+    }
+
+    @Test fun aTunedPhoneUsesItsOwnLimits() {
+        val tuning = CameraTuning(darkBelow = 4f, brightAbove = 5f, closeFrom = 0.7f, closeUntil = 0.5f)
+        assertEquals(true, looksDark(3.7f, tuning))
+        assertEquals(false, looksDark(3.7f, CameraTuning.GENERAL))
+        val tuned = checkNotNull(CloseUp.of(listOf(wide, main), tuning))
+        assertEquals(true, tuned.isClose(main, 7f, 1f, isOn = false))
+        assertEquals(false, closeUp.isClose(main, 7f, 1f, isOn = false))
     }
 
     @Test fun aShortChangeIsIgnored() {
