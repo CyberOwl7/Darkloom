@@ -1,6 +1,7 @@
 package app.darkloom.core
 
 import kotlin.math.exp
+import kotlin.math.pow
 
 /**
  * Brings an HLG video back to normal brightness after Media3 has turned it into ordinary colour. Media3 keeps
@@ -13,10 +14,13 @@ object HlgBrightness {
 
     /** Takes and returns one encoded channel, from 0 to 1. */
     fun apply(encoded: Float): Float {
-        val light = LookMath.toLinear(encoded) / WHITE * GAIN
+        val light = encoded.pow(GAMMA) / WHITE * GAIN
         val pressed = if (light <= KNEE) light else 1 - (1 - KNEE) * exp(-(light - KNEE) / (1 - KNEE))
-        return LookMath.toEncoded(pressed).coerceIn(0f, 1f)
+        return pressed.pow(1 / GAMMA).coerceIn(0f, 1f)
     }
+
+    /** Media3 encodes its tone mapped pictures with this plain curve, not with the sRGB one. */
+    internal const val GAMMA = 2.2f
 
     private const val GAIN = 0.9f
 

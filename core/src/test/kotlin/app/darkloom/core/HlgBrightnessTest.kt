@@ -3,11 +3,12 @@ package app.darkloom.core
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.pow
 
 class HlgBrightnessTest {
     @Test fun whiteLooksWhiteAgain() {
-        val before = LookMath.toEncoded(HlgBrightness.WHITE)
-        assertEquals(0.53f, before, 0.01f)
+        val before = HlgBrightness.WHITE.pow(1 / HlgBrightness.GAMMA)
+        assertEquals(0.52f, before, 0.01f)
         assertEquals(0.92f, HlgBrightness.apply(before), 0.02f)
     }
 
