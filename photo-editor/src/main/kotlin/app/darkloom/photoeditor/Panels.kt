@@ -106,17 +106,21 @@ internal fun FilterPanel(model: EditorModel) = Column {
     var deleting by remember { mutableStateOf<NamedLook?>(null) }
     val look = model.edit.look
     val filter = look.filter
+    // A saved look may hold a filter too, but only the saved look is then marked. "None" takes all of it away.
+    val current = model.savedLooks.find { it.look == look }
     LazyRow(contentPadding = PaddingValues(horizontal = SIDE), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
-            Sample("None", model.original, isSelected = filter == null) { model.change { withLook { copy(filter = null) } } }
+            Sample("None", model.original, isSelected = current == null && filter == null) {
+                model.change { if (current != null) copy(look = Look.NEUTRAL) else withLook { copy(filter = null) } }
+            }
         }
         items(Filters.all, key = { "filter ${it.name}" }) { named ->
-            Sample(named.name, model.samples[named.look], filter?.copy(strength = 1f) == named.look) {
+            Sample(named.name, model.samples[named.look], current == null && filter?.copy(strength = 1f) == named.look) {
                 model.change { withLook { copy(filter = named.look) } }
             }
         }
         items(model.savedLooks, key = { "saved ${it.name}" }) { named ->
-            Sample(named.name, model.samples[named.look], look == named.look) { model.change { copy(look = named.look) } }
+            Sample(named.name, model.samples[named.look], named == current) { model.change { copy(look = named.look) } }
         }
     }
     if (filter != null) {
@@ -126,7 +130,6 @@ internal fun FilterPanel(model: EditorModel) = Column {
     }
     Row(Modifier.padding(horizontal = SIDE - 12.dp)) {
         TextButton({ naming = true }, enabled = look != Look.NEUTRAL) { Text("Save this look") }
-        val current = model.savedLooks.find { it.look == look }
         if (current != null) TextButton({ deleting = current }) { Text("Delete “${current.name}”") }
     }
     if (naming) {

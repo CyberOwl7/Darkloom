@@ -47,15 +47,21 @@ internal fun FilterRow(clip: Clip, frameOf: (Clip) -> Bitmap?, onPick: (Look) ->
 
     val look = clip.look
     val filter = look.filter
+    // A saved look may hold a filter too, but only the saved look is then marked. "None" takes all of it away.
+    val current = saved.find { it.look == look }
     LazyRow(contentPadding = PaddingValues(horizontal = SIDE), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        item { LookSample("None", samples[Look.NEUTRAL], filter == null) { onPick(look.copy(filter = null)) } }
+        item {
+            LookSample("None", samples[Look.NEUTRAL], current == null && filter == null) {
+                onPick(if (current != null) Look.NEUTRAL else look.copy(filter = null))
+            }
+        }
         items(Filters.all, key = { "filter ${it.name}" }) { named ->
-            LookSample(named.name, samples[named.look], filter?.copy(strength = 1f) == named.look) {
+            LookSample(named.name, samples[named.look], current == null && filter?.copy(strength = 1f) == named.look) {
                 onPick(look.copy(filter = named.look))
             }
         }
         items(saved, key = { "saved ${it.name}" }) { named ->
-            LookSample(named.name, samples[named.look], look == named.look) { onPick(named.look) }
+            LookSample(named.name, samples[named.look], named == current) { onPick(named.look) }
         }
     }
 }
