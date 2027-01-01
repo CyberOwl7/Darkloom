@@ -26,6 +26,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 /** Holds one editing session: the edit, its preview player and its export. Use it on the main thread and close it. */
 @OptIn(UnstableApi::class, ExperimentalApi::class)
@@ -179,7 +180,17 @@ internal class VideoEditorModel(context: Context, private val original: Uri) {
             })
         }
 
-    fun attach(view: SurfaceView) = player.setVideoSurfaceView(view)
+    /**
+     * The player draws at one size and Android scales it to the view. Otherwise a paused picture would be drawn in
+     * the wrong place after the view changes size, because the player draws nothing new until it plays.
+     */
+    fun attach(view: SurfaceView) {
+        edit?.let {
+            val scale = minOf(1f, PREVIEW_SHORT_SIDE.toFloat() / minOf(it.width, it.height))
+            view.holder.setFixedSize((it.width * scale).roundToInt(), (it.height * scale).roundToInt())
+        }
+        player.setVideoSurfaceView(view)
+    }
 
     fun detach(view: SurfaceView) = player.clearVideoSurfaceView(view)
 
