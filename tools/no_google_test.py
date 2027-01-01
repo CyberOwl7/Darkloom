@@ -77,12 +77,17 @@ def crashes():
 
 
 def wait_for_media(kind):
-    for _ in range(30):
-        query = f"content query --uri content://media/external/{kind}/media --projection _size --where \"owner_package_name='{PACKAGE}' AND is_pending=0\""
-        if re.search(r"_size=[1-9]", adb("shell", query)):
+    # Not by owner: Android hides from the shell which app saved a file.
+    query = f"content query --uri content://media/external/{kind}/media --projection relative_path:_size:is_pending"
+    end = time.monotonic() + 90
+    while time.monotonic() < end:
+        listed = adb("shell", query)
+        if re.search(r"relative_path=DCIM/Darkloom/, _size=[1-9]\d*, is_pending=0", listed):
             return
         time.sleep(1)
-    sys.exit(f"The camera saved nothing in {kind}.\n{crashes()}")
+    words = [word for node in nodes() for word in re.findall(r' (?:content-desc|text)="([^"]+)"', node)]
+    log = "\n".join(adb("logcat", "-d").splitlines()[-150:])
+    sys.exit(f"The camera saved nothing in {kind}. Listed: {listed}\nThe screen shows: {words}\n{crashes()}\n{log}")
 
 
 def version():
