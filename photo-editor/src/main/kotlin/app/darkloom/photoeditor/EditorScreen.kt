@@ -18,16 +18,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AlertDialogDefaults
+import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryScrollableTabRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,8 +52,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -291,6 +300,7 @@ internal fun ConfirmDialog(title: String, text: String, action: String, onDismis
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TextDialog(
     title: String,
@@ -305,21 +315,45 @@ internal fun TextDialog(
     var field by rememberSaveable(stateSaver = TextFieldValue.Saver) {
         mutableStateOf(TextFieldValue(start, TextRange(start.length)))
     }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = { OutlinedTextField(field, { field = it }, label = { Text(label) }, singleLine = singleLine) },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    onDismiss()
-                    onConfirm(field.text.trim())
-                },
-                enabled = field.text.isNotBlank(),
-            ) { Text(action) }
-        },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
-    )
+    // On a phone held sideways, the keyboard leaves room for only one row.
+    val isShort = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } < 600.dp
+    val confirm = {
+        if (field.text.isNotBlank()) {
+            onDismiss()
+            onConfirm(field.text.trim())
+        }
+    }
+    val input = @Composable { modifier: Modifier ->
+        OutlinedTextField(
+            field, { field = it }, modifier,
+            label = { Text(if (isShort) title else label) },
+            keyboardOptions = KeyboardOptions(imeAction = if (singleLine) ImeAction.Done else ImeAction.Default),
+            keyboardActions = KeyboardActions(onDone = { confirm() }),
+            singleLine = singleLine,
+            maxLines = if (singleLine || isShort) 1 else Int.MAX_VALUE,
+        )
+    }
+    val cancelButton = @Composable { TextButton(onDismiss) { Text("Cancel") } }
+    val confirmButton = @Composable { TextButton(confirm, enabled = field.text.isNotBlank()) { Text(action) } }
+    if (isShort) {
+        BasicAlertDialog(onDismiss) {
+            Surface(shape = AlertDialogDefaults.shape, color = AlertDialogDefaults.containerColor) {
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    input(Modifier.weight(1f))
+                    cancelButton()
+                    confirmButton()
+                }
+            }
+        }
+    } else {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text(title) },
+            text = { input(Modifier) },
+            confirmButton = confirmButton,
+            dismissButton = cancelButton,
+        )
+    }
 }
 
 /** Lets an Ultra HDR photo use the screen's extra brightness, as it will after saving. */
