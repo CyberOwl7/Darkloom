@@ -47,6 +47,8 @@ def main():
     screen.adb("shell", f"rm -rf {FOLDER}; mkdir -p {FOLDER}")
     for name in FILES:
         screen.adb("push", str(SAMPLES / name), f"{FOLDER}/{name}")
+        # A pushed file keeps its old date, which would put it behind what the camera took.
+        screen.adb("shell", f"touch {FOLDER}/{name}")
         scan()
         # Listed in different seconds, so their order in the grid is known.
         time.sleep(1.5)
