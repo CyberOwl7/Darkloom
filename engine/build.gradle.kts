@@ -23,6 +23,7 @@ dependencies {
     api(libs.media3.common)
     api(libs.media3.effect)
     api(libs.media3.transformer)
+    implementation(libs.exifinterface)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.test.runner)
 }

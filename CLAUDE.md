@@ -6,13 +6,17 @@ Everything stays on the phone: no account, cloud or analytics.
 ## Modules
 
 - `core`: plain Kotlin, no Android. `Look` (settings), `look.glsl` (GPU), `LookMath` (CPU reference), `TestChart`.
-  Also `Filters` (built in), `Curves` and `Framing` (turn, straighten, crop), and RAW: `Dng` reads the file,
-  `RawDeveloper` makes the picture and `RawColour` does white balance.
+  `Scene` measures a picture and `AutoLook` picks a flattering look for it. Also `Filters` (built in), `Curves` and
+  `Framing` (turn, straighten, crop), and RAW: `Dng` reads the file, `RawDeveloper` makes the picture and `RawColour` does white balance.
 - `engine`: Android library that runs the look. `PhotoRenderer` (bitmaps, tiled), `PhotoPreview` (follows a slider),
   `GainMaps` (Ultra HDR), `LookStore` (the user's saved looks), `LookVideoEffect`
-  (Media3 playback and export), `LookCameraEffect` (CameraX preview), `PathCheck` (compares all three).
+  (Media3 playback and export), `LookPreview` (the camera screen), `LookCameraEffect` (the engine test
+  screen; CameraX refuses effects beside Ultra HDR and RAW photos), `PathCheck` (compares the paths).
 - `camera`: `CameraModel` runs CameraX and holds the screen's state. Only `ManualControls` and `RawFiles` use Camera2.
-  It has no looks yet, so preview and saved photo match.
+  `PhotoStyle.NATURAL` asks the phone for the standard sRGB curve and no sharpening. `LightMeter` brightens that
+  curve, because phones such as the Pixel expose low and count on their own curve to make up for it. `ENHANCED` keeps the phone's
+  processing and adds `AutoLook`: live through `LookPreview` and `LiveViewfinder`, and on the saved photo through `PhotoDeveloper`,
+  which measures the photo itself because it can differ from the preview (flash, HDR). RAW + JPEG always uses NATURAL. Video has no look yet.
 - `gallery`: `MediaLibrary` reads MediaStore, `GalleryViewModel` joins it with the user's albums (Room, ids only),
   `Place` says what a grid shows. Thumbnails come from Android's own cache.
 - `photo-editor`: `Edit` is everything done to one photo. `EditorModel` holds the screen's state and undo `History`.

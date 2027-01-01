@@ -140,7 +140,7 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
     var countdownJob by remember { mutableStateOf<Job?>(null) }
     val recording = model.recordingState != RecordingState.IDLE
 
-    LaunchedEffect(owner, model.mode, model.facing, model.quality, model.raw) { model.run(owner) }
+    LaunchedEffect(owner, model.mode, model.style, model.facing, model.quality, model.raw) { model.run(owner) }
     LaunchedEffect(model.lastSaved) { model.loadLastCapture() }
     LaunchedEffect(model.message) {
         if (model.message != null) {
@@ -200,6 +200,21 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
             )
         }
         ZoomButtons(model)
+        if (model.mode == CameraMode.PHOTO) {
+            Row(
+                Modifier.background(SHADE, RoundedCornerShape(12.dp)).padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (style in PhotoStyle.entries) {
+                    FilterChip(
+                        selected = model.usedStyle == style,
+                        enabled = model.canPickStyle && countdown == 0 && !model.takingPhoto,
+                        onClick = { model.pickStyle(style) },
+                        label = { Text(if (style == PhotoStyle.NATURAL) "Natural" else "Enhanced") },
+                    )
+                }
+            }
+        }
         if (!recording) {
             Row(
                 Modifier.background(SHADE, RoundedCornerShape(12.dp)).padding(horizontal = 8.dp),
@@ -261,7 +276,7 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
 }
 
 @Composable
-private fun Viewfinder(model: CameraModel, showGrid: Boolean) {
+internal fun Viewfinder(model: CameraModel, showGrid: Boolean) {
     var tap by remember { mutableStateOf<Offset?>(null) }
     LaunchedEffect(tap) {
         if (tap != null) {
@@ -271,18 +286,23 @@ private fun Viewfinder(model: CameraModel, showGrid: Boolean) {
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val request = model.surface ?: return@Box
-        CameraXViewfinder(
-            surfaceRequest = request,
-            modifier = Modifier.fillMaxSize(),
-            // The embedded kind keeps its surface while the app is hidden. The other kind loses it, and getting a new
-            // one restarts the camera, which would leave a gap in the recording.
-            implementationMode = if (model.mode == CameraMode.VIDEO) ImplementationMode.EMBEDDED else ImplementationMode.EXTERNAL,
-            alignment = Alignment.Center,
-            contentScale = ContentScale.Fit,
-            isTapToFocusEnabled = model.manual.focus == null,
-            onTapToFocus = { offset, _ -> tap = offset },
-            isPinchToZoomEnabled = true,
-        )
+        val live = model.live
+        if (live == null) {
+            CameraXViewfinder(
+                surfaceRequest = request,
+                modifier = Modifier.fillMaxSize(),
+                // The embedded kind keeps its surface while the app is hidden, so a recording goes on undisturbed. The other
+                // kind may lose it, and setting up the camera for a new one could leave a gap.
+                implementationMode = if (model.mode == CameraMode.VIDEO) ImplementationMode.EMBEDDED else ImplementationMode.EXTERNAL,
+                alignment = Alignment.Center,
+                contentScale = ContentScale.Fit,
+                isTapToFocusEnabled = model.manual.focus == null,
+                onTapToFocus = { offset, _ -> tap = offset },
+                isPinchToZoomEnabled = true,
+            )
+        } else {
+            LiveViewfinder(model, live, onTapToFocus = { tap = it })
+        }
         if (showGrid) Thirds(model.mode)
         tap?.let {
             Box(
@@ -439,7 +459,7 @@ private fun KeepUpright() {
 }
 
 @Composable
-private fun FollowRotation(model: CameraModel) {
+internal fun FollowRotation(model: CameraModel) {
     val context = LocalContext.current
     val view = LocalView.current
     val configuration = LocalConfiguration.current

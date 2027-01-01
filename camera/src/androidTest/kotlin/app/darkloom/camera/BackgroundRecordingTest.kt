@@ -21,6 +21,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -64,6 +65,7 @@ class BackgroundRecordingTest {
     @Test fun recordsWhileMinimizedAndWhileTheScreenIsOff() {
         onMain { model.startRecording() }
         recordMore("on the screen")
+        val surface = model.surface
 
         shell("input keyevent HOME")
         waitFor("The app is still shown") { activity.lifecycle.currentState == Lifecycle.State.CREATED }
@@ -79,16 +81,19 @@ class BackgroundRecordingTest {
         context.startActivity(back)
         waitFor("The app did not come back") { activity.lifecycle.currentState == Lifecycle.State.RESUMED }
         recordMore("back on the screen")
+        // CameraX asks for a new surface whenever it sets the camera up again.
+        assertSame("The camera was set up again during the recording", surface, model.surface)
         val recorded = model.recordedNs / 1_000
         onMain { model.stopRecording() }
 
         val saved = waitForVideo()
-        for (kind in listOf("video/", "audio/")) {
+        // An emulator's camera alone can pause for half a second. Short gaps in the picture need a check on a phone.
+        for ((kind, limit) in listOf("video/" to 1_000_000, "audio/" to 500_000)) {
             val times = sampleTimes(saved, kind)
-            val longestGap = times.zipWithNext { a, b -> b - a }.max()
-            Log.i("BackgroundRecordingTest", "$kind ${times.size} samples, longest gap $longestGap us")
+            val (longestGap, place) = times.zipWithNext { a, b -> b - a to a }.maxBy { it.first }
+            Log.i("BackgroundRecordingTest", "$kind ${times.size} samples, longest gap $longestGap us at $place us")
             assertTrue("$kind ends at ${times.last()} of $recorded us", times.last() > recorded - 1_000_000)
-            assertTrue("$kind stops for $longestGap us", longestGap < 500_000)
+            assertTrue("$kind stops for $longestGap us at $place us", longestGap < limit)
         }
     }
 

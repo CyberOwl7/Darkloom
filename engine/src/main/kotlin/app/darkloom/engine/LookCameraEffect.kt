@@ -1,8 +1,5 @@
 package app.darkloom.engine
 
-import android.os.Handler
-import android.os.HandlerThread
-import android.os.SystemClock
 import android.util.Log
 import androidx.camera.core.CameraEffect
 import androidx.camera.core.SurfaceOutput
@@ -13,7 +10,8 @@ import java.util.concurrent.Executor
 
 /**
  * Applies the look to the live camera preview. [look] is read on every frame. Call [close] once the
- * camera has been unbound for good.
+ * camera has been unbound for good. CameraX refuses it beside Ultra HDR or RAW photos; use
+ * [LookPreview] there.
  */
 class LookCameraEffect private constructor(
     private val processor: Processor,
@@ -28,76 +26,37 @@ class LookCameraEffect private constructor(
 
     override fun close() = processor.close()
 
-    private class Processor(
-        look: () -> Look,
-        private val onFrameStats: (FrameStats) -> Unit,
-    ) : SurfaceProcessor {
-        private val thread = HandlerThread("LookCamera").apply { start() }
-        private val handler = Handler(thread.looper)
-        val executor = Executor { handler.post(it) }
+    private class Processor(look: () -> Look, onFrameStats: (FrameStats) -> Unit) : SurfaceProcessor {
+        private val frames = LiveFrames(look, onFrameStats, onSample = null)
+        val executor = Executor { frames.execute(it) }
 
-        // Everything below is used only on [thread].
-        private val renderer by lazy { LiveRenderer(look) }
+        // Used only on the thread of [frames].
         private val outputs = mutableSetOf<SurfaceOutput>()
-        private var openInputs = 0
-        private var closed = false
-        private val meter = FrameMeter()
 
-        override fun onInputSurface(request: SurfaceRequest) {
-            if (closed) {
-                request.willNotProvideSurface()
-                return
-            }
-            val input = renderer.Input(request.resolution.width, request.resolution.height)
-            openInputs++
-            input.texture.setOnFrameAvailableListener({
-                if (!closed) {
-                    val start = SystemClock.elapsedRealtimeNanos()
-                    input.drawFrame()
-                    meter.add(start, SystemClock.elapsedRealtimeNanos())?.let(onFrameStats)
-                }
-            }, handler)
-            request.provideSurface(input.surface, executor) {
-                input.release()
-                openInputs--
-                finishIfIdle()
-            }
-        }
+        override fun onInputSurface(request: SurfaceRequest) = frames.addInput(request)
 
         override fun onOutputSurface(output: SurfaceOutput) {
-            if (closed) {
+            if (frames.closed) {
                 output.close()
                 return
             }
             outputs += output
             val surface = output.getSurface(executor) {
-                renderer.removeOutput(output)
+                frames.renderer.removeOutput(output)
                 outputs -= output
                 output.close()
             }
-            renderer.addOutput(
+            frames.renderer.addOutput(
                 output, surface, output.size.width, output.size.height, output::updateTransformMatrix,
             )
         }
 
-        fun close() = executor.execute {
-            if (!closed) {
-                closed = true
-                outputs.forEach {
-                    renderer.removeOutput(it)
-                    it.close()
-                }
-                outputs.clear()
-                finishIfIdle()
+        fun close() = frames.close {
+            outputs.forEach {
+                frames.renderer.removeOutput(it)
+                it.close()
             }
-        }
-
-        /** The camera may still hold an input surface after [close], so wait for its release. */
-        private fun finishIfIdle() {
-            if (closed && openInputs == 0) {
-                renderer.close()
-                thread.quitSafely()
-            }
+            outputs.clear()
         }
     }
 }
