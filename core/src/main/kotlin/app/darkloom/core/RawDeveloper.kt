@@ -445,15 +445,15 @@ class RawDeveloper(private val dng: Dng) {
 }
 
 /**
- * From linear light to the numbers a screen takes. Lifts the middle and rolls off gently towards [white], the
- * brightest light the sensor can tell apart, so that bright things keep their detail.
+ * From linear light to the numbers a screen takes. Deepens shadows, leaves the middle alone and rolls off gently
+ * towards [white], the brightest light the sensor can tell apart, so that bright things keep their detail.
  */
 internal class Tone(private val white: Float) {
     private val table = FloatArray(STEPS + 1) { 255 * encode(curve((it.toFloat() / STEPS).let { s -> s * s * white })) }
 
     private fun curve(light: Float): Float {
-        val u = SLOPE * light
-        val top = SLOPE * white
+        val u = (BRIGHTNESS * light).pow(CONTRAST)
+        val top = (BRIGHTNESS * white).pow(CONTRAST)
         return u * (1 + u / (top * top)) / (1 + u)
     }
 
@@ -469,7 +469,10 @@ internal class Tone(private val white: Float) {
 
     private companion object {
         const val STEPS = 2048
-        const val SLOPE = 2.5f
+
+        // Chosen so that RAW photos from four phones come out as bright, deep and colourful as the same phones' JPEGs.
+        const val BRIGHTNESS = 2f
+        const val CONTRAST = 1.5f
     }
 }
 
