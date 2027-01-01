@@ -86,7 +86,8 @@ def wait_for_media(kind):
             return
         time.sleep(1)
     words = [word for node in nodes() for word in re.findall(r' (?:content-desc|text)="([^"]+)"', node)]
-    log = "\n".join(adb("logcat", "-d").splitlines()[-150:])
+    process = adb("shell", f"pidof {PACKAGE}; true").strip()
+    log = "\n".join(adb("logcat", "-d", f"--pid={process}").splitlines()[-250:]) if process else "The app is not running."
     sys.exit(f"The camera saved nothing in {kind}. Listed: {listed}\nThe screen shows: {words}\n{crashes()}\n{log}")
 
 
@@ -147,10 +148,9 @@ def main():
     build.gradle(":app:assembleDebug", version="0.0.2", update_url=url)
     publish.describe(apk, "0.0.2", folder)
     build.gradle(":app:assembleDebug", version="0.0.1", update_url=url)
-    adb("install", "-r", "-d", apk)
-    adb("shell", "pm", "clear", PACKAGE)
-    for permission in ("CAMERA", "RECORD_AUDIO", "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO"):
-        adb("shell", "pm", "grant", PACKAGE, f"android.permission.{permission}")
+    adb("shell", f"pm uninstall {PACKAGE} >/dev/null; true")
+    # Grants every permission the app asks for, so that no question covers the screen.
+    adb("install", "-g", apk)
     adb("logcat", "-b", "all", "-c")
     adb("reverse", f"tcp:{PORT}", f"tcp:{PORT}")
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=folder)
