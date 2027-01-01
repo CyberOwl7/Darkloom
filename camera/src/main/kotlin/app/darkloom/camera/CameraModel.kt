@@ -92,7 +92,7 @@ internal class LiveView(val look: LookPreview, val width: Int, val height: Int)
 /** Runs CameraX and holds the camera screen's state. Use it on the main thread. */
 class CameraModel internal constructor(
     private val context: Context,
-    private val chooseLook: (scene: Scene, keepExposure: Boolean, keepWhite: Boolean) -> Look,
+    private val chooseLook: (scene: Scene, keepExposure: Boolean, keepWhite: Boolean, iso: Int?) -> Look,
 ) {
     constructor(context: Context) : this(context, AutoLook::of)
 
@@ -161,6 +161,13 @@ class CameraModel internal constructor(
     private var deviceRotation = Surface.ROTATION_0
     private var exposureWatcher = ExposureWatcher()
     private var plain: PlainProcessing? = null
+    private val lightMeter = LightMeter(
+        mainExecutor,
+        asked = { exposureStep * features.stopsPerStep },
+        // Brightness set by hand must not move, and neither may a photo being taken.
+        canChange = { manual.exposure == null && !takingPhoto },
+        onChange = { sendSettings() },
+    )
     private val developer = PhotoDeveloper(context, FOLDER)
 
     /** Keeps the camera open until cancelled. Start it again when mode, style, lens, quality or raw changes. */
@@ -292,7 +299,8 @@ class CameraModel internal constructor(
         }
 
         this.preview = preview
-        val camera = provider.bindToLifecycle(owner, selector, preview, capture)
+        val camera = bindWithLightMeter(provider, owner, selector, preview, capture)
+            ?: provider.bindToLifecycle(owner, selector, preview, capture)
         this.camera = camera
         val exposure = camera.cameraInfo.exposureState
         features = CameraFeatures(
@@ -314,6 +322,19 @@ class CameraModel internal constructor(
         torch = false
     }
 
+    /** Returns null if the picture needs no brightening, or the camera cannot measure it beside everything else. */
+    private fun bindWithLightMeter(
+        provider: ProcessCameraProvider, owner: LifecycleOwner, selector: CameraSelector, preview: Preview, capture: UseCase,
+    ): Camera? {
+        if (plain?.curve != PlainProcessing.Curve.POINTS) return null
+        return try {
+            provider.bindToLifecycle(owner, selector, preview, capture, lightMeter.useCase())
+        } catch (_: IllegalArgumentException) {
+            provider.unbindAll()
+            null
+        }
+    }
+
     /** Follows the scene a little at a time, as eyes do, so the picture never jumps. */
     private fun liveLook(): LookPreview {
         // Both functions run on the preview's own thread.
@@ -329,7 +350,7 @@ class CameraModel internal constructor(
 
     /** Brightness and white balance set by hand are left as the user set them. */
     private fun lookFor(scene: Scene) =
-        chooseLook(scene, manual.exposure != null || exposureStep != 0, manual.whiteBalance != null)
+        chooseLook(scene, manual.exposure != null || exposureStep != 0, manual.whiteBalance != null, exposureWatcher.latest?.iso)
 
     /** RAW is for editing later, so the JPEG beside it is as plain as the phone can make it. */
     val usedStyle get() = if (savesRaw) PhotoStyle.NATURAL else style
@@ -400,15 +421,21 @@ class CameraModel internal constructor(
 
     fun setExposure(step: Int) {
         exposureStep = step
+        lightMeter.exposureChanges()
         camera?.cameraControl?.setExposureCompensationIndex(step)
     }
 
     fun change(settings: ManualSettings) {
         // An earlier tap to focus would otherwise keep hold of the lens.
         if (settings.focus != null && manual.focus == null) camera?.cameraControl?.cancelFocusAndMetering()
+        if (settings.exposure == null && manual.exposure != null) lightMeter.exposureChanges()
         manual = settings
         updateFlash()
-        camera?.cameraControl?.applySettings(settings, plain, exposureWatcher)
+        sendSettings()
+    }
+
+    private fun sendSettings() {
+        camera?.cameraControl?.applySettings(manual, plain, lightMeter.brightening, exposureWatcher)
     }
 
     /** Freezes what automatic exposure is doing now, ready to adjust by hand. */
@@ -440,6 +467,7 @@ class CameraModel internal constructor(
         val enhanced = if (usedStyle == PhotoStyle.ENHANCED) developer.newFile(name) else null
         val keepExposure = manual.exposure != null || exposureStep != 0
         val keepWhite = manual.whiteBalance != null
+        val iso = exposureWatcher.latest?.iso
         val images = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
         val target = if (enhanced != null) {
             ImageCapture.OutputFileOptions.Builder(enhanced).build()
@@ -455,7 +483,7 @@ class CameraModel internal constructor(
                 }
                 // The next photo can be taken meanwhile.
                 saving.launch {
-                    val developed = developer.develop(enhanced) { chooseLook(it, keepExposure, keepWhite) }
+                    val developed = developer.develop(enhanced) { chooseLook(it, keepExposure, keepWhite, iso) }
                     if (developed != null) lastSaved = developed else message = "The photo was not saved"
                 }
             }

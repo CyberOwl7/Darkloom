@@ -12,7 +12,8 @@ Everything stays on the phone: no account, cloud or analytics.
   (Media3 playback and export), `LookPreview` (the camera screen), `LookCameraEffect` (the engine test
   screen; CameraX refuses effects beside Ultra HDR and RAW photos), `PathCheck` (compares the paths).
 - `camera`: `CameraModel` runs CameraX and holds the screen's state. Only `ManualControls` and `RawFiles` use Camera2.
-  `PhotoStyle.NATURAL` asks the phone for the standard sRGB curve and no sharpening. `ENHANCED` keeps the phone's
+  `PhotoStyle.NATURAL` asks the phone for the standard sRGB curve and no sharpening. `LightMeter` brightens that
+  curve, because phones such as the Pixel expose low and count on their own curve to make up for it. `ENHANCED` keeps the phone's
   processing and adds `AutoLook`: live through `LookPreview` and `LiveViewfinder`, and on the saved photo through `PhotoDeveloper`,
   which measures the photo itself because it can differ from the preview (flash, HDR). RAW + JPEG always uses NATURAL. Video has no look yet.
 - `gallery`: `MediaLibrary` reads MediaStore, `GalleryViewModel` joins it with the user's albums (Room, ids only),
