@@ -14,6 +14,7 @@ import android.provider.MediaStore.MediaColumns
 import android.util.AtomicFile
 import androidx.exifinterface.media.ExifInterface
 import app.darkloom.engine.PhotoRenderer
+import app.darkloom.engine.RawPictures
 import app.darkloom.engine.drawOnGainmap
 import app.darkloom.engine.writeText
 import kotlinx.serialization.Serializable
@@ -93,8 +94,8 @@ internal class PhotoFiles(private val context: Context) {
     }
 
     /** Reads a photo upright, no larger than [longestSide] if given. */
-    fun decode(photo: Uri, longestSide: Int? = null): Bitmap =
-        ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, photo)) { decoder, info, _ ->
+    fun decode(photo: Uri, longestSide: Int? = null): Bitmap {
+        val picture = ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, photo)) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             // The look works on ordinary colour. These two hold HDR colour in a form it cannot read.
             if (info.colorSpace == ColorSpace.get(ColorSpace.Named.BT2020_HLG) ||
@@ -110,6 +111,9 @@ internal class PhotoFiles(private val context: Context) {
                 )
             }
         }
+        // Android leaves only RAW photos lying on their side.
+        return if (resolver.getType(photo) == "image/x-adobe-dng") RawPictures.upright(resolver, photo, picture) else picture
+    }
 
     /** The finished photo at full size. */
     fun render(source: Uri, edit: Edit): Bitmap {
