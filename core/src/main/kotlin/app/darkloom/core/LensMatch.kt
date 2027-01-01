@@ -136,8 +136,8 @@ class LensMatch(private val onHidden: (String) -> Unit = {}, private val clockGa
         x *= exp(-seconds / PLACE_FADE)
         y *= exp(-seconds / PLACE_FADE)
         wider *= exp(-seconds / PLACE_FADE)
-        val wanted = if (isNearChange) ROOM else 0f
-        enlarged += (wanted - enlarged) * (1 - exp(-seconds / if (isNearChange) ENLARGE_TIME else SHRINK_TIME))
+        val wanted = if (!isNearChange) 0f else if (zoomSpeed > 0) ROOM_CLOSER else ROOM
+        enlarged += (wanted - enlarged) * (1 - exp(-seconds / if (wanted > enlarged) ENLARGE_TIME else SHRINK_TIME))
     }
 
     /** The new picture first gets the tones of the last one, and then what was done to that one. */
@@ -184,6 +184,8 @@ class LensMatch(private val onHidden: (String) -> Unit = {}, private val clockGa
         private const val ENLARGE_TIME = 0.25f
         private const val SHRINK_TIME = 1.2f
         private const val ROOM = 0.1f
+        /** A longer lens shows things larger than expected, and undoing that takes about 0.05 of the room. */
+        private const val ROOM_CLOSER = 0.17f
         private const val ALERT_NS = 1_000_000_000L
         private const val CLOCKS_AGREE_NS = 2_000_000_000L
         private const val TIMESTAMP_SLACK_NS = 1_000_000L

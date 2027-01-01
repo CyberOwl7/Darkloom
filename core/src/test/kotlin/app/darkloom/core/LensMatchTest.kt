@@ -212,13 +212,23 @@ class LensMatchTest {
         val match = LensMatch().apply { isNearChange = true; zoomSpeed = log2(1.03f) * 30 }
         for (i in 0..60) match.see(same, i)
         match.lensChanged(at(61))
-        assertEquals(1.1f / 1.02f, match.see(picture(zoom = 1.05f), 61).zoom, 0.01f)
+        assertEquals(1.17f / 1.02f, match.see(picture(zoom = 1.05f), 61).zoom, 0.01f)
         // Too plain to tell the size. That must not hold up the zoom.
         val other = LensMatch().apply { isNearChange = true; zoomSpeed = log2(1.03f) * 30 }
         val wall = IntArray(same.size) { 0x808080 }
         for (i in 0..60) other.see(wall, i)
         other.lensChanged(at(61))
-        assertEquals(1.1f, other.see(wall, 61).zoom, 0.001f)
+        assertEquals(1.17f, other.see(wall, 61).zoom, 0.001f)
+    }
+
+    /** What a Pixel showed from its ultra-wide to its main lens: both the size and the place changed. */
+    @Test fun sizeAndPlaceAreHiddenTogetherWhenZoomingIn() {
+        val match = LensMatch().apply { isNearChange = true; zoomSpeed = 0.1f }
+        for (i in 0..60) match.see(same, i)
+        match.lensChanged(at(61))
+        val seen = match.see(picture(zoom = 1.049f, moveX = 0.048f), 61)
+        assertEquals(1.17f / 1.049f, seen.zoom, 0.01f)
+        assertEquals(0.048f, seen.x, 0.008f)
     }
 
     /** What a phone did four pictures after the telephoto lens took over: dark places changed, bright ones did not. */
