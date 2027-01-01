@@ -33,6 +33,8 @@ Put each new part in its own module (next: `photo-editor`, `video-editor`), depe
 - `EglSession` never terminates the EGL display, because Media3 shares it.
 - ML Kit's usage reports are cut off in `search`'s manifest and in `OnPhoneContext`, which keeps it away from
   Play services. Start ML Kit only through that, and check for reports before adding any other Google library.
+- Everything must work on a phone without Google Play services. Use only libraries that carry their own
+  models and code. ML Kit's two in `search` do; its `play-services-*` and `genai-*` ones do not. CI tests on plain Android.
 - RAW photos are saved as DNG beside a JPEG of the same name. That JPEG is not Ultra HDR, because CameraX cannot do both.
   `RawFiles` writes them, because CameraX 1.7.0 gives every DNG the settings of the first photo taken.
   Android opens a DNG lying on its side, so open one through `RawPictures` in `engine`.
@@ -48,6 +50,7 @@ Put each new part in its own module (next: `photo-editor`, `video-editor`), depe
 The version is the release tag; it is not stored in the code. Only published builds know the update address.
 The release key lives in `~/.darkloom` on the user's PC. Never copy it into the repository, a log or a message.
 `tools/update_test.py` tries the updater on an emulator without publishing.
+`tools/no_google_test.py` uses the whole app on an emulator without Google Play services. CI runs it.
 `tools/scroll_test.py` fills an emulator with 10,000 photos and measures the gallery grid.
 `tools/check_shader.py` checks the shader without an Android SDK; its header says how to run it.
 Claude's cloud machines need `dl.google.com` allowed to build the Android modules.
