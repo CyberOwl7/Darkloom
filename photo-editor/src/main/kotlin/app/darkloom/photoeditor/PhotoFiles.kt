@@ -126,7 +126,7 @@ internal class PhotoFiles(private val context: Context, private val remover: Obj
     /** The whole photo at full size, as a bitmap that can be drawn on. */
     fun openFull(source: Uri, edit: Edit): Bitmap {
         val photo = openRaw(source)?.develop(edit.raw) ?: decode(source)
-        return if (photo.isMutable) photo else photo.copy(checkNotNull(photo.config), true).also { photo.recycle() }
+        return if (photo.isMutable) photo else photo.drawableCopy().also { photo.recycle() }
     }
 
     /** The finished photo at full size. */

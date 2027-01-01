@@ -173,6 +173,7 @@ class PhotoFilesTest {
         assertEquals(red, result.getPixel(320, 150))
         assertEquals(files.decode(photo).getPixel(200, 150), result.getPixel(200, 150))
         assertNotNull(result.gainmap)
+        assertNotNull("The editor shows the removal on a copy", files.decode(photo).drawableCopy().gainmap)
         withRemover.render(photo, both)
         assertEquals("Each removal needs the model once", 2, runs)
 
