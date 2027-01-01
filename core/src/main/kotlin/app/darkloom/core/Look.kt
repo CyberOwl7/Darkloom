@@ -102,6 +102,9 @@ class LookUniforms(val stages: List<LookStage>) {
 
     companion object {
         const val MAX_STAGES = 2
+
+        /** Changes only the tones of a picture, with a table as in [LookStage.curve]. */
+        fun ofCurve(table: FloatArray) = LookUniforms(listOf(LookStage(1f, 1f, 1f, 1f, 1f, 1f, 0f, 0f, 0f, table)))
     }
 }
 

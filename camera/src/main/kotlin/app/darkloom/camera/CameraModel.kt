@@ -7,11 +7,13 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.hardware.camera2.CameraManager
 import android.media.MediaFormat
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
+import android.os.SystemClock
 import android.util.Size
 import android.view.Display
 import android.view.Surface
@@ -27,6 +29,7 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.core.SurfaceRequest
 import androidx.camera.core.UseCase
+import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.ZoomState
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
@@ -48,19 +51,25 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Observer
 import app.darkloom.core.AutoLook
+import app.darkloom.core.LensMatch
 import app.darkloom.core.Look
 import app.darkloom.core.Scene
+import app.darkloom.engine.LensMatchEffect
 import app.darkloom.engine.LookPreview
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.log2
 
 enum class CameraMode { PHOTO, VIDEO }
 
@@ -84,6 +93,7 @@ data class CameraFeatures(
     val manual: ManualLimits = ManualLimits(),
     val qualities: List<Quality> = emptyList(),
     val hasRaw: Boolean = false,
+    val lenses: List<Lens> = emptyList(),
 )
 
 /** The live picture with a look on it. The size is for the phone's natural position. */
@@ -99,7 +109,9 @@ class CameraModel internal constructor(
     private val resolver = context.contentResolver
     private val settings = context.getSharedPreferences("camera", Context.MODE_PRIVATE)
     private val mainExecutor = ContextCompat.getMainExecutor(context)
-    private val rawFiles = RawFiles(resolver)
+    private val rawFiles = RawFiles(resolver) {
+        context.getSystemService(CameraManager::class.java).getCameraCharacteristics(it)
+    }
     /** Never cancelled, so leaving the app does not lose a photo that is being saved. */
     private val saving = MainScope()
 
@@ -132,6 +144,9 @@ class CameraModel internal constructor(
         private set
     var zoom by mutableStateOf<ZoomState?>(null)
         private set
+    /** The lens that is taking the picture now. Android may pick another than the zoom suggests, such as up close. */
+    var lens by mutableStateOf<Lens?>(null)
+        private set
     var takingPhoto by mutableStateOf(false)
         private set
     /** The shutter was pressed while the camera was still starting. It takes effect once the camera is open. */
@@ -161,12 +176,35 @@ class CameraModel internal constructor(
     private var lifecycle: CameraLifecycle? = null
     /** Whether the open camera is set up for RAW, which it may lack even if [raw] is on. */
     private var savesRaw by mutableStateOf(false)
+    /** The zoom whose lens takes RAW photos. Changing it opens another lens. */
+    var rawZoom by mutableStateOf(1f)
+        private set
+    /** The lens that was opened by itself, for RAW. Otherwise Android picks the lens. */
+    private var ownLens by mutableStateOf<Lens?>(null)
+    /** Turns false on a phone that refuses to open one lens by itself. */
+    private var canOpenLens by mutableStateOf(true)
     private var look: LookPreview? = null
     private var failedToStart = false
     /** Whether the camera is open and, for a Natural photo, knows how bright to make it. */
     private var isReady = false
     private var deviceRotation = Surface.ROTATION_0
-    private var exposureWatcher = ExposureWatcher()
+    private var frameWatcher = FrameWatcher { }
+    /** Lets a test follow every picture. Called on a camera thread. */
+    internal var onFrame: ((FrameReport) -> Unit)? = null
+    /** Tells a test what the matching did. Called on the matching's own thread. */
+    internal var onHidden: ((String) -> Unit)? = null
+    /** Lets a test turn the matching on or off. Otherwise it is on for a camera with several lenses. */
+    internal var matchLenses: Boolean? = null
+    private var match: LensMatch? = null
+    private var matchEffect: LensMatchEffect? = null
+    private var glide: ZoomGlide? = null
+    private val zooming = MainScope()
+    private var gliding: Job? = null
+    private var zoomTarget = 1f
+    /** What the user set by hand and the lens it was meant for. Another lens gets an ISO to match. */
+    private var chosenExposure: ManualSettings.Exposure? = null
+    private var chosenLens: Lens? = null
+    private var zoomPace = ZoomGlide.BUTTON
     private var plain: PlainProcessing? = null
     private val lightMeter = LightMeter(
         mainExecutor,
@@ -177,7 +215,7 @@ class CameraModel internal constructor(
     )
     private val developer = PhotoDeveloper(context, FOLDER)
 
-    /** Keeps the camera open until cancelled. Start it again when mode, style, lens, quality or raw changes. */
+    /** Keeps the camera open until cancelled. Start it again when mode, style, lens, quality, raw or rawZoom changes. */
     suspend fun run(owner: LifecycleOwner) {
         saving.launch { developer.saveLeftovers()?.let { lastSaved = it } }
         failedToStart = false
@@ -201,9 +239,13 @@ class CameraModel internal constructor(
         }
         val zoomObserver = Observer<ZoomState> { zoom = it }
         val stateObserver = Observer<CameraState> {
-            val before = problem
-            problem = it.error?.let(::explain)
-            if (problem != before) updateNotification()
+            if (it.error?.code == CameraState.ERROR_STREAM_CONFIG && ownLens != null) {
+                keepToMainLens()
+            } else {
+                val before = problem
+                problem = it.error?.let(::explain)
+                if (problem != before) updateNotification()
+            }
         }
         val lifecycle = CameraLifecycle(owner.lifecycle)
         this.lifecycle = lifecycle
@@ -222,6 +264,7 @@ class CameraModel internal constructor(
             // Switching mode or lens ends up here. It is an IllegalStateException too, but not a failure.
             throw e
         } catch (e: IllegalArgumentException) {
+            if (ownLens != null) return keepToMainLens()
             // Some phones offer RAW but cannot run it beside the preview. Turning it off opens the camera again.
             message = if (savesRaw) "This camera cannot save RAW" else "This camera cannot be used"
             if (savesRaw) raw = false
@@ -233,6 +276,12 @@ class CameraModel internal constructor(
             problem = null
             recording?.stop()
             provider.unbindAll()
+            gliding?.cancel()
+            glide = null
+            lens = null
+            matchEffect?.close()
+            matchEffect = null
+            match = null
             look?.close()
             look = null
             lifecycle.close()
@@ -242,12 +291,20 @@ class CameraModel internal constructor(
             imageCapture = null
             videoCapture = null
             savesRaw = false
+            ownLens = null
             isReady = false
             lightMeter.stop()
             surface = null
             live = null
             zoom = null
         }
+    }
+
+    /** Opens the camera again, because [rawZoom] changes. */
+    private fun keepToMainLens() {
+        canOpenLens = false
+        rawZoom = 1f
+        message = "This phone saves RAW at 1x only"
     }
 
     private fun explain(error: CameraState.StateError): String = when (error.code) {
@@ -272,7 +329,10 @@ class CameraModel internal constructor(
         val hasRaw = ImageCapture.OUTPUT_FORMAT_RAW_JPEG in formats
         savesRaw = raw && hasRaw && mode == CameraMode.PHOTO
 
-        exposureWatcher = ExposureWatcher()
+        val lenses = readLenses(context, info)
+        // RAW comes from one sensor, and a phone's combined camera always uses its main one.
+        ownLens = if (savesRaw && canOpenLens && lenses.size > 1) lensAt(rawZoom, lenses)?.takeIf { it.zoom !in MAIN_VIEW } else null
+        frameWatcher = watchLens(lenses)
         plain = if (mode == CameraMode.PHOTO && usedStyle == PhotoStyle.NATURAL) plainProcessing(info) else null
         val look = if (mode == CameraMode.PHOTO && usedStyle == PhotoStyle.ENHANCED) liveLook() else null
         this.look = look
@@ -308,7 +368,7 @@ class CameraModel internal constructor(
                     .apply {
                         if (savesRaw) {
                             setOutputFormat(ImageCapture.OUTPUT_FORMAT_RAW_JPEG)
-                            rawFiles.listen(this)
+                            rawFiles.listen(this, ownLens?.mainId)
                         } else if (plain?.curve == null && ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR in formats) {
                             // The standard curve describes an ordinary photo. What it does to an HDR one is up to the phone.
                             setOutputFormat(ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR)
@@ -329,15 +389,33 @@ class CameraModel internal constructor(
                         QualitySelector.from(quality, FallbackStrategy.lowerQualityOrHigherThan(quality)),
                     )
                     .build()
-                VideoCapture.withOutput(recorder)
+                VideoCapture.Builder(recorder)
+                    // Steadying also evens out the small shift in view between two lenses.
+                    .apply { if (videoCapabilities.isStabilizationSupported) setVideoStabilizationEnabled(true) }
+                    .build()
                     .apply { targetRotation = deviceRotation }
                     .also { videoCapture = it }
             }
         }
 
         this.preview = preview
-        val camera = bindWithLightMeter(provider, owner, selector, preview, capture)
-            ?: provider.bindToLifecycle(owner, selector, preview, capture)
+        // Screen and recording then share one picture, so a change of lens is hidden in both alike.
+        val effect = if (mode == CameraMode.VIDEO && (matchLenses ?: (lenses.sumOf { it.ids.size } > 1))) {
+            val match = LensMatch(onHidden = { onHidden?.invoke(it) }) { SystemClock.elapsedRealtimeNanos() - System.nanoTime() }
+            this.match = match
+            LensMatchEffect(match).also { matchEffect = it }
+        } else {
+            null
+        }
+        val lensSelector = ownLens?.let {
+            CameraSelector.Builder().requireLensFacing(facing).setPhysicalCameraId(it.mainId).build()
+        }
+        val use = lensSelector ?: selector
+        val uses = UseCaseGroup.Builder().addUseCase(preview).addUseCase(capture)
+            .apply { if (effect != null) addEffect(effect) }
+            .build()
+        val camera = bindWithLightMeter(provider, owner, use, preview, capture)
+            ?: provider.bindToLifecycle(owner, use, uses)
         this.camera = camera
         val exposure = camera.cameraInfo.exposureState
         features = CameraFeatures(
@@ -352,6 +430,7 @@ class CameraModel internal constructor(
             manual = manualLimits(camera.cameraInfo),
             qualities = qualities,
             hasRaw = hasRaw,
+            lenses = lenses,
         )
         // A new camera starts automatic: another lens has other limits.
         change(ManualSettings())
@@ -388,7 +467,7 @@ class CameraModel internal constructor(
 
     /** Brightness and white balance set by hand are left as the user set them. */
     private fun lookFor(scene: Scene) =
-        chooseLook(scene, manual.exposure != null || exposureStep != 0, manual.whiteBalance != null, exposureWatcher.latest?.iso)
+        chooseLook(scene, manual.exposure != null || exposureStep != 0, manual.whiteBalance != null, frameWatcher.latest?.iso)
 
     /** RAW is for editing later, so the JPEG beside it is as plain as the phone can make it. */
     val usedStyle get() = if (savesRaw) PhotoStyle.NATURAL else style
@@ -411,6 +490,7 @@ class CameraModel internal constructor(
 
     fun switchLens() {
         if (isBusy) return
+        rawZoom = 1f
         facing = if (facing == CameraSelector.LENS_FACING_BACK) {
             CameraSelector.LENS_FACING_FRONT
         } else {
@@ -423,7 +503,10 @@ class CameraModel internal constructor(
     }
 
     fun saveRaw(value: Boolean) {
-        if (!isBusy) raw = value
+        if (isBusy) return
+        // Stay near the view on the screen.
+        rawZoom = if (value && canOpenLens) zoom?.zoomRatio ?: 1f else 1f
+        raw = value
     }
 
     fun nextFlash() {
@@ -445,8 +528,96 @@ class CameraModel internal constructor(
         camera?.cameraControl?.enableTorch(torch)
     }
 
-    fun zoomTo(ratio: Float) {
-        camera?.cameraControl?.setZoomRatio(ratio)
+    /** Zoom steps to offer as buttons. RAW has one for each lens, because its photos cannot be enlarged. */
+    val zoomSteps: List<Float> get() {
+        val range = zoom ?: return emptyList()
+        return when {
+            !savesRaw -> zoomSteps(range.minZoomRatio, range.maxZoomRatio, features.lenses)
+            canOpenLens && features.lenses.size > 1 -> features.lenses.map { it.zoom }
+            else -> listOf(1f)
+        }
+    }
+
+    /** The zoom to show, where 1 is the phone's standard view. A lens opened by itself calls its own view 1. */
+    val shownZoom: Float get() = ownLens?.zoom ?: zoom?.zoomRatio ?: 1f
+
+    /** Zooms there smoothly, so that the picture does not jump when another lens takes over. */
+    fun zoomTo(ratio: Float) =
+        glideTo(ratio, if (recordingState == RecordingState.IDLE) ZoomGlide.BUTTON else ZoomGlide.BUTTON_RECORDING)
+
+    /** Keeps up with two fingers. */
+    fun pinchTo(ratio: Float) =
+        glideTo(ratio, if (recordingState == RecordingState.IDLE) ZoomGlide.PINCH else ZoomGlide.PINCH_RECORDING)
+
+    private fun glideTo(ratio: Float, pace: Float) {
+        // The camera may still be opening for RAW.
+        if (raw && mode == CameraMode.PHOTO && features.hasRaw) {
+            if (pace == ZoomGlide.BUTTON && !isBusy) rawZoom = ratio
+            return
+        }
+        val range = zoom ?: return
+        zoomTarget = ratio.coerceIn(range.minZoomRatio, range.maxZoomRatio)
+        zoomPace = pace
+        lens?.let { match?.isNearChange = mayChangeLens(range.zoomRatio, zoomTarget, it, features.lenses) }
+        if (gliding?.isActive == true) return
+        val glide = glide ?: ZoomGlide(range.zoomRatio).also { glide = it }
+        gliding = zooming.launch {
+            var last = SystemClock.uptimeMillis()
+            do {
+                // More often than the camera takes pictures, so that each one gets a zoom of its own.
+                delay(12)
+                val now = SystemClock.uptimeMillis()
+                val isMoving = glide.move(zoomTarget, zoomPace, (now - last) / 1000f)
+                last = now
+                match?.zoomSpeed = glide.speed
+                camera?.cameraControl?.setZoomRatio(glide.ratio.coerceIn(range.minZoomRatio, range.maxZoomRatio))
+            } while (isMoving)
+            match?.isNearChange = false
+            match?.zoomSpeed = 0f
+        }
+    }
+
+    private fun watchLens(lenses: List<Lens>): FrameWatcher {
+        lens = ownLens ?: lenses.singleOrNull()
+        var lastId = ownLens?.mainId
+        var newestId = ownLens?.mainId
+        var newestNs = 0L
+        val onLens = { id: String, timestampNs: Long ->
+            // Early news of one picture can come before the full report of the one before.
+            if (timestampNs > newestNs) {
+                newestNs = timestampNs
+                if (newestId != null && id != newestId) {
+                    val old = lenses.find { newestId in it.ids }
+                    val new = lenses.find { id in it.ids }
+                    // Exposure set by hand stays as it is for the first pictures, so only the lens makes a difference.
+                    val stops = if (manual.exposure != null && old != null && new != null) 2 * log2(old.aperture / new.aperture) else null
+                    match?.lensChanged(timestampNs, stops)
+                }
+                newestId = id
+            }
+        }
+        return FrameWatcher(ownLens?.mainId, onLens) { frame ->
+            onFrame?.invoke(frame)
+            if (frame.cameraId != null && frame.cameraId != lastId) {
+                lastId = frame.cameraId
+                mainExecutor.execute {
+                    lens = lenses.find { frame.cameraId in it.ids } ?: lens
+                    keepManualLight(frame)
+                }
+            }
+        }
+    }
+
+    /** Lenses let in different amounts of light, so the same exposure by hand would turn darker or brighter. */
+    private fun keepManualLight(frame: FrameReport) {
+        val chosen = chosenExposure ?: return
+        val from = chosenLens ?: return
+        val to = lens ?: return
+        val wanted = features.manual.sameLight(chosen, from, to)
+        val used = frame.exposure ?: return
+        // Some phones may adjust it themselves, and a difference this small cannot be seen.
+        if (abs(log2(wanted.iso / used.iso.toFloat())) < 0.1f) return
+        send(manual.copy(exposure = wanted))
     }
 
     /** The place is in pixels of the picture on [display], which is [width] by [height]. */
@@ -464,6 +635,14 @@ class CameraModel internal constructor(
     }
 
     fun change(settings: ManualSettings) {
+        if (settings.exposure != manual.exposure) {
+            chosenExposure = settings.exposure
+            chosenLens = lens
+        }
+        send(settings)
+    }
+
+    private fun send(settings: ManualSettings) {
         // An earlier tap to focus would otherwise keep hold of the lens.
         if (settings.focus != null && manual.focus == null) camera?.cameraControl?.cancelFocusAndMetering()
         if (settings.exposure == null && manual.exposure != null) lightMeter.exposureChanges()
@@ -473,12 +652,12 @@ class CameraModel internal constructor(
     }
 
     private fun sendSettings() {
-        camera?.cameraControl?.applySettings(manual, plain, lightMeter.brightening, exposureWatcher)
+        camera?.cameraControl?.applySettings(manual, plain, lightMeter.brightening, frameWatcher)
     }
 
     /** Freezes what automatic exposure is doing now, ready to adjust by hand. */
     fun startManualExposure() {
-        val start = exposureWatcher.latest ?: ManualSettings.Exposure(iso = 200, shutterNs = 16_666_667)
+        val start = frameWatcher.latest ?: ManualSettings.Exposure(iso = 200, shutterNs = 16_666_667)
         change(manual.copy(exposure = features.manual.clamp(start)))
     }
 
@@ -515,7 +694,7 @@ class CameraModel internal constructor(
         val enhanced = if (usedStyle == PhotoStyle.ENHANCED) developer.newFile(name) else null
         val keepExposure = manual.exposure != null || exposureStep != 0
         val keepWhite = manual.whiteBalance != null
-        val iso = exposureWatcher.latest?.iso
+        val iso = frameWatcher.latest?.iso
         val images = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
         val target = if (enhanced != null) {
             ImageCapture.OutputFileOptions.Builder(enhanced).build()
@@ -545,11 +724,12 @@ class CameraModel internal constructor(
 
     private fun takeRawPhoto(capture: ImageCapture) {
         val info = camera?.cameraInfo ?: return
+        val lensId = ownLens?.mainId
         takingPhoto = true
         val name = newName()
         saving.launch {
             val saved = withContext(Dispatchers.IO) {
-                rawFiles.take(capture, info) { extension, mimeType -> newFile(name, extension, mimeType) }
+                rawFiles.take(capture, info, lensId) { extension, mimeType -> newFile(name, extension, mimeType) }
             }
             takingPhoto = false
             saved.lastOrNull()?.let { lastSaved = it }
@@ -598,9 +778,6 @@ class CameraModel internal constructor(
             }
             is VideoRecordEvent.Finalize -> {
                 recording = null
-                recordingState = RecordingState.IDLE
-                lifecycle?.keepOpen = false
-                RecordingService.end(context)
                 // Closing the app or filling the storage ends a recording early but still saves it.
                 val saved = event.outputResults.outputUri.takeIf { it != Uri.EMPTY && event.error in KEPT }
                 if (saved != null) lastSaved = saved
@@ -610,6 +787,9 @@ class CameraModel internal constructor(
                         "Recording stopped because storage is full"
                     else -> message
                 }
+                recordingState = RecordingState.IDLE
+                lifecycle?.keepOpen = false
+                RecordingService.end(context)
             }
         }
     }
@@ -669,6 +849,8 @@ class CameraModel internal constructor(
 
     private companion object {
         const val STYLE = "style"
+        /** What the camera shows without opening a lens by itself. */
+        val MAIN_VIEW = 0.95f..1.05f
         val FOLDER = "${Environment.DIRECTORY_DCIM}/Darkloom"
         const val STEREO = 2
         const val SOUND_BITS_PER_SECOND = 192_000

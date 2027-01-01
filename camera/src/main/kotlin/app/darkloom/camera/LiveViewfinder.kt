@@ -82,7 +82,7 @@ private suspend fun LookPreview.showOn(surface: Surface, width: Int, height: Int
 }
 
 @Composable
-private fun Modifier.pinchToZoom(model: CameraModel): Modifier {
+internal fun Modifier.pinchToZoom(model: CameraModel): Modifier {
     val context = LocalContext.current
     val pinch = remember(model, context) { Pinch(model) }
     val detector = remember(pinch) { ZoomGestureDetector(context, listener = pinch) }
@@ -114,7 +114,7 @@ private class Pinch(private val model: CameraModel) : ZoomGestureDetector.OnZoom
                 // Twice the speed of the fingers, as CameraX does.
                 val step = (2 * zoomEvent.incrementalScaleFactor - 1).coerceAtLeast(0.01f)
                 ratio = (ratio * step).coerceIn(zoom.minZoomRatio, zoom.maxZoomRatio)
-                model.zoomTo(ratio)
+                model.pinchTo(ratio)
             }
             is ZoomEvent.End -> active = false
         }

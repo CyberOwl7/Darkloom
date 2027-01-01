@@ -18,6 +18,11 @@ Everything stays on the phone: no account, cloud or analytics.
   curve, because phones such as the Pixel expose low and count on their own curve to make up for it. `ENHANCED` keeps the phone's
   processing and adds `AutoLook`: live through `LookPreview` and `LiveViewfinder`, and on the saved photo through `PhotoDeveloper`,
   which measures the photo itself because it can differ from the preview (flash, HDR). RAW + JPEG always uses NATURAL. Video has no look yet.
+  `Lenses` describes each lens from what the phone reports, so never assume a model's lenses. Android picks the lens itself.
+  `ZoomGlide` moves every zoom, and `LensMatch` (`core`) hides what is left of the jump in video (tones, colour, size and
+  position), then fades to nothing.
+  `LensSwitchTest` measures the jumps on a real phone; the emulator has one lens.
+  With RAW on, each lens is opened by itself, because RAW from the combined camera always comes from the main one.
 - `gallery`: `MediaLibrary` reads MediaStore, `GalleryViewModel` joins it with the user's albums (Room, ids only),
   `Place` says what a grid shows. Thumbnails come from Android's own cache.
 - `photo-editor`: `Edit` is everything done to one photo. `EditorModel` holds the screen's state and undo `History`.
