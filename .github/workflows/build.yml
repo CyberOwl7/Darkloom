@@ -56,8 +56,8 @@ jobs:
           arch: x86_64
           target: google_apis
           script: ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :video-editor:connectedDebugAndroidTest :search:connectedDebugAndroidTest
-      - name: Show failed tests
-        if: failure()
+      - name: Show failed tests and measurements
+        if: always()
         run: |
           python3 - <<'PY'
           import glob
@@ -67,7 +67,7 @@ jobs:
                   for failure in test.iter("failure"):
                       print(test.get("classname"), test.get("name"), (failure.text or "")[:1500], sep="\n", end="\n\n")
           PY
-          grep -rhE "ExportTest|PathCheck" --include="logcat*" */build/outputs/androidTest-results/ | sort -u | head -50 || true
+          grep -rhE " (ExportTest|PathCheck) *:" --include="logcat*" */build/outputs/androidTest-results/ | sort -u | head -50 || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
