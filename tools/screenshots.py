@@ -85,6 +85,13 @@ def places(name):
     return found
 
 
+def close_message():
+    """A slow emulator's home screen can report that it isn't responding, which covers the app and takes its taps."""
+    for x, y in places("Wait")[:1]:
+        adb("shell", "input", "tap", str(x), str(y))
+        time.sleep(1)
+
+
 def tap(name, which=0, hold=False):
     for _ in range(8):
         found = places(name)
@@ -93,7 +100,7 @@ def tap(name, which=0, hold=False):
             adb("shell", "input", *(("swipe", x, y, x, y, "800") if hold else ("tap", x, y)))
             time.sleep(1.5)
             return
-        time.sleep(0.5)
+        close_message()
     raise RuntimeError(f"'{name}' is not on the screen")
 
 
@@ -144,6 +151,7 @@ def start(screen="camera"):
     adb("shell", "am", "force-stop", PACKAGE)
     adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
     time.sleep(4)
+    close_message()
     if screen != "camera":
         tap("Open gallery")
         time.sleep(2)
@@ -178,7 +186,7 @@ def main():
         except RuntimeError as problem:
             missing.append(f"{name}: {problem}")
 
-    # A slow emulator's home screen can report that it isn't responding, and that message would cover every picture.
+    # Stops new messages about other apps. One may be on the screen already, so see close_message too.
     adb("shell", "settings", "put", "global", "hide_error_dialogs", "1")
     fill()
     adb("shell", "pm", "clear", PACKAGE)
