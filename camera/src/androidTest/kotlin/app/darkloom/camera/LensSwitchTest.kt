@@ -56,6 +56,8 @@ class LensSwitchTest {
         deleteOwnFiles()
         val intent = Intent(context, ComponentActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         activity = instrumentation.startActivitySync(intent) as ComponentActivity
+        // The app keeps the screen on only while recording, and reading a video takes longer. It clears the flag of the window.
+        onMain { activity.window.decorView.keepScreenOn = true }
     }
 
     @After fun closeScreen() {
