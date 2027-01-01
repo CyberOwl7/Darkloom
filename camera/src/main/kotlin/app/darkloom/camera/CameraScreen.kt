@@ -291,8 +291,8 @@ internal fun Viewfinder(model: CameraModel, showGrid: Boolean) {
             CameraXViewfinder(
                 surfaceRequest = request,
                 modifier = Modifier.fillMaxSize().pinchToZoom(model),
-                // The embedded kind keeps its surface while the app is hidden. The other kind loses it, and getting a new
-                // one restarts the camera, which would leave a gap in the recording.
+                // The embedded kind keeps its surface while the app is hidden, so a recording goes on undisturbed. The other
+                // kind may lose it, and setting up the camera for a new one could leave a gap.
                 implementationMode = if (model.mode == CameraMode.VIDEO) ImplementationMode.EMBEDDED else ImplementationMode.EXTERNAL,
                 alignment = Alignment.Center,
                 contentScale = ContentScale.Fit,
