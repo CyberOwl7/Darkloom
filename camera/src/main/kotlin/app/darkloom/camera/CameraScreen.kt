@@ -74,6 +74,7 @@ import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -83,6 +84,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -382,6 +384,7 @@ internal fun Viewfinder(model: CameraModel, showGrid: Boolean, modifier: Modifie
 
 @Composable
 private fun BoxScope.FocusRing(at: Offset) {
+    val accent = MaterialTheme.colorScheme.primary
     val scale = remember(at) { Animatable(1.5f) }
     LaunchedEffect(at) { scale.animateTo(1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium)) }
     Box(
@@ -392,9 +395,12 @@ private fun BoxScope.FocusRing(at: Offset) {
                 scaleX = scale.value
                 scaleY = scale.value
             }
-            // The dark ring outside the bright one keeps it visible on any colour.
-            .border(4.dp, Color.Black.copy(alpha = 0.5f), CircleShape).padding(1.dp)
-            .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape),
+            .drawBehind {
+                // The dark edges keep the bright ring visible on any colour.
+                val radius = size.minDimension / 2 - 2.dp.toPx()
+                drawCircle(Color.Black.copy(alpha = 0.5f), radius, style = Stroke(4.dp.toPx()))
+                drawCircle(accent, radius, style = Stroke(2.dp.toPx()))
+            },
     )
 }
 
@@ -411,8 +417,11 @@ private fun Thirds(mode: CameraMode) {
         for (i in 1..2) {
             val x = left + width * i / 3
             val y = top + height * i / 3
-            drawLine(Color.White.copy(alpha = 0.5f), Offset(x, top), Offset(x, top + height), 1.dp.toPx())
-            drawLine(Color.White.copy(alpha = 0.5f), Offset(left, y), Offset(left + width, y), 1.dp.toPx())
+            // The dark edges keep the lines visible in front of white.
+            for ((colour, thick) in listOf(Color.Black.copy(alpha = 0.3f) to 3.dp, Color.White.copy(alpha = 0.8f) to 1.dp)) {
+                drawLine(colour, Offset(x, top), Offset(x, top + height), thick.toPx())
+                drawLine(colour, Offset(left, y), Offset(left + width, y), thick.toPx())
+            }
         }
     }
 }

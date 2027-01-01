@@ -196,6 +196,9 @@ def main():
     shot("22b-saved-copy", lambda: start("editor"), lambda: tap("Vivid"), lambda: tap("Save"), lambda: time.sleep(5))
     shot("13b-search-results", lambda: start("gallery"), lambda: tap("Search"),
          lambda: adb("shell", "input", "text", "december"), lambda: time.sleep(2))
+    # The search runs again after saving. The photo must still be open.
+    shot("13c-saved-from-search", back, lambda: tap("Photo, .*"), lambda: tap("Edit"), lambda: time.sleep(3), lambda: tap("Vivid"),
+         lambda: tap("Save"), lambda: time.sleep(5))
     adb("shell", "settings", "put", "system", "font_scale", "1.5")
     shot("23-large-text-camera", start, lambda: tap("Camera controls"))
     shot("24-large-text-photos", lambda: start("gallery"))

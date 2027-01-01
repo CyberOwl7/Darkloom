@@ -299,7 +299,10 @@ private fun Browser(
         model.viewing?.let { id ->
             key(id) {
                 Viewer(
-                    model, place, items, current, startId = id, onEdit,
+                    model, place, items,
+                    // A search that is still running has found nothing yet, which must not close the viewer.
+                    current.takeIf { query == null || found != null },
+                    startId = id, onEdit,
                     onClose = {
                         model.viewing = null
                         // A copy that does not belong here must not open by itself later, in a place where it does.
