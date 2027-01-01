@@ -16,7 +16,7 @@ import java.nio.ByteBuffer
  * knows nothing about CameraX, so tests can feed it a known picture. Use it on one thread only. [match]
  * evens out the light of each frame before the look.
  */
-internal class LiveRenderer(private val look: () -> Look, private val match: LensMatch? = null) : AutoCloseable {
+internal class LiveRenderer(private val match: LensMatch? = null, private val look: () -> Look) : AutoCloseable {
     private val egl = EglSession()
     private val program = LookProgram(LookShader.Input.EXTERNAL)
     private val outputs = mutableMapOf<Any, Output>()

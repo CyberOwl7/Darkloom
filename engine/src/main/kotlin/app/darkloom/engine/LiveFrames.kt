@@ -21,7 +21,7 @@ internal class LiveFrames(
     private val handler = Handler(thread.looper)
 
     // Everything below is used only on [thread].
-    val renderer by lazy { LiveRenderer(look, match) }
+    val renderer by lazy { LiveRenderer(match, look) }
     var closed = false
         private set
     private var openInputs = 0
