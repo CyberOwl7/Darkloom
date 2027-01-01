@@ -66,6 +66,11 @@ internal class BurstNoise private constructor(private val levels: Array<FloatArr
     }
 }
 
+/** An ordinary function type would make an object of every single number, which takes seconds for a photo. */
+internal fun interface PixelValue {
+    fun at(i: Int): Float
+}
+
 /** What [BurstCleaner] does to fine, medium and coarse detail. */
 internal class Cleaning(
     /** How far above the grain detail has to stand out to stay. */
@@ -87,9 +92,9 @@ internal val COLOUR = Cleaning(floatArrayOf(4f, 4f, 4f), floatArrayOf(0f, 0f, 0.
 internal class BurstCleaner(
     private val width: Int,
     private val height: Int,
-    private val value: (Int) -> Float,
-    private val tone: (Int) -> Float,
-    private val grain: (Int) -> Float,
+    private val value: PixelValue,
+    private val tone: PixelValue,
+    private val grain: PixelValue,
     private val noise: BurstNoise,
     private val cleaning: Cleaning,
 ) {
@@ -111,9 +116,9 @@ internal class BurstCleaner(
         val w = width
         var current = FloatArray(w * h)
         val levels = FloatArray(w * h)
-        rows(h) { y -> for (x in 0 until w) current[y * w + x] = value((from + y) * w + x) }
+        rows(h) { y -> for (x in 0 until w) current[y * w + x] = value.at((from + y) * w + x) }
         rows(count) { y -> out.fill(0f, y * w, (y + 1) * w) }
-        rows(count) { y -> for (x in 0 until w) levels[y * w + x] = tone((top + y) * w + x) }
+        rows(count) { y -> for (x in 0 until w) levels[y * w + x] = tone.at((top + y) * w + x) }
         val skip = top - from
         for (level in 0 until 3) {
             val next = blur(current, w, h, 1 shl level)
@@ -133,7 +138,7 @@ internal class BurstCleaner(
                     val around = square(detail[above + left]) + square(detail[above + x]) + square(detail[above + right]) +
                         square(detail[here + left]) + square(detail[here + x]) + square(detail[here + right]) +
                         square(detail[below + left]) + square(detail[below + x]) + square(detail[below + right])
-                    val expected = PART[level] * noise.at(level, levels[row * w + x]) * grain((top + row) * w + x)
+                    val expected = PART[level] * noise.at(level, levels[row * w + x]) * grain.at((top + row) * w + x)
                     val kept = maxOf(1 - strictness * expected * expected * 9 / maxOf(around, 1e-6f), 0f)
                     out[row * w + x] += detail[here + x] * (rest + (1 - rest) * kept + sharpening * kept)
                 }
