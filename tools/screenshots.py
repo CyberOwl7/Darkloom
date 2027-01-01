@@ -28,7 +28,10 @@ SKIES = [((20, 30, 72), (244, 148, 92)), ((88, 150, 214), (226, 238, 244)), ((60
 
 
 def adb(*args, check=True, binary=False):
-    result = subprocess.run(["adb", *args], capture_output=True)
+    try:
+        result = subprocess.run(["adb", *args], capture_output=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"adb {' '.join(args)} did not answer") from None
     if check and result.returncode:
         raise RuntimeError(f"adb {' '.join(args)}: {result.stderr.decode(errors='replace')}")
     return result.stdout if binary else result.stdout.decode(errors="replace")
@@ -133,12 +136,16 @@ def main():
 
     def shot(name, *steps):
         """Does the steps, then saves the screen, even when a step failed, to show why."""
+        print(name, flush=True)
         try:
             for step in steps:
                 step()
         except RuntimeError as problem:
             missing.append(f"{name}: {problem}")
-        (folder / f"{name}.png").write_bytes(adb("exec-out", "screencap", "-p", binary=True))
+        try:
+            (folder / f"{name}.png").write_bytes(adb("exec-out", "screencap", "-p", binary=True))
+        except RuntimeError as problem:
+            missing.append(f"{name}: {problem}")
 
     fill()
     adb("shell", "pm", "clear", PACKAGE)
