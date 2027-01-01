@@ -103,6 +103,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import app.darkloom.design.Choice
 import app.darkloom.design.EmptyState
 import app.darkloom.design.PillSwitch
 import app.darkloom.design.RecordRed
@@ -477,9 +478,7 @@ private fun RecordingTime(model: CameraModel, modifier: Modifier) {
 /** Appears when the camera sees a close-up or a dark scene. Tapping it turns that automatic mode off or on. */
 @Composable
 private fun SceneChip(scene: SceneMode, on: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
-    Box(Modifier.background(SHADE, RoundedCornerShape(12.dp)).padding(horizontal = 8.dp)) {
-        FilterChip(on, { onChange(!on) }, { Text(scene.label + if (on) "" else " off") }, enabled = enabled)
-    }
+    Choice(scene.label + if (on) "" else " off", on, enabled) { onChange(!on) }
 }
 
 internal val SceneMode.label get() = if (this == SceneMode.NIGHT) "Night" else "Macro"
