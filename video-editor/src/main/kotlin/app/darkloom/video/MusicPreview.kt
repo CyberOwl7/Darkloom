@@ -20,7 +20,11 @@ import kotlin.math.abs
 @OptIn(UnstableApi::class)
 internal class MusicPreview(context: Context, onError: () -> Unit) {
     private var uri: String? = null
-    private var correctedAt = 0L
+    private var startedAt = 0L
+
+    /** How long the music takes to start on this phone, measured again after every start. */
+    private var startDelay = 0L
+    private var measured = false
 
     val player: ExoPlayer = ExoPlayer.Builder(context)
         .setUsePlatformDiagnostics(false)
@@ -55,15 +59,47 @@ internal class MusicPreview(context: Context, onError: () -> Unit) {
         }
         val length = player.duration
         if (length == C.TIME_UNSET || length <= 0) return
-        val wanted = videoMs % length
-        val apart = abs(player.currentPosition - wanted).let { minOf(it, length - it) }
-        val now = SystemClock.elapsedRealtime()
-        // A correction can be heard, so small differences stay and large ones are not corrected again at once.
-        if (!player.playWhenReady || (apart > 100 && now - correctedAt > 1_000)) {
-            if (apart > 20) player.seekTo(wanted)
-            correctedAt = now
+        val behind = behind(videoMs, length)
+        val sinceStart = SystemClock.elapsedRealtime() - startedAt
+        when {
+            !player.playWhenReady -> start(videoMs, length)
+            // Its place means nothing until the sound really runs.
+            !player.isPlaying || sinceStart < 400 -> return
+            abs(behind) > 500 && sinceStart > 2_000 -> start(videoMs, length)
+            else -> {
+                if (!measured) startDelay = (startDelay + behind).coerceIn(0, 400)
+                measured = true
+                keepPace(behind)
+            }
         }
+    }
+
+    /** How far the music is behind the video, or ahead of it if negative, when it repeats every [length] ms. */
+    private fun behind(videoMs: Long, length: Long): Long {
+        val apart = (videoMs - player.currentPosition).mod(length)
+        return if (apart > length / 2) apart - length else apart
+    }
+
+    /** The video does not wait for the music, so the music starts as far ahead as it was late last time. */
+    private fun start(videoMs: Long, length: Long) {
+        player.setPlaybackSpeed(1f)
+        player.seekTo((videoMs + startDelay) % length)
         player.play()
+        startedAt = SystemClock.elapsedRealtime()
+        measured = false
+    }
+
+    /** Catches up by playing slightly faster or slower at the same pitch. A jump would be heard as a gap. */
+    private fun keepPace(behind: Long) {
+        val speed = player.playbackParameters.speed
+        val wanted = when {
+            behind > 40 -> 1.05f
+            behind < -40 -> 0.95f
+            // Once begun, go on until nearly level, or the speed would keep switching.
+            speed > 1 && behind > 15 || speed < 1 && behind < -15 -> speed
+            else -> 1f
+        }
+        if (wanted != speed) player.setPlaybackSpeed(wanted)
     }
 
     fun release() = player.release()
