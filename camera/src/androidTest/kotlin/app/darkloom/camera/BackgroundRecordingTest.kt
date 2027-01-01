@@ -38,7 +38,7 @@ class BackgroundRecordingTest {
     private lateinit var activity: ComponentActivity
     private lateinit var model: CameraModel
 
-    @Before fun openCamera() {
+    @Before fun openScreen() {
         for (permission in listOf("CAMERA", "RECORD_AUDIO", "POST_NOTIFICATIONS")) {
             instrumentation.uiAutomation.grantRuntimePermission(context.packageName, "android.permission.$permission")
         }
@@ -47,8 +47,13 @@ class BackgroundRecordingTest {
         showScreen()
         val intent = Intent(context, ComponentActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         activity = instrumentation.startActivitySync(intent) as ComponentActivity
+    }
+
+    /** With [matching], the screen and the recording are drawn together, as on a phone with several lenses. */
+    private fun openCamera(matching: Boolean) {
         onMain {
             model = CameraModel(context)
+            model.matchLenses = matching
             model.switchMode(CameraMode.VIDEO)
             activity.setContent { CameraScreen(model, onOpenGallery = {}) }
         }
@@ -62,19 +67,26 @@ class BackgroundRecordingTest {
         if (::model.isInitialized) model.lastSaved?.let { context.contentResolver.delete(it, null, null) }
     }
 
-    @Test fun recordsWhileMinimizedAndWhileTheScreenIsOff() {
+    @Test fun recordsWhileMinimizedAndWhileTheScreenIsOff() = recordWhileHidden(matching = false)
+
+    @Test fun recordsWhileHiddenWithMatchedLenses() = recordWhileHidden(matching = true)
+
+    private fun recordWhileHidden(matching: Boolean) {
+        openCamera(matching)
         onMain { model.startRecording() }
         recordMore("on the screen")
         val surface = model.surface
 
         shell("input keyevent HOME")
         waitFor("The app is still shown") { activity.lifecycle.currentState == Lifecycle.State.CREATED }
+        val hiddenFrom = model.recordedNs / 1_000
         recordMore("minimized")
         shell("input keyevent SLEEP")
         waitFor("The screen is still on") { !power.isInteractive }
         recordMore("with the screen off")
         assertEquals("Recording video", notification()?.extras?.getString(Notification.EXTRA_TITLE))
 
+        val hiddenTo = model.recordedNs / 1_000
         showScreen()
         val back = Intent(context, ComponentActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -90,14 +102,26 @@ class BackgroundRecordingTest {
         // An emulator's camera alone can pause for half a second. Short gaps in the picture need a check on a phone.
         for ((kind, limit) in listOf("video/" to 1_000_000, "audio/" to 500_000)) {
             val times = sampleTimes(saved, kind)
-            val (longestGap, place) = times.zipWithNext { a, b -> b - a to a }.maxBy { it.first }
-            Log.i("BackgroundRecordingTest", "$kind ${times.size} samples, longest gap $longestGap us at $place us")
+            val gaps = times.zipWithNext { a, b -> a - times[0] to b - a }
+            val longestGap = gaps.maxOf { it.second }
+            val (hidden, shown) = gaps.partition { it.first in hiddenFrom..hiddenTo }
+            fun rate(gaps: List<Pair<Long, Long>>) = gaps.size * 1e6 / gaps.sumOf { it.second }
+            Log.i("BackgroundRecordingTest", "$kind ${times.size} samples, longest gap $longestGap us, matching $matching, " +
+                "a second: %.1f hidden, %.1f shown, longest gap hidden ${hidden.maxOf { it.second }} us, at ${gaps.maxBy { it.second }.first} us, hidden from $hiddenFrom to $hiddenTo us"
+                    .format(rate(hidden), rate(shown)))
             assertTrue("$kind ends at ${times.last()} of $recorded us", times.last() > recorded - 1_000_000)
-            assertTrue("$kind stops for $longestGap us at $place us", longestGap < limit)
+            if (matching && kind == "video/") {
+                // An emulator without a graphics chip draws matched pictures slowly. Being hidden must not add to that.
+                assertTrue("Hidden, it records too few pictures", rate(hidden) > rate(shown) / 2)
+                assertTrue("It stops while hidden", hidden.maxOf { it.second } < maxOf(1_000_000, 2 * shown.maxOf { it.second }))
+            } else {
+                assertTrue("$kind stops for $longestGap us", longestGap < limit)
+            }
         }
     }
 
     @Test fun theNotificationPausesAndStops() {
+        openCamera(matching = false)
         onMain { model.startRecording() }
         recordMore("on the screen")
         shell("input keyevent HOME")

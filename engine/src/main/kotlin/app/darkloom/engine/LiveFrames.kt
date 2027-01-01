@@ -4,6 +4,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
 import androidx.camera.core.SurfaceRequest
+import app.darkloom.core.LensMatch
 import app.darkloom.core.Look
 
 /**
@@ -14,12 +15,13 @@ internal class LiveFrames(
     look: () -> Look,
     private val onFrameStats: (FrameStats) -> Unit,
     private val onSample: ((IntArray) -> Unit)?,
+    match: LensMatch? = null,
 ) {
     private val thread = HandlerThread("LookCamera").apply { start() }
     private val handler = Handler(thread.looper)
 
     // Everything below is used only on [thread].
-    val renderer by lazy { LiveRenderer(look) }
+    val renderer by lazy { LiveRenderer(match, look) }
     var closed = false
         private set
     private var openInputs = 0

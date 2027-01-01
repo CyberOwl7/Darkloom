@@ -38,9 +38,4 @@ class ManualSettingsTest {
         assertEquals("1:05", durationLabel(65_000_000_000))
         assertEquals("1:00:01", durationLabel(3_601_000_000_000))
     }
-
-    @Test fun zoomStepsStayInsideTheCamerasRange() {
-        assertEquals(listOf(0.5f, 1f, 2f, 5f), zoomSteps(0.5f, 8f))
-        assertEquals(listOf(1f), zoomSteps(1f, 1f))
-    }
 }

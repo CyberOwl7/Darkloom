@@ -1,5 +1,6 @@
 package app.darkloom.camera
 
+import android.annotation.SuppressLint
 import android.content.ContentResolver
 import android.content.ContentValues
 import android.graphics.ImageFormat
@@ -14,6 +15,7 @@ import android.media.ExifInterface
 import android.net.Uri
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
+import android.util.Log
 import android.util.Size
 import androidx.camera.camera2.interop.camera2Interop
 import androidx.camera.camera2.interop.cameraCharacteristics
@@ -36,34 +38,70 @@ import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.nio.ByteBuffer
+import kotlin.math.abs
 
 internal const val RAW_TYPE = "image/x-adobe-dng"
+private const val TAG = "RawFiles"
 
 /**
  * Takes a RAW photo (DNG) and its JPEG. CameraX can save both itself, but gives every DNG the time, exposure and
  * white balance of the first one, because it makes one [DngCreator] and keeps it.
  */
-internal class RawFiles(private val resolver: ContentResolver) {
+internal class RawFiles(
+    private val resolver: ContentResolver,
+    private val lensCharacteristics: (String) -> CameraCharacteristics,
+) {
     private val results = StillResults()
 
-    /** Call this while setting up the camera: a DNG needs what the camera reports about its photo. */
-    fun listen(builder: ImageCapture.Builder) {
-        builder.camera2Interop { stillCaptureCallback = results }
+    /**
+     * Call this while setting up the camera: a DNG needs what the camera reports about its photo. CameraX 1.7.0
+     * passes the lens of a [androidx.camera.core.CameraSelector] on to the preview but not to photos, which would
+     * then come from the main lens. So [lensId], if any, is set here too, for the whole session. It also picks sizes
+     * the main lens has, and Android replaces one that [lensId] lacks by at most 1920 pixels. So the size is set too.
+     */
+    @SuppressLint("RestrictedApi")
+    fun listen(builder: ImageCapture.Builder, lensId: String?) {
+        builder.camera2Interop {
+            stillCaptureCallback = results
+            if (lensId != null) physicalCameraId = lensId
+        }
+        if (lensId == null) return
+        val lens = lensCharacteristics(lensId)
+        val sizes = lens.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+        // A DNG has to cover the whole sensor.
+        val size = lens.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+        val isOffered = listOf(ImageFormat.RAW_SENSOR, ImageFormat.JPEG).all { sizes?.getOutputSizes(it)?.contains(size) == true }
+        if (size != null && isOffered) {
+            builder.setCustomOrderedResolutions(listOf(size))
+        } else {
+            Log.w(TAG, "Lens $lensId has no RAW and JPEG of $size")
+        }
     }
 
-    /** Returns the files it could save, at most two. [newFile] describes one from its extension and type. */
+    /**
+     * Returns the files it could save, at most two. [lensId] is the lens that was opened by itself, if any: its
+     * DNG needs its own colours and noise. [newFile] describes a file from its extension and type.
+     */
     suspend fun take(
         capture: ImageCapture,
         camera: CameraInfo,
+        lensId: String?,
         newFile: (extension: String, mimeType: String) -> ContentValues,
     ): List<Uri> {
         val saved = mutableListOf<Uri>()
-        val characteristics = camera.cameraCharacteristics
+        val characteristics = if (lensId == null) camera.cameraCharacteristics else lensCharacteristics(lensId)
         capture.takeBoth().flowOn(Dispatchers.Main).collect { photo ->
             val uri = when (photo) {
                 is Taken.Jpeg -> save(newFile("jpg", "image/jpeg"), photo.orientation) { it.write(photo.bytes) }
-                is Taken.Raw -> results.at(photo.timestamp)?.let { result ->
-                    save(newFile("dng", RAW_TYPE)) { photo.writeDng(it, characteristics, result) }
+                is Taken.Raw -> {
+                    val result = results.at(photo.timestamp, lensId)
+                    if (result == null) Log.w(TAG, "No details for the ${photo.size} RAW photo of lens $lensId at ${photo.timestamp}")
+                    val saved = result?.let { save(newFile("dng", RAW_TYPE)) { out -> photo.writeDng(out, characteristics, it) } }
+                    if (saved == null) {
+                        val sensor = characteristics.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+                        Log.w(TAG, "No DNG: the photo is ${photo.size}, the sensor of lens $lensId is $sensor")
+                    }
+                    saved
                 }
             }
             if (uri != null) saved += uri
@@ -88,11 +126,14 @@ internal class RawFiles(private val resolver: ContentResolver) {
             }
             resolver.update(uri, ContentValues().apply { put(MediaColumns.IS_PENDING, 0) }, null, null)
             return uri
-        } catch (_: IOException) {
-        } catch (_: RuntimeException) {
+        } catch (e: IOException) {
+            Log.w(TAG, "Not saved", e)
+        } catch (e: RuntimeException) {
             // MediaStore and DngCreator report full storage and missing details in several ways.
-        } catch (_: AssertionError) {
+            Log.w(TAG, "Not saved", e)
+        } catch (e: AssertionError) {
             // DngCreator throws this for a picture size it did not expect.
+            Log.w(TAG, "Not saved", e)
         }
         if (uri != null) resolver.delete(uri, null, null)
         return null
@@ -183,7 +224,22 @@ private class StillResults : CameraCaptureSession.CaptureCallback() {
         latest.update { (it + result).takeLast(4) }
     }
 
-    suspend fun at(timestamp: Long): TotalCaptureResult? = withTimeoutOrNull(2_000) {
-        latest.mapNotNull { all -> all.find { it.get(CaptureResult.SENSOR_TIMESTAMP) == timestamp } }.first()
+    suspend fun at(timestamp: Long, lensId: String?): TotalCaptureResult? {
+        fun TotalCaptureResult.isAt(slack: Long) = listOf(of(lensId), this).any { result ->
+            result.get(CaptureResult.SENSOR_TIMESTAMP)?.let { abs(it - timestamp) <= slack } == true
+        }
+        val exact = withTimeoutOrNull(2_000) { latest.mapNotNull { all -> all.find { it.isAt(0) } }.first() }
+        // Two lenses can report slightly different times for one photo. Photos are never this close together.
+        val found = exact ?: latest.value.findLast { it.isAt(SAME_PHOTO_NS) }
+        if (exact == null) {
+            Log.w(TAG, "Photo at $timestamp, reports at " + latest.value.joinToString { result ->
+                "${result.get(CaptureResult.SENSOR_TIMESTAMP)} (lenses ${result.physicalCameraTotalResults.keys})"
+            })
+        }
+        return found?.of(lensId)
+    }
+
+    private companion object {
+        const val SAME_PHOTO_NS = 50_000_000L
     }
 }
