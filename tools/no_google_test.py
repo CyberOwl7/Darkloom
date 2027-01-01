@@ -161,6 +161,8 @@ def use_locked():
         adb("shell", "input", "text", PIN)
         adb("shell", "input", "keyevent", "ENTER")
         wait_for("Search")
+        # The gallery still has the search open from before. After that, going back leads to the camera.
+        tap("Close search")
         back()
         wait_for("Take photo")
         print("The camera opened over the lock screen, and the gallery only after the PIN", flush=True)
