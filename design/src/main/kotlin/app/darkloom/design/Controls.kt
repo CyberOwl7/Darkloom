@@ -180,7 +180,8 @@ fun Choice(label: String, selected: Boolean, enabled: Boolean = true, onClick: (
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            label, Modifier.background(back, CircleShape).padding(horizontal = 16.dp, vertical = 8.dp),
+            // The space above and below keeps rows of pills apart in large text.
+            label, Modifier.padding(vertical = 4.dp).background(back, CircleShape).padding(horizontal = 16.dp, vertical = 8.dp),
             words, maxLines = 1, style = MaterialTheme.typography.labelLarge,
         )
     }
