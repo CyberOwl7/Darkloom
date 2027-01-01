@@ -28,6 +28,8 @@ Put each new part in its own module (next: `photo-editor`, `video-editor`), depe
 - SDR colour reaches the shader sRGB-encoded. Media3 supplies HDR as linear BT.2020 (`uLinearHdr`), which has no test yet.
 - A photo's Ultra HDR gain map must survive every edit. Today it is copied unchanged.
 - The activity handles its own configuration changes, so turning the phone never stops a recording.
+- A recording goes on while the app is hidden or the screen is off. `RecordingService` makes Android allow it, and
+  `CameraLifecycle` keeps the camera open. Nothing may give the preview a new surface meanwhile: that restarts the camera.
 - Favourites and trash are Android's own, so other apps see them. Android asks the user unless they allow "manage media".
 - Checking for updates sends nothing about the user or phone. Nothing else in the app may use the internet.
 - `EglSession` never terminates the EGL display, because Media3 shares it.
@@ -40,7 +42,7 @@ Put each new part in its own module (next: `photo-editor`, `video-editor`), depe
 ## Build and test
 
     python tools/build.py    # unit tests, lint and debug app; --install puts it on a phone. CI runs this too
-    ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :search:connectedDebugAndroidTest    # needs a phone or emulator
+    ./gradlew :camera:connectedDebugAndroidTest :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :search:connectedDebugAndroidTest    # needs a phone or emulator
 
 `tools/publish.py` signs a build and publishes it to GitHub Releases. Only run it without `--dry-run` when the user asks.
 The version is the release tag; it is not stored in the code. Only published builds know the update address.

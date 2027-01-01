@@ -18,7 +18,7 @@ So far it has a camera, a gallery and one filter engine for photos, video and th
 
     python tools/build.py              # test and build
     python tools/build.py --install    # and put it on a connected phone
-    ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :search:connectedDebugAndroidTest   # needs a phone or emulator
+    ./gradlew :camera:connectedDebugAndroidTest :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :search:connectedDebugAndroidTest   # needs a phone or emulator
 
 The look is defined twice on purpose: `look.glsl` for the GPU and `LookMath.kt` for the CPU. Change
 both together, or the tests fail.
