@@ -31,6 +31,9 @@ import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.math.log2
 import kotlin.math.pow
@@ -80,26 +83,47 @@ class LensSwitchTest {
     }
 
     /**
-     * Needs a phone with several lenses, held still in front of a lit, detailed scene. Creeps over every
-     * change of lens, so that two neighbouring pictures show nearly the same view and any jump is the lens.
-     * The log, under LensSwitch, has the numbers for each picture.
+     * These need a phone with several lenses, held still in front of a lit, detailed scene. They creep over a change
+     * of lens, so that two neighbouring pictures show nearly the same view and any jump is the lens. The log, under
+     * LensSwitch, has the numbers for each picture.
      */
-    @Test fun changingLensShowsNoJump() {
+    @Test fun changingToAWiderLensShowsNoJump() = creepOver { it.zoom < 0.95f }
+
+    @Test fun changingToALongerLensShowsNoJump() = creepOver { it.zoom > 1.05f }
+
+    private fun creepOver(isMeant: (Lens) -> Boolean) {
+        openVideo(matching = true)
+        val lenses = model.features.lenses
+        Log.i(TAG, lenses.joinToString { it.label + " at %.2fx".format(it.zoom) })
+        assumeTrue("No such lens", lenses.any(isMeant))
+        val wrong = mutableListOf<String>()
+        for (lens in lenses.filter(isMeant)) {
+            val from = if (lens.zoom < 1f) 0.8f else lens.zoom * 0.85f
+            val to = if (lens.zoom < 1f) 1.2f else lens.zoom * 1.35f
+            for (byHand in listOf(false, true)) {
+                val plain = measure(from, to, byHand, matching = false)
+                val matched = measure(from, to, byHand, matching = true)
+                val title = "${lens.name}, by hand $byHand"
+                if (matched.changedLens && matched.biggest > 0.08f) wrong += "$title: ${matched.biggest} stops"
+                if (matched.biggest > plain.biggest + 0.02f) wrong += "$title: ${plain.biggest} stops became ${matched.biggest}"
+                if (matched.rate < plain.rate * 0.9f) wrong += "$title: ${plain.rate} pictures a second became ${matched.rate}"
+            }
+        }
+        assertTrue(wrong.joinToString("; "), wrong.isEmpty())
+    }
+
+    /** What a user does: the zoom buttons, in both directions. The log says what the matching did. */
+    @Test fun zoomButtonsGlideOverEveryLens() {
         openVideo(matching = true)
         val lenses = model.features.lenses
         assumeTrue("One lens", lenses.size > 1)
-        Log.i(TAG, lenses.joinToString { it.label + " at %.2fx".format(it.zoom) })
-        val jumps = mutableListOf<String>()
-        for (lens in lenses.filter { it.zoom != 1f }) {
-            val from = if (lens.zoom < 1f) 0.8f else lens.zoom * 0.85f
-            val to = if (lens.zoom < 1f) 1.2f else lens.zoom * 1.35f
-            for (byHand in listOf(false, true)) for (matching in listOf(false, true)) {
-                val jump = measure(from, to, byHand, matching) ?: continue
-                if (matching && jump > 0.08f) jumps += "${lens.name}, by hand $byHand: $jump stops"
+        onMain { model.onHidden = { Log.i(TAG, "buttons at %.2fx: $it".format(model.zoom?.zoomRatio)) } }
+        record({
+            for (lens in lenses + lenses.reversed()) {
+                onMain { model.zoomTo(lens.zoom * 1.1f) }
+                SystemClock.sleep(3_500)
             }
-        }
-        glideOverEveryLens(lenses)
-        assertTrue(jumps.joinToString("; "), jumps.isEmpty())
+        }) { _, video -> Log.i(TAG, "buttons: %.1f pictures a second".format(compare("buttons", video).rate)) }
     }
 
     /**
@@ -132,15 +156,22 @@ class LensSwitchTest {
                     wrong += "${lens.name}: saved only ${files.values}"
                     continue
                 }
-                val (rawFocal, jpegFocal) = listOf(raw, jpeg).map(::focalLength)
-                val rawPicture = small(RawPictures.open(context.contentResolver, raw, 640))
-                val jpegPicture = small(ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, jpeg)) { decoder, _, _ ->
+                keep(raw, "${lens.name}.dng")
+                keep(jpeg, "${lens.name}.jpg")
+                val rawFocal = rawFocalLength(raw)
+                val jpegFocal = focalLength(jpeg)
+                val rawOpened = RawPictures.open(context.contentResolver, raw, 640)
+                val jpegOpened = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, jpeg)) { decoder, _, _ ->
                     decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                })
+                }
+                val rawPicture = small(rawOpened)
+                val jpegPicture = small(jpegOpened)
                 val likeness = likeness(rawPicture, jpegPicture)
                 val colour = listOf(16, 8, 0).map { shift -> step(jpegPicture, rawPicture, shift) }
                 Log.i(TAG, "RAW ${lens.label}: focal length $rawFocal mm, JPEG $jpegFocal mm, likeness $likeness, " +
-                    "RAW brighter by $colour stops")
+                    "RAW brighter by $colour stops, " +
+                    "opened at ${rawOpened.width}x${rawOpened.height} and ${jpegOpened.width}x${jpegOpened.height}, " +
+                    "turned over ${likeness(rawPicture.reversedArray(), jpegPicture)}")
                 if (abs(rawFocal / jpegFocal - 1) > 0.02 || likeness < 0.8) wrong += "${lens.name}: $rawFocal and $jpegFocal mm, likeness $likeness"
             } finally {
                 files.keys.forEach { context.contentResolver.delete(it, null, null) }
@@ -171,6 +202,17 @@ class LensSwitchTest {
         ExifInterface(it).getAttributeDouble(ExifInterface.TAG_FOCAL_LENGTH, 0.0)
     }
 
+    /** DngCreator writes the focal length in the file's first directory, where ExifInterface does not look. */
+    private fun rawFocalLength(uri: Uri): Double {
+        val file = ByteBuffer.wrap(context.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
+        file.order(if (file.get(0) == 'I'.code.toByte()) ByteOrder.LITTLE_ENDIAN else ByteOrder.BIG_ENDIAN)
+        val directory = file.getInt(4)
+        val entries = file.getShort(directory).toInt()
+        val entry = (0 until entries).map { directory + 2 + it * 12 }.find { file.getShort(it).toInt() and 0xFFFF == 0x920A } ?: return 0.0
+        val value = file.getInt(entry + 8)
+        return file.getInt(value).toDouble() / file.getInt(value + 4)
+    }
+
     private fun small(picture: Bitmap): IntArray {
         // Upright photos are tall, and the numbers only need the same shape on both sides.
         val pixels = IntArray(WIDTH * HEIGHT)
@@ -190,20 +232,10 @@ class LensSwitchTest {
         return a.indices.sumOf { a[it] * b[it] } / sqrt(a.sumOf { it * it } * b.sumOf { it * it })
     }
 
-    /** What a user does: the zoom buttons, in both directions. The log says what the matching did. */
-    private fun glideOverEveryLens(lenses: List<Lens>) {
-        openVideo(matching = true)
-        onMain { model.onHidden = { Log.i(TAG, "buttons at %.2fx: $it".format(model.zoom?.zoomRatio)) } }
-        record({
-            for (lens in lenses + lenses.reversed()) {
-                onMain { model.zoomTo(lens.zoom * 1.1f) }
-                SystemClock.sleep(3_500)
-            }
-        }) { _, _ -> }
-    }
+    /** [biggest] is the biggest step in brightness or colour between two pictures, in stops. [rate] is pictures a second. */
+    private class Measured(val biggest: Float, val rate: Float, val changedLens: Boolean = false)
 
-    /** The biggest step in brightness or colour between two pictures, or null if the lens never changed. */
-    private fun measure(from: Float, to: Float, byHand: Boolean, matching: Boolean): Float? {
+    private fun measure(from: Float, to: Float, byHand: Boolean, matching: Boolean): Measured {
         openVideo(matching)
         onMain { model.zoomTo(from) }
         SystemClock.sleep(2_000)
@@ -211,7 +243,7 @@ class LensSwitchTest {
         SystemClock.sleep(500)
         val title = "%.2f to %.2f, by hand $byHand, matching $matching".format(from, to)
         val frames = mutableListOf<FrameReport>()
-        var biggest = 0f
+        var measured = Measured(0f, 0f)
         onMain {
             model.onFrame = { synchronized(frames) { frames += it } }
             model.onHidden = { Log.i(TAG, "$title: $it") }
@@ -223,7 +255,10 @@ class LensSwitchTest {
                 onMain { model.pinchTo(from * (to / from).pow(share)) }
                 SystemClock.sleep(33)
             }
-        }) { _, video -> biggest = compare(title, video) }
+        }) { _, video ->
+            measured = compare(title, video)
+            if (!matching && !byHand) keep(video, title)
+        }
         onMain { model.onFrame = null }
         val reports = synchronized(frames) { frames.toList() }
         reports.zipWithNext().withIndex().filter { (_, pair) -> pair.first.cameraId != pair.second.cameraId }
@@ -232,15 +267,25 @@ class LensSwitchTest {
                 Log.i(TAG, "$title: picture ${i + 1} at ${new.zoom}x, camera ${old.cameraId} to ${new.cameraId}, " +
                     "${old.exposure} to ${new.exposure}, six later ${reports.getOrNull(i + 7)?.exposure}")
             }
-        Log.i(TAG, "$title: biggest step $biggest stops")
-        return biggest.takeIf { reports.mapNotNull { it.cameraId }.distinct().size > 1 }
+        Log.i(TAG, "$title: biggest step ${measured.biggest} stops, %.1f pictures a second".format(measured.rate))
+        return Measured(measured.biggest, measured.rate, reports.mapNotNull { it.cameraId }.distinct().size > 1)
     }
 
-    private fun compare(title: String, video: Uri): Float {
+    /** Puts a copy in this test's own folder, to study later. It goes when the test app is removed. */
+    private fun keep(file: Uri, name: String) {
+        val copy = File(context.getExternalFilesDir(null), name.replace(Regex("[^A-Za-z0-9.]+"), "-"))
+        context.contentResolver.openInputStream(file)!!.use { from -> copy.outputStream().use { from.copyTo(it) } }
+    }
+
+    private fun compare(title: String, video: Uri): Measured {
+        var first = 0L
+        var last = 0L
         var before: IntArray? = null
         var number = 0
         var biggest = 0f
-        readVideo(context, video, WIDTH, HEIGHT) { now ->
+        readVideo(context, video, WIDTH, HEIGHT) { now, timeUs ->
+            if (before == null) first = timeUs
+            last = timeUs
             before?.let { old ->
                 // Find the same place first, or a moved edge would count as a change in brightness.
                 val (x, y) = shift(old, now)
@@ -251,7 +296,7 @@ class LensSwitchTest {
             before = now
             number++
         }
-        return biggest
+        return Measured(biggest, if (last > first) (number - 1) * 1e6f / (last - first) else 0f)
     }
 
     private fun step(old: IntArray, now: IntArray, shift: Int, dx: Int = 0, dy: Int = 0): Float {
@@ -265,17 +310,28 @@ class LensSwitchTest {
         return if (stops.isEmpty()) 0f else stops.sorted()[stops.size / 2]
     }
 
-    /** How far the view moved, in 1/160 of its width. */
+    /** How far the view moved, in 1/160 of its width. Looks at half the size first, because trying every place is slow. */
     private fun shift(old: IntArray, now: IntArray): Pair<Int, Int> {
-        fun green(pixels: IntArray, x: Int, y: Int) = (pixels[y * WIDTH + x] shr 8) and 0xFF
-        val places = (-REACH..REACH).flatMap { x -> (-REACH..REACH).map { y -> x to y } }
+        val (x, y) = bestShift(half(old), half(now), WIDTH / 2, around = 0 to 0, reach = REACH / 2 - 1, edge = REACH / 2)
+        return bestShift(old, now, WIDTH, around = 2 * x to 2 * y, reach = 1, edge = REACH)
+    }
+
+    private fun bestShift(old: IntArray, now: IntArray, width: Int, around: Pair<Int, Int>, reach: Int, edge: Int): Pair<Int, Int> {
+        fun green(pixels: IntArray, x: Int, y: Int) = (pixels[y * width + x] shr 8) and 0xFF
+        val places = (-reach..reach).flatMap { x -> (-reach..reach).map { y -> around.first + x to around.second + y } }
         return places.minBy { (dx, dy) ->
             var difference = 0
-            for (y in REACH until HEIGHT - REACH step 2) for (x in REACH until WIDTH - REACH step 2) {
+            for (y in edge until old.size / width - edge step 2) for (x in edge until width - edge step 2) {
                 difference += abs(green(now, x + dx, y + dy) - green(old, x, y))
             }
             difference
         }
+    }
+
+    /** Green only. */
+    private fun half(pixels: IntArray) = IntArray(pixels.size / 4) {
+        val corner = it / (WIDTH / 2) * 2 * WIDTH + it % (WIDTH / 2) * 2
+        listOf(0, 1, WIDTH, WIDTH + 1).sumOf { next -> (pixels[corner + next] shr 8) and 0xFF } / 4 shl 8
     }
 
     private fun openVideo(matching: Boolean) = open(CameraMode.VIDEO, matching)

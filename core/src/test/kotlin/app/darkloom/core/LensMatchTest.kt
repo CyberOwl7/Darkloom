@@ -40,7 +40,17 @@ class LensMatchTest {
 
     private fun at(frame: Int) = 5_000_000_000L + frame * 33_333_333L
 
-    private fun LensMatch.see(pixels: IntArray, frame: Int) = next(pixels, WIDTH, at(frame))
+    private var last = IntArray(0)
+
+    private fun LensMatch.see(pixels: IntArray, frame: Int): LensMatch.Correction {
+        val before = last
+        last = pixels
+        return next(object : LensMatch.Pictures {
+            override fun rough() = IntArray(pixels.size / 4) { pixels[it / (WIDTH / 2) * 2 * WIDTH + it % (WIDTH / 2) * 2] }
+            override fun now() = pixels
+            override fun before() = before
+        }, at(frame))
+    }
 
     private fun assertStops(expected: FloatArray, seen: LensMatch.Correction, tolerance: Float = 0.03f) {
         for (i in 0..2) assertEquals(expected[i], log2(seen.gain[i]), tolerance)
@@ -69,7 +79,7 @@ class LensMatchTest {
     }
 
     @Test fun whileZoomingAJumpIsHiddenBeforeThePhoneReportsIt() {
-        val match = LensMatch().apply { isZooming = true }
+        val match = LensMatch().apply { isNearChange = true }
         match.see(same, 0)
         assertStops(hidden, match.see(warmer, 1))
         // The late report must not count the same jump twice.
@@ -93,7 +103,7 @@ class LensMatchTest {
     }
 
     @Test fun somethingMovingWhileZoomingIsLeftAlone() {
-        val match = LensMatch().apply { isZooming = true }
+        val match = LensMatch().apply { isNearChange = true }
         match.see(same, 0)
         val bright = picture(floatArrayOf(1f, 1f, 1f))
         val partly = IntArray(same.size) { if (it < same.size / 5) bright[it] else same[it] }
@@ -101,21 +111,20 @@ class LensMatchTest {
     }
 
     @Test fun zoomingByItselfChangesNothing() {
-        val match = LensMatch().apply { isZooming = true }
+        val match = LensMatch().apply { isNearChange = true }
         for (i in 0..10) assertStops(none, match.see(picture(zoom = 1.05f.pow(i)), i), 0f)
     }
 
     /** The lenses sit side by side, so the view jumps at the change, here while the zoom moves too. */
     @Test fun aMovedViewIsMovedBackAndThenLetGo() {
         for (zoom in listOf(1f, 1.04f)) {
-            val match = LensMatch().apply { isZooming = true; isNearChange = true }
+            val match = LensMatch().apply { isNearChange = true }
             for (i in 0..30) match.see(same, i)
             val seen = match.see(picture(warm, moveX = 0.006f, moveY = -0.025f, zoom = zoom), 31)
             assertStops(hidden, seen, 0.05f)
             assertEquals(0.006f, seen.x, 0.005f)
             assertEquals(-0.025f, seen.y, 0.005f)
             assertEquals(1.08f, seen.zoom, 0.005f)
-            match.isZooming = false
             match.isNearChange = false
             val after = picture(warm, moveX = 0.006f, moveY = -0.025f, zoom = zoom)
             var last = seen
@@ -130,6 +139,30 @@ class LensMatchTest {
         }
     }
 
+    /** The view moves and a bright wall fills more of it, as on a real phone. That is no reason to darken everything. */
+    @Test fun aBrightWallComingIntoViewIsNotABrighterLens() {
+        fun wall(stops: Float, move: Float) = picture(floatArrayOf(stops, stops, stops), moveX = move).also {
+            for (place in it.indices) if (place % WIDTH > WIDTH * (0.5f + move)) {
+                val level = (LookMath.toEncoded(0.5f * 2f.pow(stops)) * 255).roundToInt()
+                it[place] = (0xFF shl 24) or (level * 0x10101)
+            }
+        }
+        val match = LensMatch().apply { isNearChange = true }
+        for (i in 0..30) match.see(wall(0f, 0f), i)
+        match.lensChanged(at(31))
+        val seen = match.see(wall(0.05f, -0.035f), 31)
+        assertStops(floatArrayOf(-0.05f, -0.05f, -0.05f), seen, 0.03f)
+        assertEquals(-0.035f, seen.x, 0.006f)
+    }
+
+    @Test fun picturesThatCannotBeComparedAreLeftAlone() {
+        val match = LensMatch()
+        match.see(same, 0)
+        match.lensChanged(at(1))
+        val noise = IntArray(same.size) { (0xFF shl 24) or (random.nextInt(20, 240) * 0x10101) }
+        assertStops(none, match.see(noise, 1), 0f)
+    }
+
     @Test fun aGainMultipliesLight() {
         val plain = Look(exposure = 1f).uniforms()
         val stage = plain.withGain(floatArrayOf(0.5f, 1f, 2f)).stages.first()
@@ -138,7 +171,7 @@ class LensMatchTest {
     }
 
     private companion object {
-        const val WIDTH = 128
-        const val HEIGHT = 96
+        const val WIDTH = LensMatch.WIDTH
+        const val HEIGHT = LensMatch.HEIGHT
     }
 }

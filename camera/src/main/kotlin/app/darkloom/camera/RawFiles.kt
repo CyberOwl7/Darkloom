@@ -14,6 +14,7 @@ import android.media.ExifInterface
 import android.net.Uri
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
+import android.util.Log
 import android.util.Size
 import androidx.camera.camera2.interop.camera2Interop
 import androidx.camera.camera2.interop.cameraCharacteristics
@@ -36,8 +37,10 @@ import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.nio.ByteBuffer
+import kotlin.math.abs
 
 internal const val RAW_TYPE = "image/x-adobe-dng"
+private const val TAG = "RawFiles"
 
 /**
  * Takes a RAW photo (DNG) and its JPEG. CameraX can save both itself, but gives every DNG the time, exposure and
@@ -69,8 +72,10 @@ internal class RawFiles(
         capture.takeBoth().flowOn(Dispatchers.Main).collect { photo ->
             val uri = when (photo) {
                 is Taken.Jpeg -> save(newFile("jpg", "image/jpeg"), photo.orientation) { it.write(photo.bytes) }
-                is Taken.Raw -> results.at(photo.timestamp, lensId)?.let { result ->
-                    save(newFile("dng", RAW_TYPE)) { photo.writeDng(it, characteristics, result) }
+                is Taken.Raw -> {
+                    val result = results.at(photo.timestamp, lensId)
+                    if (result == null) Log.w(TAG, "No details for the ${photo.size} RAW photo of lens $lensId at ${photo.timestamp}")
+                    result?.let { save(newFile("dng", RAW_TYPE)) { out -> photo.writeDng(out, characteristics, it) } }
                 }
             }
             if (uri != null) saved += uri
@@ -95,11 +100,14 @@ internal class RawFiles(
             }
             resolver.update(uri, ContentValues().apply { put(MediaColumns.IS_PENDING, 0) }, null, null)
             return uri
-        } catch (_: IOException) {
-        } catch (_: RuntimeException) {
+        } catch (e: IOException) {
+            Log.w(TAG, "Not saved", e)
+        } catch (e: RuntimeException) {
             // MediaStore and DngCreator report full storage and missing details in several ways.
-        } catch (_: AssertionError) {
+            Log.w(TAG, "Not saved", e)
+        } catch (e: AssertionError) {
             // DngCreator throws this for a picture size it did not expect.
+            Log.w(TAG, "Not saved", e)
         }
         if (uri != null) resolver.delete(uri, null, null)
         return null
@@ -190,11 +198,22 @@ private class StillResults : CameraCaptureSession.CaptureCallback() {
         latest.update { (it + result).takeLast(4) }
     }
 
-    suspend fun at(timestamp: Long, lensId: String?): TotalCaptureResult? = withTimeoutOrNull(2_000) {
-        latest.mapNotNull { all ->
-            // Two lenses can report slightly different times for one photo.
-            all.find { it.of(lensId).get(CaptureResult.SENSOR_TIMESTAMP) == timestamp }
-                ?: all.find { it.get(CaptureResult.SENSOR_TIMESTAMP) == timestamp }
-        }.first().of(lensId)
+    suspend fun at(timestamp: Long, lensId: String?): TotalCaptureResult? {
+        fun TotalCaptureResult.isAt(slack: Long) = listOf(of(lensId), this).any { result ->
+            result.get(CaptureResult.SENSOR_TIMESTAMP)?.let { abs(it - timestamp) <= slack } == true
+        }
+        val exact = withTimeoutOrNull(2_000) { latest.mapNotNull { all -> all.find { it.isAt(0) } }.first() }
+        // Two lenses can report slightly different times for one photo. Photos are never this close together.
+        val found = exact ?: latest.value.findLast { it.isAt(SAME_PHOTO_NS) }
+        if (exact == null) {
+            Log.w(TAG, "Photo at $timestamp, reports at " + latest.value.joinToString { result ->
+                "${result.get(CaptureResult.SENSOR_TIMESTAMP)} (lenses ${result.physicalCameraTotalResults.keys})"
+            })
+        }
+        return found?.of(lensId)
+    }
+
+    private companion object {
+        const val SAME_PHOTO_NS = 50_000_000L
     }
 }

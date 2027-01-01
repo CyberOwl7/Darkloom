@@ -526,7 +526,6 @@ class CameraModel internal constructor(
         if (gliding?.isActive == true) return
         val glide = glide ?: ZoomGlide(range.zoomRatio).also { glide = it }
         gliding = zooming.launch {
-            match?.isZooming = true
             var last = SystemClock.uptimeMillis()
             do {
                 // More often than the camera takes pictures, so that each one gets a zoom of its own.
@@ -536,7 +535,6 @@ class CameraModel internal constructor(
                 last = now
                 camera?.cameraControl?.setZoomRatio(glide.ratio.coerceIn(range.minZoomRatio, range.maxZoomRatio))
             } while (isMoving)
-            match?.isZooming = false
             match?.isNearChange = false
         }
     }

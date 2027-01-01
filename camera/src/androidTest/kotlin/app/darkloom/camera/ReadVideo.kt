@@ -10,7 +10,7 @@ import android.media.MediaFormat
 import android.net.Uri
 
 /** Gives a small copy of every picture in an SDR video, in order. Far faster than MediaMetadataRetriever. */
-internal fun readVideo(context: Context, video: Uri, width: Int, height: Int, onPicture: (IntArray) -> Unit) {
+internal fun readVideo(context: Context, video: Uri, width: Int, height: Int, onPicture: (IntArray, timeUs: Long) -> Unit) {
     val file = MediaExtractor().apply { setDataSource(context, video, null) }
     val track = (0 until file.trackCount).first { file.getTrackFormat(it).getString(MediaFormat.KEY_MIME)!!.startsWith("video/") }
     file.selectTrack(track)
@@ -34,7 +34,7 @@ internal fun readVideo(context: Context, video: Uri, width: Int, height: Int, on
             }
             val output = codec.dequeueOutputBuffer(info, 5_000)
             if (output < 0) continue
-            if (info.size > 0) codec.getOutputImage(output)?.use { onPicture(it.small(width, height)) }
+            if (info.size > 0) codec.getOutputImage(output)?.use { onPicture(it.small(width, height), info.presentationTimeUs) }
             codec.releaseOutputBuffer(output, false)
             if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
         }
