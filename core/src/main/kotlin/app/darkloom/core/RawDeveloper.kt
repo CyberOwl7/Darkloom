@@ -96,7 +96,8 @@ class RawDeveloper(private val dng: Dng) {
     private class Patch(val x: Int, val y: Int, val width: Int, val height: Int, val planes: List<FloatArray>)
 
     private fun tile(scratch: Scratch, settings: RawSettings, step: Int, x: Int, y: Int, width: Int, height: Int): Tile {
-        val grids = List(3) { plane -> Grid(step, dng.warp?.let { Bend(it, it.terms.getOrElse(plane) { _ -> it.terms[0] }, dng) }) }
+        // Most lenses are described once for all three colours, and then each place is worked out only once.
+        val grids = dng.warp?.let { warp -> warp.terms.map { Grid(step, Bend(warp, it, dng)) } } ?: listOf(Grid(step, null))
         val isStraight = dng.warp == null && dng.cropX % step == 0 && dng.cropY % step == 0
 
         var left = Double.MAX_VALUE
@@ -116,32 +117,40 @@ class RawDeveloper(private val dng: Dng) {
         val x0 = floor(left).toInt() - extra
         val y0 = floor(top).toInt() - extra
         val patch = patch(scratch, settings, step, x0, y0, ceil(right).toInt() + extra + 1 - x0, ceil(bottom).toInt() + extra + 1 - y0)
-        val planes = patch.planes.mapIndexed { plane, from ->
-            val to = FloatArray(width * height)
-            val grid = grids[plane]
-            for (py in 0 until height) {
-                if (isStraight) {
-                    System.arraycopy(from, (y0 - patch.y + py) * patch.width + x0 - patch.x, to, py * width, width)
-                    continue
-                }
-                var gx = (grid.x(x, y + py) - patch.x).toFloat()
-                var gy = (grid.y(x, y + py) - patch.y).toFloat()
-                // No lens bends so much that a straight line between places this close is visibly wrong.
-                for (start in 0 until width step BEND_STEP) {
-                    val nextX = (grid.x(x + start + BEND_STEP, y + py) - patch.x).toFloat()
-                    val nextY = (grid.y(x + start + BEND_STEP, y + py) - patch.y).toFloat()
-                    for (i in 0 until min(BEND_STEP, width - start)) {
-                        val part = i / BEND_STEP.toFloat()
-                        to[py * width + start + i] =
-                            smooth(from, patch.width, patch.height, gx + (nextX - gx) * part, gy + (nextY - gy) * part)
-                    }
-                    gx = nextX
-                    gy = nextY
-                }
+        val planes = List(3) { FloatArray(width * height) }
+        if (isStraight) {
+            for ((plane, to) in planes.withIndex()) for (py in 0 until height) {
+                System.arraycopy(patch.planes[plane], (y0 - patch.y + py) * patch.width + x0 - patch.x, to, py * width, width)
             }
-            to
+        } else for ((i, grid) in grids.withIndex()) {
+            val share = if (grids.size == 1) 0..2 else i..i
+            bend(grid, patch, patch.planes.slice(share).toTypedArray(), x, y, width, height, planes.slice(share).toTypedArray())
         }
         return Tile(x, y, width, height, step, planes[0], planes[1], planes[2])
+    }
+
+    /** Reads the pixels of a tile from where the lens put them, in all the colours given. */
+    private fun bend(
+        grid: Grid, patch: Patch, from: Array<FloatArray>, x: Int, y: Int, width: Int, height: Int, to: Array<FloatArray>,
+    ) {
+        for (py in 0 until height) {
+            var gx = (grid.x(x, y + py) - patch.x).toFloat()
+            var gy = (grid.y(x, y + py) - patch.y).toFloat()
+            // No lens bends so much that a straight line between places this close is visibly wrong.
+            for (start in 0 until width step BEND_STEP) {
+                val nextX = (grid.x(x + start + BEND_STEP, y + py) - patch.x).toFloat()
+                val nextY = (grid.y(x + start + BEND_STEP, y + py) - patch.y).toFloat()
+                for (i in 0 until min(BEND_STEP, width - start)) {
+                    val part = i / BEND_STEP.toFloat()
+                    smooth(
+                        from, patch.width, patch.height, gx + (nextX - gx) * part, gy + (nextY - gy) * part,
+                        to, py * width + start + i,
+                    )
+                }
+                gx = nextX
+                gy = nextY
+            }
+        }
     }
 
     /**
@@ -558,7 +567,9 @@ private fun ShadingMap.at(x: Double, y: Double): Float {
 }
 
 /** Reads between pixels with the Catmull-Rom curve, which stays sharper than a plain average. */
-private fun smooth(from: FloatArray, width: Int, height: Int, x: Float, y: Float): Float {
+private fun smooth(
+    from: Array<FloatArray>, width: Int, height: Int, x: Float, y: Float, to: Array<FloatArray>, place: Int,
+) {
     val x0 = floor(x).toInt()
     val y0 = floor(y).toInt()
     val fx = x - x0
@@ -567,12 +578,17 @@ private fun smooth(from: FloatArray, width: Int, height: Int, x: Float, y: Float
     val b = weight(fx)
     val c = weight(1 - fx)
     val d = weight(2 - fx)
+    val e = weight(1 + fy)
+    val f = weight(fy)
+    val g = weight(1 - fy)
+    val h = weight(2 - fy)
     // The patch is a little larger than what is needed, so this only matters for a lens that bends in a strange way.
     val at = (y0 - 1).coerceIn(0, height - 4) * width + (x0 - 1).coerceIn(0, width - 4)
-    fun line(i: Int) = from[i] * a + from[i + 1] * b + from[i + 2] * c + from[i + 3] * d
-    val sum = line(at) * weight(1 + fy) + line(at + width) * weight(fy) +
-        line(at + 2 * width) * weight(1 - fy) + line(at + 3 * width) * weight(2 - fy)
-    return min(sum, 1f)
+    for (plane in from.indices) {
+        val p = from[plane]
+        fun line(i: Int) = p[i] * a + p[i + 1] * b + p[i + 2] * c + p[i + 3] * d
+        to[plane][place] = min(line(at) * e + line(at + width) * f + line(at + 2 * width) * g + line(at + 3 * width) * h, 1f)
+    }
 }
 
 private fun weight(d: Float) = if (d < 1) 1 + d * d * (1.5f * d - 2.5f) else 2 + d * (-4 + d * (2.5f - 0.5f * d))
