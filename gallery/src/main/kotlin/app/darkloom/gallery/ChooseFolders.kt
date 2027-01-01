@@ -42,7 +42,7 @@ internal fun ChooseFolders(
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = bottom + 16.dp)) {
         item(key = "about") {
             Text(
-                "Darkloom shows only the folders you choose, and has read just the names of the others. " +
+                "Darkloom shows only the folders you choose. Of the others it knows just the name and how much is in them. " +
                     "An added folder stays out of the timeline until you choose Timeline.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,

@@ -236,8 +236,8 @@ def main():
     adb("shell", "settings", "put", "system", "font_scale", "1.5")
     shot("23-large-text-camera", start, lambda: tap("Camera controls"))
     shot("24-large-text-photos", lambda: start("gallery"))
-    shot("24b-large-text-folders", lambda: tap("Folders"), lambda: tap("Choose folders"))
     shot("25-large-text-viewer", lambda: tap("Photo, .*", which=1))
+    shot("25b-large-text-folders", back, lambda: tap("Folders"), lambda: tap("Choose folders"))
     shot("26-large-text-editor", lambda: start("editor"), lambda: tap("Light"))
     adb("shell", "settings", "put", "system", "font_scale", "1.0")
     shot("27-camera-grid-and-countdown", start, lambda: tap("Camera controls"), lambda: tap("On"), lambda: tap("10 s"),
