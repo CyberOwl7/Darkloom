@@ -62,7 +62,10 @@ internal fun ControlPanel(
             for (seconds in listOf(0, 3, 10)) {
                 Choice(if (seconds == 0) "Off" else "$seconds s", timer == seconds, enabled) { onTimer(seconds) }
             }
-            Choice("Grid", grid) { onGrid(!grid) }
+        }
+        Choices("Grid") {
+            Choice("Off", !grid) { onGrid(false) }
+            Choice("On", grid) { onGrid(true) }
         }
         if (model.mode == CameraMode.PHOTO && features.hasRaw) {
             Choices("Save as") {
