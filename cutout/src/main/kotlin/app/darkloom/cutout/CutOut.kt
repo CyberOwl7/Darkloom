@@ -63,11 +63,12 @@ internal object CutOut {
         return followEdges(rough.resized(width, height), light, radius).withoutHaze()
     }
 
-    /** Halves the picture until it is close, because one large step would skip pixels and leave jagged edges. */
+    /** Halves each side until it is close. One large step would skip pixels, and the model then misses parts. */
     private fun Bitmap.shrink(newWidth: Int, newHeight: Int): Bitmap {
+        fun step(from: Int, to: Int) = if (from >= to * 2) from / 2 else from
         var now = this
-        while (now.width >= newWidth * 2 && now.height >= newHeight * 2) {
-            now = Bitmap.createScaledBitmap(now, now.width / 2, now.height / 2, true)
+        while (now.width >= newWidth * 2 || now.height >= newHeight * 2) {
+            now = Bitmap.createScaledBitmap(now, step(now.width, newWidth), step(now.height, newHeight), true)
         }
         return Bitmap.createScaledBitmap(now, newWidth, newHeight, true)
     }
