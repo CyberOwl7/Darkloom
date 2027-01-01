@@ -152,7 +152,7 @@ class BackgroundRecordingTest {
     private fun shell(command: String) {
         val output = instrumentation.uiAutomation.executeShellCommand(command)
         // The command has ended once there is nothing left to read.
-        ParcelFileDescriptor.AutoCloseInputStream(output).use { while (it.read() >= 0) Unit }
+        ParcelFileDescriptor.AutoCloseInputStream(output).bufferedReader().use { it.forEachLine { } }
     }
 
     private fun onMain(action: () -> Unit) = instrumentation.runOnMainSync(action)

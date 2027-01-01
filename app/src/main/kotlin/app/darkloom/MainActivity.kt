@@ -31,6 +31,7 @@ import app.darkloom.gallery.uri
 import app.darkloom.search.PhotoIndex
 import app.darkloom.updater.UpdateDialog
 import app.darkloom.updater.UpdateModel
+import app.darkloom.video.VideoEditorScreen
 import kotlinx.coroutines.flow.map
 
 class MainActivity : ComponentActivity() {
@@ -46,7 +47,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { CAMERA, GALLERY, CUT_OUT, ENGINE_TEST }
+private enum class Screen { CAMERA, GALLERY, VIDEO_EDITOR, CUT_OUT, ENGINE_TEST }
 
 /** Joins the parts of the app, which do not know about each other. */
 @Composable
@@ -56,6 +57,7 @@ private fun Darkloom() {
     val search = remember { InsidePhotos(PhotoIndex.get(context)) }
     val updates = viewModel<UpdateModel>()
     var screen by rememberSaveable { mutableStateOf(Screen.CAMERA) }
+    var editing by rememberSaveable { mutableStateOf<Uri?>(null) }
     var cutting by rememberSaveable { mutableStateOf<Uri?>(null) }
     when (screen) {
         Screen.CAMERA -> CameraScreen(camera, onOpenGallery = { screen = Screen.GALLERY })
@@ -63,6 +65,10 @@ private fun Darkloom() {
             GalleryScreen(
                 search = search,
                 onOpenCamera = { screen = Screen.CAMERA },
+                onEdit = {
+                    editing = it.uri
+                    screen = Screen.VIDEO_EDITOR
+                },
                 onCutOut = {
                     cutting = it.uri
                     screen = Screen.CUT_OUT
@@ -80,6 +86,7 @@ private fun Darkloom() {
                 UpdateDialog(updates)
             }
         }
+        Screen.VIDEO_EDITOR -> editing?.let { VideoEditorScreen(it, onClose = { screen = Screen.GALLERY }) }
         Screen.CUT_OUT -> cutting?.let { CutOutScreen(it, onClose = { screen = Screen.GALLERY }) }
         Screen.ENGINE_TEST -> {
             BackHandler { screen = Screen.GALLERY }

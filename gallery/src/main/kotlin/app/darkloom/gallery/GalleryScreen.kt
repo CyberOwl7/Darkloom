@@ -81,11 +81,15 @@ private fun access(context: Context): Access {
     }
 }
 
-/** [onCutOut] cuts the subject out of one photo. [extraMenu] adds the app's own entries to the menu, by name. */
+/**
+ * [onEdit] opens an item in an editor. [onCutOut] cuts the subject out of one photo. [extraMenu] adds the
+ * app's own entries to the menu, by name.
+ */
 @Composable
 fun GalleryScreen(
     search: PhotoSearch,
     onOpenCamera: () -> Unit,
+    onEdit: (MediaItem) -> Unit,
     onCutOut: (MediaItem) -> Unit,
     extraMenu: Map<String, () -> Unit> = emptyMap(),
 ) {
@@ -123,6 +127,7 @@ fun GalleryScreen(
             search,
             onChooseMore = { permissions.launch(PERMISSIONS) }.takeIf { access == Access.CHOSEN_ONLY },
             onOpenCamera,
+            onEdit,
             onCutOut,
             extraMenu,
         )
@@ -165,6 +170,7 @@ private fun Browser(
     search: PhotoSearch,
     onChooseMore: (() -> Unit)?,
     onOpenCamera: () -> Unit,
+    onEdit: (MediaItem) -> Unit,
     onCutOut: (MediaItem) -> Unit,
     extraMenu: Map<String, () -> Unit>,
 ) {
@@ -252,7 +258,7 @@ private fun Browser(
             }
         }
         model.viewing?.let { id ->
-            Viewer(model, place, items, current, startId = id, onCutOut, onClose = { model.viewing = null })
+            Viewer(model, place, items, current, startId = id, onEdit, onCutOut, onClose = { model.viewing = null })
         }
     }
 }
@@ -374,6 +380,7 @@ internal fun ItemActions(
     place: Place,
     items: List<MediaItem>,
     library: Library?,
+    onEdit: ((MediaItem) -> Unit)? = null,
     onCutOut: ((MediaItem) -> Unit)? = null,
     onDone: () -> Unit,
 ) {
@@ -384,6 +391,10 @@ internal fun ItemActions(
         BarButton(R.drawable.gallery_restore, "Restore", some) { model.restore(items, onDone) }
         BarButton(R.drawable.gallery_delete, "Delete for good", some) { model.deleteForGood(items, onDone) }
         return
+    }
+    // Photos follow with their own editor.
+    items.singleOrNull()?.takeIf { it.isVideo && onEdit != null }?.let { item ->
+        BarButton(R.drawable.gallery_edit, "Edit") { onEdit?.invoke(item) }
     }
     val favourite = some && items.all { it.isFavourite }
     BarButton(
