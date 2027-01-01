@@ -14,7 +14,11 @@ Everything stays on the phone: no account, cloud or analytics.
   It has no looks yet, so preview and saved photo match.
 - `gallery`: `MediaLibrary` reads MediaStore, `GalleryViewModel` joins it with the user's albums (Room, ids only),
   `Place` says what a grid shows. Thumbnails come from Android's own cache.
-ba- `search`: `PhotoIndex` reads labels and writing in photos with ML Kit's bundled models, into its own database. Off until
+- `photo-editor`: `Edit` is everything done to one photo. `EditorModel` holds the screen's state and undo `History`.
+  `PhotoFiles` opens, saves and remembers the `Edit` behind each saved copy (`files/photo-edits`, by MediaStore id).
+- `video-editor`: `VideoEdit` is the whole edit and all its rules, in plain Kotlin. `toComposition` turns it into what Media3
+  previews and exports. `CaptionPainter` draws captions for both. `VideoEditorModel` holds the player, undo and saving.
+- `search`: `PhotoIndex` reads labels and writing in photos with ML Kit's bundled models, into its own database. Off until
   the user turns it on. `gallery` reaches it through its own `PhotoSearch` interface, which `app` fills in.
 - `updater`: `UpdateModel` checks GitHub Releases, downloads and installs. The only part that uses the internet.
 - `app`: `MainActivity` joins the parts. The stage 1 test screen is under Gallery > More > Engine test.

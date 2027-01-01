@@ -81,7 +81,9 @@ private fun Darkloom() {
                 UpdateDialog(updates)
             }
         }
-ba        Screen.ENGINE_TEST -> {
+        Screen.PHOTO_EDITOR -> editing?.let { PhotoEditorScreen(it, onClose = { screen = Screen.GALLERY }) }
+        Screen.VIDEO_EDITOR -> editing?.let { VideoEditorScreen(it, onClose = { screen = Screen.GALLERY }) }
+        Screen.ENGINE_TEST -> {
             BackHandler { screen = Screen.GALLERY }
             EngineLab()
         }
