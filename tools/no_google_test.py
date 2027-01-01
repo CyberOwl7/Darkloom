@@ -149,7 +149,8 @@ def use_locked():
         time.sleep(7)
         adb("shell", "am", "start", "-W", "-a", "android.media.action.STILL_IMAGE_CAMERA_SECURE", "-p", PACKAGE)
         wait_for("Take photo")
-        if "mDreamingLockscreen=true" not in adb("shell", "dumpsys", "window"):
+        # The window manager says "not locked" while a camera covers the lock screen.
+        if "deviceLocked=1" not in adb("shell", "dumpsys", "trust"):
             fail("The phone is not locked, so this proves nothing.")
         tap("Take photo")
         time.sleep(5)
