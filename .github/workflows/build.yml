@@ -68,6 +68,11 @@ jobs:
                       print(test.get("classname"), test.get("name"), (failure.text or "")[:1500], sep="\n", end="\n\n")
           PY
           grep -rhE "ExportTest|PathCheck" --include="logcat*" */build/outputs/androidTest-results/ | sort -u | head -50 || true
+      - name: List skipped tests
+        if: always()
+        run: |
+          grep -rlE "<skipped" --include="TEST*.xml" */build/outputs/androidTest-results/ | xargs -r grep -hB1 "<skipped" | grep testcase || echo none
+          grep -rhA6 "LivePreviewTest: " --include="logcat*" camera/build/outputs/androidTest-results/ | sort -u || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
