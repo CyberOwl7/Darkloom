@@ -32,14 +32,12 @@ class PhoneReportTest {
         log("${Build.MANUFACTURER}/${Build.DEVICE}, model ${Build.MODEL}, Android ${Build.VERSION.RELEASE}, settings: ${tuning.phone ?: "general"}")
         val provider = ProcessCameraProvider.awaitInstance(context)
         val extensions = ExtensionsManager.getInstance(context, provider)
-        val combined = mutableSetOf<String>()
         for ((name, facing) in listOf("Back" to CameraSelector.LENS_FACING_BACK, "Front" to CameraSelector.LENS_FACING_FRONT)) {
             val selector = CameraSelector.Builder().requireLensFacing(facing).build()
             if (!provider.hasCamera(selector)) continue
             val info = provider.getCameraInfo(selector)
             val lenses = readLenses(context, info)
             assertTrue("No lens could be read", lenses.isNotEmpty())
-            combined += lenses.flatMap { it.ids }
             lenses.forEach { log("$name: $it") }
             log("$name: close-ups ${CloseUp.of(lenses, tuning) != null}")
             log("$name: ${manualLimits(info)}, ${plainProcessing(info)}")
@@ -52,14 +50,14 @@ class PhoneReportTest {
             val sizes = info.cameraCharacteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
             log("$name: largest plain picture ${sizes?.getOutputSizes(ImageFormat.YUV_420_888)?.maxByOrNull { it.width.toLong() * it.height }}")
         }
-        // Android combines lenses into one camera. Darkloom cannot reach a lens that the maker left out of it.
+        // Android combines lenses into one camera. A back camera here whose lens is missing above is out of Darkloom's reach.
         val manager = context.getSystemService(CameraManager::class.java)
         for (id in manager.cameraIdList) {
             val camera = manager.getCameraCharacteristics(id)
             log(
                 "Camera $id: facing ${camera.get(CameraCharacteristics.LENS_FACING)}, " +
                     "focal lengths ${camera.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.toList()}, " +
-                    "lenses ${camera.physicalCameraIds}, listed above ${id in combined || camera.physicalCameraIds.any { it in combined }}",
+                    "lenses ${camera.physicalCameraIds}",
             )
         }
     }
