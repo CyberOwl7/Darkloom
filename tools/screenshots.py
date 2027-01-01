@@ -105,7 +105,8 @@ def tool(name):
         seen = places("Split|Speed|Volume|Filters|Light|Colour|Text|Music|Add video|Start here|Edit text")
         if not seen:
             break
-        x, y = seen[-1]
+        # Not the last one. A swipe that starts at the screen's edge means "back".
+        x, y = seen[-2:][0]
         adb("shell", "input", "swipe", *map(str, (x, y, max(x - 500, 40), y, 300)))
         time.sleep(1)
     tap(name, which=-1)
