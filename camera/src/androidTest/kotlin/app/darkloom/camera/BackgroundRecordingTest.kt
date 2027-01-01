@@ -77,12 +77,14 @@ class BackgroundRecordingTest {
 
         shell("input keyevent HOME")
         waitFor("The app is still shown") { activity.lifecycle.currentState == Lifecycle.State.CREATED }
+        val hiddenFrom = model.recordedNs / 1_000
         recordMore("minimized")
         shell("input keyevent SLEEP")
         waitFor("The screen is still on") { !power.isInteractive }
         recordMore("with the screen off")
         assertEquals("Recording video", notification()?.extras?.getString(Notification.EXTRA_TITLE))
 
+        val hiddenTo = model.recordedNs / 1_000
         showScreen()
         val back = Intent(context, ComponentActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -95,10 +97,21 @@ class BackgroundRecordingTest {
         val saved = waitForVideo()
         for (kind in listOf("video/", "audio/")) {
             val times = sampleTimes(saved, kind)
-            val longestGap = times.zipWithNext { a, b -> b - a }.max()
-            Log.i("BackgroundRecordingTest", "$kind ${times.size} samples, longest gap $longestGap us")
+            val gaps = times.zipWithNext { a, b -> a - times[0] to b - a }
+            val longestGap = gaps.maxOf { it.second }
+            val (hidden, shown) = gaps.partition { it.first in hiddenFrom..hiddenTo }
+            fun rate(gaps: List<Pair<Long, Long>>) = gaps.size * 1e6 / gaps.sumOf { it.second }
+            Log.i("BackgroundRecordingTest", "$kind ${times.size} samples, longest gap $longestGap us, matching $matching, " +
+                "a second: %.1f hidden, %.1f shown, longest gap hidden ${hidden.maxOf { it.second }} us, at ${gaps.maxBy { it.second }.first} us, hidden from $hiddenFrom to $hiddenTo us"
+                    .format(rate(hidden), rate(shown)))
             assertTrue("$kind ends at ${times.last()} of $recorded us", times.last() > recorded - 1_000_000)
-            assertTrue("$kind stops for $longestGap us", longestGap < 500_000)
+            if (matching && kind == "video/") {
+                // An emulator without a graphics chip draws matched pictures slowly. Being hidden must not add to that.
+                assertTrue("Hidden, it records too few pictures", rate(hidden) > rate(shown) / 2)
+                assertTrue("It stops while hidden", hidden.maxOf { it.second } < maxOf(500_000, 2 * shown.maxOf { it.second }))
+            } else {
+                assertTrue("$kind stops for $longestGap us", longestGap < 500_000)
+            }
         }
     }
 
