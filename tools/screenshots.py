@@ -180,7 +180,7 @@ def main():
     fill()
     adb("shell", "pm", "clear", PACKAGE)
     shot("01-camera-permission", start)
-    for permission in ("CAMERA", "RECORD_AUDIO", "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO"):
+    for permission in ("CAMERA", "RECORD_AUDIO", "POST_NOTIFICATIONS", "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO"):
         adb("shell", "pm", "grant", PACKAGE, f"android.permission.{permission}")
     shot("02-camera-natural", start, lambda: time.sleep(8))
     shot("03-camera-enhanced", lambda: tap("Enhanced"), lambda: time.sleep(3))
