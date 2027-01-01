@@ -147,7 +147,7 @@ class LensSwitchTest {
             }
             SystemClock.sleep(2_000)
             onMain { model.takePhoto() }
-            waitFor("No photo through ${lens.name}") { !model.takingPhoto }
+            waitFor("No photo through ${lens.name}") { !model.takingPhoto && !model.shutterWaiting }
             val files = ownPhotos()
             try {
                 val raw = files.entries.find { it.value == RAW_TYPE }?.key
