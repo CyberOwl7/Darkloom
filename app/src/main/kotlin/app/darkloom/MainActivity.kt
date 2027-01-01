@@ -61,8 +61,10 @@ class MainActivity : ComponentActivity() {
 
     /** Each of the app's two icons opens its own part. */
     private fun follow(intent: Intent) {
-        if (intent.action != Intent.ACTION_MAIN) return
-        wanted = if (intent.component?.className == GALLERY_ICON) Screen.GALLERY else Screen.CAMERA
+        when {
+            intent.component?.className == GALLERY_ICON -> wanted = Screen.GALLERY
+            intent.action == Intent.ACTION_MAIN -> wanted = Screen.CAMERA
+        }
     }
 
     private companion object {
