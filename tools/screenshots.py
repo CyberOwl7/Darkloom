@@ -177,6 +177,8 @@ def main():
         except RuntimeError as problem:
             missing.append(f"{name}: {problem}")
 
+    # A slow emulator's home screen can report that it isn't responding, and that message would cover every picture.
+    adb("shell", "settings", "put", "global", "hide_error_dialogs", "1")
     fill()
     adb("shell", "pm", "clear", PACKAGE)
     shot("01-camera-permission", start)
