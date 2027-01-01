@@ -40,8 +40,8 @@ import app.darkloom.video.VideoEditorScreen
 import kotlinx.coroutines.flow.map
 
 class MainActivity : ComponentActivity() {
-    /** The screen that whoever opened the app asked for. */
-    private var wanted by mutableStateOf<Screen?>(null)
+    /** What whoever opened the app asked for. */
+    private var wanted by mutableStateOf<Request?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -60,39 +60,33 @@ class MainActivity : ComponentActivity() {
         follow(intent)
     }
 
-<<<<<<< HEAD
+    /** Each of the app's two icons opens its own part, and so does the phone's camera shortcut. */
     private fun follow(intent: Intent) {
-        when (intent.action) {
-            MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA -> {
+        when {
+            intent.component?.className == GALLERY_ICON -> wanted = Request(Screen.GALLERY, toBrowse = true)
+            intent.action == OPEN_GALLERY -> wanted = Request(Screen.GALLERY)
+            intent.action == MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA -> {
                 sharedCamera(this).switchMode(CameraMode.PHOTO)
-                wanted = Screen.CAMERA
+                wanted = Request(Screen.CAMERA)
             }
-            OPEN_GALLERY -> wanted = Screen.GALLERY
+            intent.action == Intent.ACTION_MAIN -> wanted = Request(Screen.CAMERA)
         }
     }
 
     companion object {
+        /** From the camera over the lock screen, so going back leads to the camera. */
         const val OPEN_GALLERY = "app.darkloom.OPEN_GALLERY"
-=======
-    /** Each of the app's two icons opens its own part. */
-    private fun follow(intent: Intent) {
-        when {
-            intent.component?.className == GALLERY_ICON -> wanted = Screen.GALLERY
-            intent.action == Intent.ACTION_MAIN -> wanted = Screen.CAMERA
-        }
-    }
-
-    private companion object {
-        const val GALLERY_ICON = "app.darkloom.Gallery"
->>>>>>> origin/main
+        private const val GALLERY_ICON = "app.darkloom.Gallery"
     }
 }
 
 private enum class Screen { CAMERA, GALLERY, PHOTO_EDITOR, VIDEO_EDITOR, CUT_OUT, ENGINE_TEST }
 
+private class Request(val screen: Screen, val toBrowse: Boolean = false)
+
 /** Joins the parts of the app, which do not know about each other. */
 @Composable
-private fun Darkloom(wanted: Screen?, onShown: () -> Unit) {
+private fun Darkloom(wanted: Request?, onShown: () -> Unit) {
     val context = LocalContext.current
     val camera = remember { sharedCamera(context) }
     val search = remember { InsidePhotos(PhotoIndex.get(context)) }
@@ -102,12 +96,6 @@ private fun Darkloom(wanted: Screen?, onShown: () -> Unit) {
     var editing by rememberSaveable { mutableStateOf<Uri?>(null) }
     var cutting by rememberSaveable { mutableStateOf<Uri?>(null) }
     var saved by rememberSaveable { mutableStateOf<Uri?>(null) }
-<<<<<<< HEAD
-    LaunchedEffect(wanted) {
-        if (wanted == null) return@LaunchedEffect
-        // An editor stays open, because it may hold work that is not saved yet.
-        if (screen == Screen.CAMERA || screen == Screen.GALLERY) screen = wanted
-=======
     // Whether the user came to browse, and not by way of the camera.
     var isBrowsing by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(wanted) {
@@ -115,10 +103,9 @@ private fun Darkloom(wanted: Screen?, onShown: () -> Unit) {
         // An editor stays open, because it may hold work that is not saved yet, and so does a camera that is recording.
         val isFree = screen == Screen.GALLERY || screen == Screen.CAMERA && camera.recordingState == RecordingState.IDLE
         if (isFree) {
-            screen = wanted
-            isBrowsing = wanted == Screen.GALLERY
+            screen = wanted.screen
+            isBrowsing = wanted.toBrowse
         }
->>>>>>> origin/main
         onShown()
     }
     when (screen) {

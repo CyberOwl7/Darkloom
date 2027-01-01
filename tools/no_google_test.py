@@ -161,6 +161,8 @@ def use_locked():
         adb("shell", "input", "text", PIN)
         adb("shell", "input", "keyevent", "ENTER")
         wait_for("Search")
+        back()
+        wait_for("Take photo")
         print("The camera opened over the lock screen, and the gallery only after the PIN", flush=True)
     finally:
         adb("shell", "locksettings", "clear", "--old", PIN)
@@ -243,11 +245,8 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         use_app()
-<<<<<<< HEAD
         use_locked()
-=======
         hide_folder()
->>>>>>> origin/main
         update()
         if f"Process: {PACKAGE}" in crashes():
             sys.exit(f"The app crashed.\n{crashes()}")
