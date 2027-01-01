@@ -185,7 +185,7 @@ private fun PhotoPage(item: MediaItem, pictures: ImageLoader, active: Boolean, o
         AsyncImage(
             model = remember(item.uri, item.modifiedS) {
                 ImageRequest.Builder(context)
-                    .data(item.uri)
+                    .data(item.picture)
                     .memoryCacheKeyExtra("modified", "${item.modifiedS}")
                     .placeholderMemoryCacheKey(thumbnailKey)
                     .build()
@@ -200,7 +200,7 @@ private fun PhotoPage(item: MediaItem, pictures: ImageLoader, active: Boolean, o
             AsyncImage(
                 model = remember(item.uri, item.modifiedS) {
                     ImageRequest.Builder(context)
-                        .data(item.uri)
+                        .data(item.picture)
                         .size(ZOOMED_PIXELS)
                         // Keeping a picture this large would push the grid's thumbnails out of memory.
                         .memoryCachePolicy(CachePolicy.DISABLED)

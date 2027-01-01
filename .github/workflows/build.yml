@@ -54,8 +54,14 @@ jobs:
         with:
           api-level: 34
           arch: x86_64
-          target: google_apis
-          script: ./gradlew --continue :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :camera:connectedDebugAndroidTest :photo-editor:connectedDebugAndroidTest :search:connectedDebugAndroidTest
+          # Plain Android without Google Play services, because Darkloom must never need them.
+          target: default
+          # The default emulator has a 320-pixel screen and no moving camera picture.
+          profile: pixel_7
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back virtualscene
+          script: |
+            python3 tools/no_google_test.py
+            ./gradlew --continue :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :camera:connectedDebugAndroidTest :photo-editor:connectedDebugAndroidTest :search:connectedDebugAndroidTest
       - name: Show failed tests
         if: failure()
         run: |
@@ -68,8 +74,17 @@ jobs:
                       print(test.get("classname"), test.get("name"), (failure.text or "")[:1500], sep="\n", end="\n\n")
           PY
           grep -rhE "ExportTest|PathCheck" --include="logcat*" */build/outputs/androidTest-results/ | sort -u | head -50 || true
+      # Gradle counts a test that skipped itself as passed.
+      - name: List skipped tests
+        if: always()
+        run: |
+          grep -rhE -A3 "TestRunner: assumption failed|AssumptionViolated" --include="logcat*" */build/outputs/androidTest-results/ | cut -c1-300 | sort -u | head -60 || true
+          grep -rhA6 "LivePreviewTest: " --include="logcat*" camera/build/outputs/androidTest-results/ | sort -u || true
+          grep -rh "<testcase" --include="TEST*.xml" camera/build/outputs/androidTest-results/ || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: emulator-test-results
-          path: "*/build/outputs/androidTest-results/"
+          path: |
+            */build/outputs/androidTest-results/
+            build/no-google-failure.png

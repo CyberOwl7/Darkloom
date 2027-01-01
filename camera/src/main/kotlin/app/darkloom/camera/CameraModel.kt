@@ -461,7 +461,7 @@ class CameraModel internal constructor(
         }
         val jpeg = enhanced?.let { ImageCapture.OutputFileOptions.Builder(it).build() } ?: target("jpg", "image/jpeg")
         if (savesRaw) {
-            capture.takePicture(target("dng", "image/x-adobe-dng"), jpeg, mainExecutor, saved)
+            capture.takePicture(target("dng", RAW_TYPE), jpeg, mainExecutor, saved)
         } else {
             capture.takePicture(jpeg, mainExecutor, saved)
         }
@@ -531,7 +531,8 @@ class CameraModel internal constructor(
         val files = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
         val columns = arrayOf(MediaColumns._ID, MediaStore.Files.FileColumns.MEDIA_TYPE)
         return resolver.query(
-            files, columns, "${MediaColumns.RELATIVE_PATH} = ?", arrayOf("$FOLDER/"),
+            // A RAW file always has a JPEG beside it, whose small picture is upright.
+            files, columns, "${MediaColumns.RELATIVE_PATH} = ? AND ${MediaColumns.MIME_TYPE} IS NOT ?", arrayOf("$FOLDER/", RAW_TYPE),
             "${MediaColumns.DATE_ADDED} DESC, ${MediaColumns._ID} DESC",
         )?.use {
             if (!it.moveToFirst()) return@use null
@@ -557,6 +558,7 @@ class CameraModel internal constructor(
 
     private companion object {
         const val STYLE = "style"
+        const val RAW_TYPE = "image/x-adobe-dng"
         val FOLDER = "${Environment.DIRECTORY_DCIM}/Darkloom"
         val KEPT = setOf(
             VideoRecordEvent.Finalize.ERROR_NONE,

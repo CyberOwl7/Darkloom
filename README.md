@@ -1,6 +1,7 @@
 # Darkloom
 
-An Android camera, gallery and photo and video editor. Supports Android 14 and newer.
+An Android camera, gallery and photo and video editor. Supports Android 14 and newer,
+with or without Google Play services.
 
 So far it has a camera, a gallery, a photo editor and one filter engine for photos, video and the live camera.
 
