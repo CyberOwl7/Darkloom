@@ -9,11 +9,13 @@ it and prints Android's own frame statistics. Needs Python 3 with Pillow, and ad
     python tools/scroll_test.py --clean     # remove the photos
     python tools/scroll_test.py --any-library    # use the photos already on a phone and add none
 
+It uses a running emulator, even when a phone is connected too. Add --phone to use the phone instead.
 Only files in DCIM/ScrollTest are added or removed.
 """
 
 import argparse
 import io
+import os
 import re
 import subprocess
 import sys
@@ -121,7 +123,14 @@ parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.R
 parser.add_argument("--fill", action="store_true")
 parser.add_argument("--clean", action="store_true")
 parser.add_argument("--any-library", action="store_true")
+parser.add_argument("--phone", action="store_true")
 options = parser.parse_args()
+devices = re.findall(r"^(\S+)\s+device\b", adb("devices"), re.MULTILINE)
+devices = [name for name in devices if name.startswith("emulator-") != options.phone]
+if not devices:
+    sys.exit("No phone is connected." if options.phone else "No emulator is running. Add --phone to fill and measure a phone.")
+# Every adb command from here on goes to this device.
+os.environ["ANDROID_SERIAL"] = devices[0]
 if options.clean:
     clean()
 else:
