@@ -81,12 +81,16 @@ private fun access(context: Context): Access {
     }
 }
 
-/** [onEdit] opens the editor for one item. [extraMenu] adds the app's own entries to the menu, by name. */
+/**
+ * [onEdit] opens the editor for one item and [onCutOut] cuts the subject out of one photo. [extraMenu] adds the
+ * app's own entries to the menu, by name.
+ */
 @Composable
 fun GalleryScreen(
     search: PhotoSearch,
     onOpenCamera: () -> Unit,
     onEdit: (MediaItem) -> Unit,
+    onCutOut: (MediaItem) -> Unit,
     extraMenu: Map<String, () -> Unit> = emptyMap(),
 ) {
     val context = LocalContext.current
@@ -124,6 +128,7 @@ fun GalleryScreen(
             onChooseMore = { permissions.launch(PERMISSIONS) }.takeIf { access == Access.CHOSEN_ONLY },
             onOpenCamera,
             onEdit,
+            onCutOut,
             extraMenu,
         )
     }
@@ -166,6 +171,7 @@ private fun Browser(
     onChooseMore: (() -> Unit)?,
     onOpenCamera: () -> Unit,
     onEdit: (MediaItem) -> Unit,
+    onCutOut: (MediaItem) -> Unit,
     extraMenu: Map<String, () -> Unit>,
 ) {
     val library by model.library.collectAsStateWithLifecycle()
@@ -252,7 +258,7 @@ private fun Browser(
             }
         }
         model.viewing?.let { id ->
-            Viewer(model, place, items, current, startId = id, onEdit, onClose = { model.viewing = null })
+            Viewer(model, place, items, current, startId = id, onEdit, onCutOut, onClose = { model.viewing = null })
         }
     }
 }
@@ -375,6 +381,7 @@ internal fun ItemActions(
     items: List<MediaItem>,
     library: Library?,
     onEdit: ((MediaItem) -> Unit)? = null,
+    onCutOut: ((MediaItem) -> Unit)? = null,
     onDone: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -396,6 +403,10 @@ internal fun ItemActions(
         some,
     ) { model.favourite(items, !favourite, onDone) }
     BarButton(R.drawable.gallery_share, "Share", some && items.size <= SHARE_LIMIT) { share(context, items) }
+    val photo = items.singleOrNull()?.takeIf { !it.isVideo }
+    if (onCutOut != null && photo != null) {
+        BarButton(R.drawable.gallery_cut_out, "Cut out subject") { onCutOut(photo) }
+    }
     BarButton(R.drawable.gallery_add, "Add to album", some) { adding = true }
     if (place is Place.UserAlbum) {
         BarButton(R.drawable.gallery_close, "Remove from this album", some) {
