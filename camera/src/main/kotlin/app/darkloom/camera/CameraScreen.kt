@@ -203,7 +203,9 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
     Viewfinder(model, showGrid)
 
     Column(Modifier.fillMaxSize().safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.fillMaxWidth().height(TOP_BAR).padding(horizontal = 8.dp)) {
+        // The video picture is narrower, and its buttons lie on it.
+        val side = if (model.mode == CameraMode.PHOTO) 8.dp else 28.dp
+        Box(Modifier.fillMaxWidth().height(TOP_BAR).padding(horizontal = side)) {
             FlashButton(model, Modifier.align(Alignment.CenterStart))
             if (recording) {
                 RecordingTime(model, Modifier.align(Alignment.Center))
