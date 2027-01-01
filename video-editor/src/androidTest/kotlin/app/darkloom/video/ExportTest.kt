@@ -117,7 +117,8 @@ class ExportTest {
         val files = VideoFiles(context)
         val video = source(640, 360, RED, GREEN)
         val original = Uri.fromFile(video)
-        val edit = edit(video).split(1_000).add(listOf(Clip("file:///gone.mp4", 1_000)))
+        val edit = edit(video).split(1_000).change(1) { it.copy(look = Look.TEST) }
+            .add(listOf(Clip("file:///gone.mp4", 1_000)))
         files.save(original, edit)
         // The missing clip is left out, and the rest opens as it was.
         assertEquals(edit.remove(edit.clips.last().id), files.load(original))
