@@ -146,11 +146,12 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
             model.message = null
         }
     }
-    // A countdown must not go off after the user has left the app.
+    // A countdown or an early press must not go off after the user has left the app.
     LifecycleResumeEffect(model) {
         onPauseOrDispose {
             countdownJob?.cancel()
             countdown = 0
+            model.forgetPress()
         }
     }
     KeepUpright()
@@ -407,12 +408,12 @@ private fun Shutter(model: CameraModel, recording: Boolean, onClick: () -> Unit)
         Modifier.size(80.dp)
             .border(4.dp, Color.White, CircleShape)
             .clip(CircleShape)
-            .clickable(enabled = model.surface != null && !model.takingPhoto, role = Role.Button, onClick = onClick)
+            .clickable(enabled = !model.takingPhoto && !model.shutterWaiting, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
         val colour = when {
-            model.takingPhoto -> Color.Gray
+            model.takingPhoto || model.shutterWaiting -> Color.Gray
             model.mode == CameraMode.VIDEO -> Color(0xFFE53935)
             else -> Color.White
         }

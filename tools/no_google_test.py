@@ -108,10 +108,8 @@ def version():
 
 def use_app():
     adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
-    wait_for("Take photo", seconds=90)
-    # The first picture from a fresh emulator's camera takes a while.
-    time.sleep(10)
-    tap("Take photo")
+    # Pressed while the camera is still starting, so this also checks that an early press is kept.
+    tap("Take photo", seconds=90)
     wait_for_media("images")
     print("Took a photo", flush=True)
     tap("Video")

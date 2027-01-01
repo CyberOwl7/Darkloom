@@ -431,8 +431,8 @@ internal fun ItemActions(
     }
 }
 
-/** Editing would keep only the first picture of an animation. There is no video editor yet. */
-private val MediaItem.canEdit get() = !isVideo && mimeType != "image/gif"
+/** Editing would keep only the first picture of an animation. */
+private val MediaItem.canEdit get() = mimeType != "image/gif"
 
 /** Android passes shared items in one message, which has a size limit. */
 private const val SHARE_LIMIT = 500

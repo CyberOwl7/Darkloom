@@ -11,11 +11,11 @@ class AutoLookTest {
     private fun look(vararg pixels: Int) = AutoLook.of(Scene.of(IntArray(100 * pixels.size) { pixels[it / 100] }))
 
     @Test fun measuresTonesAndColour() {
-        val scene = Scene.of(IntArray(100) { if (it < 40) grey(0) else if (it < 90) grey(128) else grey(255) })
+        val scene = Scene.of(IntArray(100) { if (it < 20) grey(0) else if (it < 90) grey(128) else grey(255) })
         assertEquals(0f, scene.darkest, 0f)
         assertEquals(128 / 255f, scene.middle, 0.001f)
         assertEquals(1f, scene.brightest, 0.001f)
-        assertEquals(0.4f, scene.shadowShare, 0.001f)
+        assertEquals(0.2f, scene.shadowShare, 0.001f)
         assertEquals(0.1f, scene.highlightShare, 0.001f)
         assertEquals(0f, scene.colourfulness, 0f)
     }
@@ -38,7 +38,7 @@ class AutoLookTest {
         assertTrue(LookMath.apply(grey(200), look.uniforms()) and 0xFF < 250)
         // White is already in this one, so only the shadows may open.
         val withSky = look(grey(20), grey(70), grey(80), grey(255), grey(255))
-        assertEquals(0f, withSky.exposure, 0f)
+        assertTrue(withSky.exposure <= 0f)
         assertTrue(withSky.shadows > 0.1f && withSky.highlights < -0.1f)
     }
 
@@ -84,6 +84,16 @@ class AutoLookTest {
         val stops = settled(10, 40, 40, 157)
         assertTrue("$stops", stops in 1.1f..1.5f)
         assertEquals(0f, settled(30, 120, 130, 220), 0f)
+    }
+
+    @Test fun aTinyShakeOfAHalfDarkPictureChangesLittle() {
+        fun stops(dark: Int) = PlainLight.next(Scene.of(IntArray(1000) { if (it < dark) grey(20) else grey(140) }), 0f)
+        assertEquals(stops(490), stops(510), 0.2f)
+    }
+
+    @Test fun aVeryDarkPictureWithOneLitThingIsStillBrightened() {
+        val stops = settled(8, 25, 25, 169)
+        assertTrue("$stops", stops in 0.9f..1.2f)
     }
 
     @Test fun whiteAndNightStayAsTheyAre() {

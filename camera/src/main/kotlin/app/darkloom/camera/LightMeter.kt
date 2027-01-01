@@ -11,6 +11,8 @@ import androidx.camera.core.ImageProxy
 import app.darkloom.core.PlainLight
 import app.darkloom.core.Scene
 import java.util.concurrent.Executor
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 
 /**
@@ -28,13 +30,25 @@ internal class LightMeter(
         private set
     private var next = 0L
     private var isFirst = true
+    private var first: CompletableDeferred<Unit>? = null
 
     fun useCase(): ImageAnalysis {
         isFirst = true
+        first = CompletableDeferred()
         waitFor(FIRST_MS)
         return ImageAnalysis.Builder().build().apply {
             setAnalyzer(executor) { frame -> frame.use { if (SystemClock.uptimeMillis() >= next && canChange()) measure(it) } }
         }
+    }
+
+    /** Waits until the scene has been measured once, so the first photo is not too dark. It gives up after a moment. */
+    suspend fun awaitFirst() {
+        withTimeoutOrNull(LONGEST_WAIT_MS) { first?.await() }
+    }
+
+    /** Call this when the camera closes or refuses the use case. */
+    fun stop() {
+        first = null
     }
 
     /** Call this when the exposure is about to change, which takes the camera a moment. */
@@ -43,11 +57,14 @@ internal class LightMeter(
     private fun measure(frame: ImageProxy) {
         waitFor(REPEAT_MS)
         val wanted = PlainLight.next(Scene.of(frame.greys()), brightening, asked())
-        if (abs(wanted - brightening) < SMALLEST_STEP) return
         // Little by little after the first time, so the live picture never jumps.
-        brightening = if (isFirst) wanted else brightening + (wanted - brightening) * 0.4f
+        val share = if (isFirst) 1f else 0.4f
         isFirst = false
-        onChange()
+        if (abs(wanted - brightening) >= SMALLEST_STEP) {
+            brightening += (wanted - brightening) * share
+            onChange()
+        }
+        first?.complete(Unit)
     }
 
     private fun waitFor(ms: Long) {
@@ -58,6 +75,7 @@ internal class LightMeter(
         const val FIRST_MS = 300L
         /** Long enough for a change to reach the frames, or the same darkness would be corrected twice. */
         const val REPEAT_MS = 300L
+        const val LONGEST_WAIT_MS = 1_500L
         const val EXPOSURE_MS = 1_000L
         const val SMALLEST_STEP = 0.08f
     }

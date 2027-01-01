@@ -5,7 +5,10 @@ import kotlin.math.pow
 
 /** What a picture is like, measured from a small copy of it. Tones run from 0 to 1, sRGB-encoded. */
 data class Scene(
-    /** The tones that 1%, half and 99% of the picture are darker than. */
+    /**
+     * The tones that 1%, half and 99% of the picture are darker than. [middle] averages the tones around the half,
+     * because a picture that is half dark and half bright would otherwise jump between the two.
+     */
     val darkest: Float,
     val middle: Float,
     val brightest: Float,
@@ -31,7 +34,8 @@ data class Scene(
             }
             tones.sort()
             fun toneAt(share: Float) = tones[(share * (tones.size - 1)).toInt()]
-            val middle = toneAt(0.5f)
+            val around = tones.size / 4..(tones.size - 1) * 3 / 4
+            val middle = around.sumOf { tones[it].toDouble() }.toFloat() / around.count()
             return Scene(
                 darkest = toneAt(0.01f),
                 middle = middle,
@@ -143,7 +147,7 @@ object PlainLight {
         val middle = stops(from = scene.middle, to = MIDDLE_GREY) + current + asked
         val brightest = stops(from = scene.brightest, to = BRIGHTEST) + current + asked
         // A mostly black picture is meant to be dark.
-        val night = 1 - ramp(3.5f, 5.5f, middle)
+        val night = 1 - ramp(4.5f, 6.5f, middle)
         return minOf(middle, brightest).coerceIn(0f, MOST) * night
     }
 

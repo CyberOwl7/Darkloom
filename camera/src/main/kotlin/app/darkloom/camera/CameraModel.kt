@@ -149,6 +149,9 @@ class CameraModel internal constructor(
         private set
     var takingPhoto by mutableStateOf(false)
         private set
+    /** The shutter was pressed while the camera was still starting. It takes effect once the camera is open. */
+    var shutterWaiting by mutableStateOf(false)
+        private set
     var recordingState by mutableStateOf(RecordingState.IDLE)
         private set
     var recordedNs by mutableLongStateOf(0L)
@@ -180,6 +183,9 @@ class CameraModel internal constructor(
     /** Turns false on a phone that refuses to open one lens by itself. */
     private var canOpenLens by mutableStateOf(true)
     private var look: LookPreview? = null
+    private var failedToStart = false
+    /** Whether the camera is open and, for a Natural photo, knows how bright to make it. */
+    private var isReady = false
     private var deviceRotation = Surface.ROTATION_0
     private var frameWatcher = FrameWatcher { }
     /** Lets a test follow every picture. Called on a camera thread. */
@@ -211,6 +217,17 @@ class CameraModel internal constructor(
     /** Keeps the camera open until cancelled. Start it again when mode, style, lens, quality, raw or rawZoom changes. */
     suspend fun run(owner: LifecycleOwner) {
         saving.launch { developer.saveLeftovers()?.let { lastSaved = it } }
+        failedToStart = false
+        try {
+            keepOpen(owner)
+            failedToStart = true
+        } finally {
+            shutterWaiting = false
+        }
+    }
+
+    /** Returns only if the camera could not start. */
+    private suspend fun keepOpen(owner: LifecycleOwner) {
         val provider = try {
             ProcessCameraProvider.awaitInstance(context)
         } catch (e: CancellationException) {
@@ -231,6 +248,12 @@ class CameraModel internal constructor(
             open(provider, owner)
             camera?.cameraInfo?.zoomState?.observe(owner, zoomObserver)
             camera?.cameraInfo?.cameraState?.observe(owner, stateObserver)
+            lightMeter.awaitFirst()
+            isReady = true
+            if (shutterWaiting) {
+                shutterWaiting = false
+                if (mode == CameraMode.PHOTO) takePhoto() else startRecording()
+            }
             awaitCancellation()
         } catch (e: CancellationException) {
             // Switching mode or lens ends up here. It is an IllegalStateException too, but not a failure.
@@ -262,6 +285,8 @@ class CameraModel internal constructor(
             videoCapture = null
             savesRaw = false
             ownLens = null
+            isReady = false
+            lightMeter.stop()
             surface = null
             live = null
             zoom = null
@@ -349,6 +374,9 @@ class CameraModel internal constructor(
                 val recorder = Recorder.Builder()
                     // With AMR sound, which some devices prefer, the sound falls behind after a pause.
                     .setAudioMimeType(MediaFormat.MIMETYPE_AUDIO_AAC)
+                    // The defaults are mono. CameraX falls back by itself on a phone that cannot record this.
+                    .setTargetAudioChannelCount(STEREO)
+                    .setTargetAudioEncodingBitRate(SOUND_BITS_PER_SECOND)
                     .setAspectRatio(AspectRatio.RATIO_16_9)
                     .setQualitySelector(
                         QualitySelector.from(quality, FallbackStrategy.lowerQualityOrHigherThan(quality)),
@@ -411,6 +439,7 @@ class CameraModel internal constructor(
         return try {
             provider.bindToLifecycle(owner, selector, preview, capture, lightMeter.useCase())
         } catch (_: IllegalArgumentException) {
+            lightMeter.stop()
             provider.unbindAll()
             null
         }
@@ -628,8 +657,18 @@ class CameraModel internal constructor(
         preview?.targetRotation = rotation
     }
 
+    private fun pressBeforeOpen() {
+        if (failedToStart) message = "The camera could not start" else shutterWaiting = true
+    }
+
+    /** The user left before the camera opened, so the press must not take effect when they return. */
+    fun forgetPress() {
+        shutterWaiting = false
+    }
+
     fun takePhoto() {
-        val capture = imageCapture ?: return
+        val capture = imageCapture
+        if (capture == null || !isReady) return pressBeforeOpen()
         if (isBusy) return
         if (savesRaw) {
             takeRawPhoto(capture)
@@ -689,7 +728,7 @@ class CameraModel internal constructor(
     /** Records without sound if the user has not allowed the microphone. */
     @SuppressLint("MissingPermission")
     fun startRecording() {
-        val capture = videoCapture ?: return
+        val capture = videoCapture ?: return pressBeforeOpen()
         if (isBusy) return
         val target = MediaStoreOutputOptions.Builder(resolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
             .setContentValues(newFile(newName(), "mp4", "video/mp4"))
@@ -780,6 +819,8 @@ class CameraModel internal constructor(
         /** What the camera shows without opening a lens by itself. */
         val MAIN_VIEW = 0.95f..1.05f
         val FOLDER = "${Environment.DIRECTORY_DCIM}/Darkloom"
+        const val STEREO = 2
+        const val SOUND_BITS_PER_SECOND = 192_000
         val KEPT = setOf(
             VideoRecordEvent.Finalize.ERROR_NONE,
             VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE,
