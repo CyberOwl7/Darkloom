@@ -75,6 +75,7 @@ internal fun Viewer(
     library: Library?,
     startId: Long,
     onEdit: (MediaItem) -> Unit,
+    onCutOut: (MediaItem) -> Unit,
     onClose: () -> Unit,
 ) {
     // The last photo may have just been trashed, here or in another app.
@@ -127,7 +128,7 @@ internal fun Viewer(
                         .padding(start = 8.dp, end = 8.dp, top = 24.dp, bottom = 4.dp),
                     horizontalArrangement = Arrangement.Center,
                 ) {
-                    ItemActions(model, place, listOfNotNull(current), library, onEdit, onDone = {})
+                    ItemActions(model, place, listOfNotNull(current), library, onEdit, onCutOut, onDone = {})
                 }
             }
         }

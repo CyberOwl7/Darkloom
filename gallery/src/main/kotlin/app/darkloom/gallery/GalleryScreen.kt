@@ -96,13 +96,15 @@ private fun access(context: Context): Access {
 
 /**
  * [show] is a new photo to open as soon as Android lists it, and [onShown] says that it is open.
- * [onEdit] opens the editor for one item. [extraMenu] adds the app's own entries to the menu, by name.
+ * [onEdit] opens the editor for one item and [onCutOut] cuts the subject out of one photo. [extraMenu] adds the
+ * app's own entries to the menu, by name.
  */
 @Composable
 fun GalleryScreen(
     search: PhotoSearch,
     onOpenCamera: () -> Unit,
     onEdit: (MediaItem) -> Unit,
+    onCutOut: (MediaItem) -> Unit,
     show: Uri? = null,
     onShown: () -> Unit = {},
     extraMenu: Map<String, () -> Unit> = emptyMap(),
@@ -142,6 +144,7 @@ fun GalleryScreen(
             onChooseMore = { permissions.launch(PERMISSIONS) }.takeIf { access == Access.CHOSEN_ONLY },
             onOpenCamera,
             onEdit,
+            onCutOut,
             show,
             onShown,
             extraMenu,
@@ -182,6 +185,7 @@ private fun Browser(
     onChooseMore: (() -> Unit)?,
     onOpenCamera: () -> Unit,
     onEdit: (MediaItem) -> Unit,
+    onCutOut: (MediaItem) -> Unit,
     show: Uri?,
     onShown: () -> Unit,
     extraMenu: Map<String, () -> Unit>,
@@ -302,7 +306,7 @@ private fun Browser(
                     model, place, items,
                     // A search that is still running has found nothing yet, which must not close the viewer.
                     current.takeIf { query == null || found != null },
-                    startId = id, onEdit,
+                    startId = id, onEdit, onCutOut,
                     onClose = {
                         model.viewing = null
                         // A copy that does not belong here must not open by itself later, in a place where it does.
@@ -446,6 +450,7 @@ internal fun RowScope.ItemActions(
     items: List<MediaItem>,
     library: Library?,
     onEdit: ((MediaItem) -> Unit)? = null,
+    onCutOut: ((MediaItem) -> Unit)? = null,
     onDone: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -461,6 +466,9 @@ internal fun RowScope.ItemActions(
     val single = items.singleOrNull()
     if (onEdit != null && single != null && single.canEdit) {
         ToolButton(R.drawable.gallery_edit, "Edit", each) { onEdit(single) }
+    }
+    if (onCutOut != null && single != null && !single.isVideo) {
+        ToolButton(R.drawable.gallery_cut_out, "Cut out", each, "Cut out subject") { onCutOut(single) }
     }
     val favourite = some && items.all { it.isFavourite }
     ToolButton(

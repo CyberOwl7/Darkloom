@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.darkloom.camera.CameraModel
 import app.darkloom.camera.CameraScreen
+import app.darkloom.cutout.CutOutScreen
 import app.darkloom.design.DarkloomTheme
 import app.darkloom.gallery.GalleryScreen
 import app.darkloom.gallery.PhotoSearch
@@ -46,7 +47,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { CAMERA, GALLERY, PHOTO_EDITOR, VIDEO_EDITOR, ENGINE_TEST }
+private enum class Screen { CAMERA, GALLERY, PHOTO_EDITOR, VIDEO_EDITOR, CUT_OUT, ENGINE_TEST }
 
 /** Joins the parts of the app, which do not know about each other. */
 @Composable
@@ -57,6 +58,7 @@ private fun Darkloom() {
     val updates = viewModel<UpdateModel>()
     var screen by rememberSaveable { mutableStateOf(Screen.CAMERA) }
     var editing by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var cutting by rememberSaveable { mutableStateOf<Uri?>(null) }
     var saved by rememberSaveable { mutableStateOf<Uri?>(null) }
     when (screen) {
         Screen.CAMERA -> CameraScreen(camera, onOpenGallery = { screen = Screen.GALLERY })
@@ -68,6 +70,10 @@ private fun Darkloom() {
                     editing = it.uri
                     saved = null
                     screen = if (it.isVideo) Screen.VIDEO_EDITOR else Screen.PHOTO_EDITOR
+                },
+                onCutOut = {
+                    cutting = it.uri
+                    screen = Screen.CUT_OUT
                 },
                 show = saved,
                 onShown = { saved = null },
@@ -95,6 +101,7 @@ private fun Darkloom() {
             )
         }
         Screen.VIDEO_EDITOR -> editing?.let { VideoEditorScreen(it, onClose = { screen = Screen.GALLERY }) }
+        Screen.CUT_OUT -> cutting?.let { CutOutScreen(it, onClose = { screen = Screen.GALLERY }) }
         Screen.ENGINE_TEST -> {
             BackHandler { screen = Screen.GALLERY }
             EngineLab()

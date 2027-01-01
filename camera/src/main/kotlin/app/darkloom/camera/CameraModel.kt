@@ -52,9 +52,8 @@ import app.darkloom.core.Look
 import app.darkloom.core.Scene
 import app.darkloom.engine.LookPreview
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -100,6 +99,9 @@ class CameraModel internal constructor(
     private val resolver = context.contentResolver
     private val settings = context.getSharedPreferences("camera", Context.MODE_PRIVATE)
     private val mainExecutor = ContextCompat.getMainExecutor(context)
+    private val rawFiles = RawFiles(resolver)
+    /** Never cancelled, so leaving the app does not lose a photo that is being saved. */
+    private val saving = MainScope()
 
     var mode by mutableStateOf(CameraMode.PHOTO)
         private set
@@ -160,11 +162,10 @@ class CameraModel internal constructor(
     private var exposureWatcher = ExposureWatcher()
     private var plain: PlainProcessing? = null
     private val developer = PhotoDeveloper(context, FOLDER)
-    private val developing = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     /** Keeps the camera open until cancelled. Start it again when mode, style, lens, quality or raw changes. */
     suspend fun run(owner: LifecycleOwner) {
-        developing.launch { developer.saveLeftovers()?.let { lastSaved = it } }
+        saving.launch { developer.saveLeftovers()?.let { lastSaved = it } }
         val provider = try {
             ProcessCameraProvider.awaitInstance(context)
         } catch (e: CancellationException) {
@@ -266,6 +267,7 @@ class CameraModel internal constructor(
                     .apply {
                         if (savesRaw) {
                             setOutputFormat(ImageCapture.OUTPUT_FORMAT_RAW_JPEG)
+                            rawFiles.listen(this)
                         } else if (plain?.curve == null && ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR in formats) {
                             // The standard curve describes an ordinary photo. What it does to an HDR one is up to the phone.
                             setOutputFormat(ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR)
@@ -429,26 +431,30 @@ class CameraModel internal constructor(
     fun takePhoto() {
         val capture = imageCapture ?: return
         if (isBusy) return
+        if (savesRaw) {
+            takeRawPhoto(capture)
+            return
+        }
         takingPhoto = true
         val name = newName()
         val enhanced = if (usedStyle == PhotoStyle.ENHANCED) developer.newFile(name) else null
         val keepExposure = manual.exposure != null || exposureStep != 0
         val keepWhite = manual.whiteBalance != null
         val images = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-        fun target(extension: String, mimeType: String) =
-            ImageCapture.OutputFileOptions.Builder(resolver, images, newFile(name, extension, mimeType)).build()
-        val saved = object : ImageCapture.OnImageSavedCallback {
-            // CameraX reports the RAW file and the JPEG one by one.
-            private var left = if (savesRaw) 2 else 1
-
+        val target = if (enhanced != null) {
+            ImageCapture.OutputFileOptions.Builder(enhanced).build()
+        } else {
+            ImageCapture.OutputFileOptions.Builder(resolver, images, newFile(name, "jpg", "image/jpeg")).build()
+        }
+        capture.takePicture(target, mainExecutor, object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(results: ImageCapture.OutputFileResults) {
-                if (--left == 0) takingPhoto = false
+                takingPhoto = false
                 if (enhanced == null) {
                     lastSaved = results.savedUri
                     return
                 }
                 // The next photo can be taken meanwhile.
-                developing.launch {
+                saving.launch {
                     val developed = developer.develop(enhanced) { chooseLook(it, keepExposure, keepWhite) }
                     if (developed != null) lastSaved = developed else message = "The photo was not saved"
                 }
@@ -456,14 +462,25 @@ class CameraModel internal constructor(
 
             override fun onError(exception: ImageCaptureException) {
                 takingPhoto = false
-                message = if (savesRaw && left == 1) "Only one of the two files was saved" else "The photo was not saved"
+                message = "The photo was not saved"
             }
-        }
-        val jpeg = enhanced?.let { ImageCapture.OutputFileOptions.Builder(it).build() } ?: target("jpg", "image/jpeg")
-        if (savesRaw) {
-            capture.takePicture(target("dng", RAW_TYPE), jpeg, mainExecutor, saved)
-        } else {
-            capture.takePicture(jpeg, mainExecutor, saved)
+        })
+    }
+
+    private fun takeRawPhoto(capture: ImageCapture) {
+        val info = camera?.cameraInfo ?: return
+        takingPhoto = true
+        val name = newName()
+        saving.launch {
+            val saved = withContext(Dispatchers.IO) {
+                rawFiles.take(capture, info) { extension, mimeType -> newFile(name, extension, mimeType) }
+            }
+            takingPhoto = false
+            saved.lastOrNull()?.let { lastSaved = it }
+            when (saved.size) {
+                0 -> message = "The photo was not saved"
+                1 -> message = "Only one of the two files was saved"
+            }
         }
     }
 
@@ -558,7 +575,6 @@ class CameraModel internal constructor(
 
     private companion object {
         const val STYLE = "style"
-        const val RAW_TYPE = "image/x-adobe-dng"
         val FOLDER = "${Environment.DIRECTORY_DCIM}/Darkloom"
         val KEPT = setOf(
             VideoRecordEvent.Finalize.ERROR_NONE,
