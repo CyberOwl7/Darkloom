@@ -98,7 +98,7 @@ internal class RemoveState(private val model: EditorModel) {
 
     @Composable
     fun Panel() = Column {
-        Text("Cover something with your finger or draw a ring around it, with its shadow. Then tap Remove.", Modifier.padding(horizontal = SIDE, vertical = 8.dp))
+        Text("Cover something with your finger, or draw a ring close around it. Include its shadow, then tap Remove.", Modifier.padding(horizontal = SIDE, vertical = 8.dp))
         Row(Modifier.padding(horizontal = SIDE), verticalAlignment = Alignment.CenterVertically) {
             Text("Size", Modifier.width(84.dp), style = MaterialTheme.typography.labelLarge)
             SlimSlider("Size", slider, { slider = it }, Modifier.weight(1f))
