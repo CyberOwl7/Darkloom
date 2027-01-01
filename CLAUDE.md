@@ -6,7 +6,8 @@ Everything stays on the phone: no account, cloud or analytics.
 ## Modules
 
 - `core`: plain Kotlin, no Android. `Look` (settings), `look.glsl` (GPU), `LookMath` (CPU reference), `TestChart`.
-  `Scene` measures a picture and `AutoLook` picks a flattering look for it. Also `Filters` (built in), `Curves` and `Framing` (turn, straighten, crop).
+  `Scene` measures a picture and `AutoLook` picks a flattering look for it. `BurstMerge` makes one photo with little
+  grain from several dark ones (`BurstAlign` lines them up, `BurstClean` takes out the rest), on the processor. Also `Filters` (built in), `Curves` and `Framing` (turn, straighten, crop).
 - `engine`: Android library that runs the look. `PhotoRenderer` (bitmaps, tiled), `PhotoPreview` (follows a slider),
   `GainMaps` (Ultra HDR), `LookStore` (the user's saved looks), `LookVideoEffect`
   (Media3 playback and export), `LookPreview` (the camera screen), `LookCameraEffect` (the engine test

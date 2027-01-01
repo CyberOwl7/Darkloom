@@ -1,0 +1,146 @@
+package app.darkloom.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.nio.ByteBuffer
+import java.util.Random
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/** Merges made-up pictures of a dark wall with patterns on it, seen by a hand that shakes. */
+class BurstMergeTest {
+    private class View(val right: Float = 0f, val down: Float = 0f, val turn: Float = 0f)
+
+    private val shaking = listOf(View(), View(14.3f, -9.6f, 0.01f), View(-20.4f, 6.2f, -0.006f), View(5.5f, 17.1f, 0.004f), View(-8.8f, -12.7f, 0.012f), View(25.2f, 3.3f, -0.01f))
+
+    /** Brightness of the wall, with soft waves, hard squares and a fine pattern. */
+    private fun wall(x: Float, y: Float): Float {
+        val square = if ((Math.floorDiv(x.toInt(), 70) + Math.floorDiv(y.toInt(), 50)) % 2 == 0) 18f else 0f
+        val odd = if (Math.floorMod(x.toInt() * 7 / 90 + y.toInt() * 5 / 130, 5) == 0) 25f else 0f
+        return 40f + 12 * sin(x / 37) + 10 * sin(y / 23 + x / 90) + square + odd + 6 * sin(x / 2.5f)
+    }
+
+    private fun tone(view: View, x: Int, y: Int): Float {
+        val u = x - WIDTH / 2f
+        val v = y - HEIGHT / 2f
+        return wall(1000 + u - view.turn * v + view.right, 1000 + v + view.turn * u + view.down)
+    }
+
+    private fun frame(
+        seed: Int, view: View, grain: Float = 9f, exposure: Float = 1f, isLimited: Boolean = false, things: (Int, Int) -> Float? = { _, _ -> null },
+    ): BurstFrame {
+        val random = Random(seed.toLong())
+        // Padding at the end of rows and both colours in one buffer, as most phones have it.
+        val luma = ByteBuffer.allocateDirect((WIDTH + 32) * HEIGHT)
+        val colour = ByteBuffer.allocateDirect((WIDTH + 32) * HEIGHT / 2)
+        for (y in 0 until HEIGHT) for (x in 0 until WIDTH) {
+            val clean = things(x, y) ?: tone(view, x, y)
+            val lit = 255 * LookMath.toEncoded(LookMath.toLinear(clean / 255) * exposure)
+            val seen = lit + random.nextGaussian().toFloat() * grain
+            luma.put(y * (WIDTH + 32) + x, store(seen, isLimited, 219))
+        }
+        for (i in 0 until colour.capacity() / 2) {
+            colour.put(i * 2, store(140 + random.nextGaussian().toFloat() * grain / 2, isLimited, 224))
+            colour.put(i * 2 + 1, store(120 + random.nextGaussian().toFloat() * grain / 2, isLimited, 224))
+        }
+        val red = colour.duplicate().apply { position(1) }.slice()
+        return BurstFrame(luma, WIDTH + 32, colour, red, WIDTH + 32, 2, exposure, isLimited)
+    }
+
+    private fun store(tone: Float, isLimited: Boolean, range: Int) =
+        (if (isLimited) 16 + tone * range / 255 else tone).roundToInt().coerceIn(0, 255).toByte()
+
+    private fun finish(merge: BurstMerge): IntArray {
+        val out = IntArray(WIDTH * HEIGHT)
+        assertTrue(merge.finish { y, rows, pixels -> pixels.copyInto(out, y * WIDTH, 0, rows * WIDTH) })
+        return out
+    }
+
+    private fun light(pixel: Int) = 0.299f * ((pixel shr 16) and 0xFF) + 0.587f * ((pixel shr 8) and 0xFF) + 0.114f * (pixel and 0xFF)
+
+    /** The usual difference from the wall as the first picture shows it, away from the picture's edges. */
+    private fun error(merged: IntArray, view: View = View()): Float {
+        var sum = 0.0
+        var count = 0
+        for (y in 40 until HEIGHT - 40) for (x in 40 until WIDTH - 40) {
+            val off = light(merged[y * WIDTH + x]) - tone(view, x, y)
+            sum += off * off
+            count++
+        }
+        return sqrt(sum / count).toFloat()
+    }
+
+    /** Whichever picture was chosen as the base decides the view. */
+    private fun leastError(merged: IntArray) = shaking.take(BurstMerge.CHOICE).minOf { error(merged, it) }
+
+    @Test fun aShakenBurstLosesItsGrainAndKeepsItsDetail() {
+        val merge = BurstMerge(WIDTH, HEIGHT)
+        shaking.forEachIndexed { i, view -> assertTrue("Picture $i", merge.add(frame(i, view))) }
+        assertEquals(shaking.size, merge.merged)
+        val error = leastError(finish(merge))
+        assertTrue("Off by $error, where one picture is off by 9", error < 4f)
+    }
+
+    @Test fun somethingThatMovesLeavesNoGhost() {
+        val merge = BurstMerge(WIDTH, HEIGHT)
+        // A bright block that only the later pictures show.
+        shaking.indices.forEach { i ->
+            merge.add(frame(i, View()) { x, y -> if (i >= BurstMerge.CHOICE && x in 300..360 && y in 200..260) 150f else null })
+        }
+        val merged = finish(merge)
+        for (y in 205..255 step 10) for (x in 305..355 step 10) {
+            val off = abs(light(merged[y * WIDTH + x]) - tone(View(), x, y))
+            assertTrue("Off by $off at $x, $y", off < 25)
+        }
+    }
+
+    @Test fun aPictureOfSomethingElseIsLeftOut() {
+        val merge = BurstMerge(WIDTH, HEIGHT)
+        repeat(3) { merge.add(frame(it, View())) }
+        assertFalse(merge.add(frame(9, View()) { x, y -> 128 + 100 * sin(x * y / 9000f) }))
+        assertEquals(3, merge.merged)
+    }
+
+    @Test fun twoPicturesAreTooFew() {
+        val merge = BurstMerge(WIDTH, HEIGHT)
+        repeat(2) { merge.add(frame(it, View())) }
+        assertFalse(merge.finish { _, _, _ -> })
+    }
+
+    @Test fun anotherExposureAndLimitedTonesEndUpEqual() {
+        val merge = BurstMerge(WIDTH, HEIGHT)
+        repeat(3) { merge.add(frame(it, View())) }
+        assertTrue(merge.add(frame(3, View(), exposure = 1.5f)))
+        assertTrue(merge.add(frame(4, View(), isLimited = true)))
+        val merged = finish(merge)
+        assertTrue("Off by ${error(merged)}", error(merged) < 4f)
+        // Cb 140 and Cr 120 make red 11 darker than the brightness and blue 21 brighter.
+        var red = 0.0
+        var blue = 0.0
+        for (pixel in merged) {
+            red += ((pixel shr 16) and 0xFF) - light(pixel)
+            blue += (pixel and 0xFF) - light(pixel)
+        }
+        assertEquals(-11.2, red / merged.size, 2.0)
+        assertEquals(21.3, blue / merged.size, 2.0)
+    }
+
+    @Test fun brighteningAddsLight() {
+        val merge = BurstMerge(WIDTH, HEIGHT)
+        repeat(3) { merge.add(frame(it, View(), grain = 2f)) }
+        val out = IntArray(WIDTH * HEIGHT)
+        merge.finish(brightening = 1f) { y, rows, pixels -> pixels.copyInto(out, y * WIDTH, 0, rows * WIDTH) }
+        val before = (0 until WIDTH * HEIGHT).map { LookMath.toLinear(tone(View(), it % WIDTH, it / WIDTH) / 255) }.average()
+        val after = out.map { LookMath.toLinear(light(it) / 255) }.average()
+        assertEquals(2.0, after / before, 0.15)
+    }
+
+    private companion object {
+        const val WIDTH = 640
+        const val HEIGHT = 480
+    }
+}

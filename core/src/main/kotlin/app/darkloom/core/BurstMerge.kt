@@ -1,0 +1,362 @@
+package app.darkloom.core
+
+import java.nio.ByteBuffer
+import java.util.stream.IntStream
+import kotlin.math.pow
+import kotlin.math.sqrt
+
+/** One picture of a burst, laid out as Android's YUV_420_888. The buffers are only read while [BurstMerge.add] runs. */
+class BurstFrame(
+    val y: ByteBuffer,
+    val yRowStride: Int,
+    val u: ByteBuffer,
+    val v: ByteBuffer,
+    val uvRowStride: Int,
+    val uvPixelStride: Int,
+    /** How much light the picture got: ISO times seconds. */
+    val exposure: Float,
+    /** Whether the tones run from 16 to 235 instead of 0 to 255. */
+    val isLimited: Boolean = false,
+)
+
+/**
+ * Merges several pictures of a dark scene, taken by hand one after another, into one with less grain. Each picture is
+ * lined up with the sharpest of the first [CHOICE], and is left out wherever something moved.
+ *
+ * The pictures need the sRGB tone curve, the same colours and, as far as possible, no noise reduction or sharpening.
+ * [width] and [height] are even and at least 256. Use it for one photo, from one thread at a time. It uses every
+ * processor core and, for 12 megapixels, about 170 MB.
+ */
+class BurstMerge(private val width: Int, private val height: Int) {
+    private val first = mutableListOf<Plain>()
+    private var base: Base? = null
+    /** Pictures in the merged photo so far. */
+    var merged = 0
+        private set
+
+    /** Returns false if the picture could not be lined up, or there are [MOST] already. Nothing else changes then. */
+    fun add(frame: BurstFrame): Boolean {
+        if (merged == MOST) return false
+        val plain = Plain(frame, width, height)
+        val base = base
+        if (base != null) return base.merge(plain)
+        first += plain
+        if (first.size == CHOICE) begin()
+        return true
+    }
+
+    private fun begin() {
+        val sharpest = first.maxByOrNull { it.sharpness() } ?: return
+        val base = Base(sharpest).also { base = it }
+        merged = 1
+        while (first.isNotEmpty()) {
+            val next = first.removeAt(0)
+            if (next !== sharpest) base.merge(next)
+        }
+    }
+
+    /**
+     * Gives the finished photo to [onRows] as opaque sRGB pixels, from the top down, a few rows at a time: the first
+     * row's number, how many there are, and the pixels, which change after the call. [brightening] is in stops.
+     * Returns false, without any rows, if fewer than [FEWEST] pictures could be merged.
+     */
+    fun finish(brightening: Float = 0f, onRows: (y: Int, rows: Int, pixels: IntArray) -> Unit): Boolean {
+        if (base == null) begin()
+        if (merged < FEWEST) return false
+        checkNotNull(base).finish(brightening, onRows)
+        return true
+    }
+
+    private inner class Base(picture: Plain) {
+        private val exposure = picture.exposure
+        private val steps = Steps.of(picture.luma, width, height, FloatArray(256) { it.toFloat() })
+        private val lumaNoise = BurstNoise.of(picture.luma, width, height, picture.luma, width)
+        private val blueNoise = BurstNoise.of(picture.blue, width / 2, height / 2, picture.luma, width)
+        private val redNoise = BurstNoise.of(picture.red, width / 2, height / 2, picture.luma, width)
+        private val light = IntArray(width * height)
+        // These hold numbers from 0 up, in as little memory as they fit in.
+        private val blue = ShortArray(width / 2 * (height / 2))
+        private val red = ShortArray(width / 2 * (height / 2))
+        private val shares = ByteArray(width * height)
+        private val colourShares = ByteArray(width / 2 * (height / 2))
+        private var last = Warp()
+
+        init {
+            val lights = lights(1f)
+            rows(height) { y ->
+                for (i in y * width until (y + 1) * width) {
+                    light[i] = lights[picture.luma[i].toInt() and 0xFF] * FULL
+                    shares[i] = FULL.toByte()
+                }
+            }
+            for (i in blue.indices) {
+                blue[i] = ((picture.blue[i].toInt() and 0xFF) * FULL).toShort()
+                red[i] = ((picture.red[i].toInt() and 0xFF) * FULL).toShort()
+                colourShares[i] = FULL.toByte()
+            }
+        }
+
+        private fun shareAt(i: Int) = shares[i].toInt() and 0xFF
+        private fun colourShareAt(i: Int) = colourShares[i].toInt() and 0xFF
+
+        fun merge(other: Plain): Boolean {
+            // More or less light than the base got, if the camera changed its mind.
+            val gain = exposure / other.exposure
+            val tones = FloatArray(256) { 255 * LookMath.toEncoded((LookMath.toLinear(it / 255f) * gain).coerceAtMost(1f)) }
+            val otherSteps = Steps.of(other.luma, width, height, tones)
+            val warp = steps.lineUp(otherSteps, last) ?: return false
+            val trust = trust(otherSteps, warp)
+            if (trust.sumOf { it.toInt() } < trust.size * FULL * LEAST_SHARED) return false
+            last = warp
+            addLight(other.luma, lights(gain), warp, trust)
+            addColour(other, warp, trust)
+            merged++
+            return true
+        }
+
+        /** How far each 4 by 4 pixels of the other picture show the same as the base, from 0 to [FULL]. */
+        private fun trust(other: Steps, warp: Warp): ByteArray {
+            val own = steps.quarter
+            val w = own.width
+            val h = own.height
+            val off = FloatArray(w * h)
+            rows(h) { y ->
+                for (x in 0 until w) {
+                    val i = y * w + x
+                    val seen = other.quarter.at(warp, x, y)
+                    if (seen.isNaN()) {
+                        off[i] = Float.NaN
+                        continue
+                    }
+                    val tone = own.pixels[i]
+                    val slopeX = own.pixels[if (x + 1 < w) i + 1 else i] - own.pixels[if (x > 0) i - 1 else i]
+                    val slopeY = own.pixels[if (y + 1 < h) i + w else i] - own.pixels[if (y > 0) i - w else i]
+                    val noise = lumaNoise.at(2, tone)
+                    // An edge half a pixel away is no movement.
+                    val expected = 2 * noise * noise + 0.004f * (slopeX * slopeX + slopeY * slopeY)
+                    off[i] = (seen - tone) * (seen - tone) / expected
+                }
+            }
+            val trust = ByteArray(w * h)
+            rows(h) { y ->
+                for (x in 0 until w) {
+                    if (off[y * w + x].isNaN()) continue
+                    var sum = 0f
+                    var count = 0
+                    for (v in maxOf(y - 1, 0)..minOf(y + 1, h - 1)) for (u in maxOf(x - 1, 0)..minOf(x + 1, w - 1)) {
+                        val value = off[v * w + u]
+                        if (value.isNaN()) continue
+                        sum += value
+                        count++
+                    }
+                    trust[y * w + x] = (FULL * ((MOVED - sum / count) / (MOVED - STILL)).coerceIn(0f, 1f) + 0.5f).toInt().toByte()
+                }
+            }
+            return trust
+        }
+
+        private fun addLight(from: ByteArray, lights: IntArray, warp: Warp, trust: ByteArray) {
+            val trustWidth = steps.quarter.width
+            rows(height) { y ->
+                val line = warp.line(y, width, height)
+                val trustRow = minOf(y / 4, steps.quarter.height - 1) * trustWidth
+                for (x in 0 until width) {
+                    val share = trust[trustRow + minOf(x / 4, trustWidth - 1)].toInt()
+                    if (share == 0) continue
+                    val fx = line.x(x)
+                    val fy = line.y(x)
+                    val left = fx shr 8
+                    val top = fy shr 8
+                    if (left < 0 || top < 0 || left >= width - 1 || top >= height - 1) continue
+                    val i = top * width + left
+                    val a = fx and 0xFF
+                    val b = fy and 0xFF
+                    val upper = lights[from[i].toInt() and 0xFF] * (256 - a) + lights[from[i + 1].toInt() and 0xFF] * a
+                    val lower = lights[from[i + width].toInt() and 0xFF] * (256 - a) + lights[from[i + width + 1].toInt() and 0xFF] * a
+                    val at = y * width + x
+                    light[at] += (((upper shr 4) * (256 - b) + (lower shr 4) * b) shr 12) * share
+                    shares[at] = (shares[at] + share).toByte()
+                }
+            }
+        }
+
+        private fun addColour(from: Plain, warp: Warp, trust: ByteArray) {
+            val w = width / 2
+            val h = height / 2
+            val trustWidth = steps.quarter.width
+            rows(h) { y ->
+                val line = warp.line(y, w, h)
+                val trustRow = minOf(y / 2, steps.quarter.height - 1) * trustWidth
+                for (x in 0 until w) {
+                    val share = trust[trustRow + minOf(x / 2, trustWidth - 1)].toInt()
+                    if (share == 0) continue
+                    // Colour is shown much softer than light, so the nearest place will do.
+                    val left = (line.x(x) + 128) shr 8
+                    val top = (line.y(x) + 128) shr 8
+                    if (left < 0 || top < 0 || left >= w || top >= h) continue
+                    val i = top * w + left
+                    val at = y * w + x
+                    blue[at] = (blue[at] + (from.blue[i].toInt() and 0xFF) * share).toShort()
+                    red[at] = (red[at] + (from.red[i].toInt() and 0xFF) * share).toShort()
+                    colourShares[at] = (colourShares[at] + share).toByte()
+                }
+            }
+        }
+
+        /**
+         * The light that black seems to have. Grain can only make black brighter, never darker, so merging leaves it
+         * grey. The darkest hundredth of the picture shows how much, but no more than the grain explains.
+         */
+        private fun black(): Int {
+            val w = width / 8
+            val h = height / 8
+            val lights = IntArray(w * h)
+            rows(h) { y ->
+                for (x in 0 until w) {
+                    var sum = 0
+                    for (v in 0 until 8) for (u in 0 until 8) {
+                        val i = (y * 8 + v) * width + x * 8 + u
+                        sum += light[i] / shareAt(i)
+                    }
+                    lights[y * w + x] = sum / 64
+                }
+            }
+            lights.sort()
+            // Of grain around 0, only the brighter half is left, which averages 0.4 of its strength. What is left also looks
+            // weaker than it was.
+            val most = 0.7f * lumaNoise.at(0, 0f)
+            return minOf(lights[lights.size / 100], (WHITE * LookMath.toLinear(most / 255)).toInt())
+        }
+
+        fun finish(brightening: Float, onRows: (Int, Int, IntArray) -> Unit) {
+            val w = width / 2
+            val h = height / 2
+            val encoded = FloatArray(WHITE + 1) { 255 * LookMath.toEncoded(it / WHITE.toFloat()) }
+            val black = black()
+            val luma: (Int) -> Float = { i ->
+                val share = shareAt(i)
+                val own = maxOf(light[i] - black * share, 0)
+                val whole = own / share
+                val part = (own - whole * share) / share.toFloat()
+                encoded[whole] + part * (encoded[minOf(whole + 1, WHITE)] - encoded[whole])
+            }
+            val grain: (Int) -> Float = { sqrt(FULL / shareAt(it).toFloat()) }
+            val colourGrain: (Int) -> Float = { sqrt(FULL / colourShareAt(it).toFloat()) }
+            // The brightness around each place decides how much grain to expect there.
+            val colourTone: (Int) -> Float = { i -> luma(i / w * 2 * width + i % w * 2) }
+            val blues = BurstCleaner(w, h, { (blue[it].toInt() and 0xFFFF) / colourShareAt(it).toFloat() - 128 }, colourTone, colourGrain, blueNoise, COLOUR).all()
+            val reds = BurstCleaner(w, h, { (red[it].toInt() and 0xFFFF) / colourShareAt(it).toFloat() - 128 }, colourTone, colourGrain, redNoise, COLOUR).all()
+            val lumas = BurstCleaner(width, height, luma, luma, grain, lumaNoise, LIGHT)
+            val gain = 2f.pow(brightening)
+            // In steps of a sixteenth, so that brightening a smooth wall leaves no bands.
+            val tones = IntArray(256 * 16) {
+                (255 * LookMath.toEncoded((LookMath.toLinear(it / (255 * 16f)) * gain).coerceAtMost(1f)) + 0.5f).toInt()
+            }
+            fun tone(value: Float) = tones[(value * 16 + 0.5f).toInt().coerceIn(0, 255 * 16)]
+            val pixels = IntArray(width * STRIP)
+            val clean = FloatArray(width * STRIP)
+            for (top in 0 until height step STRIP) {
+                val rows = minOf(STRIP, height - top)
+                lumas.strip(top, rows, clean)
+                rows(rows) { row ->
+                    val cy = ((top + row) * 0.5f - 0.25f).coerceIn(0f, h - 1f)
+                    val upper = cy.toInt()
+                    val lower = minOf(upper + 1, h - 1)
+                    val b = cy - upper
+                    for (x in 0 until width) {
+                        val cx = (x * 0.5f - 0.25f).coerceIn(0f, w - 1f)
+                        val left = cx.toInt()
+                        val right = minOf(left + 1, w - 1)
+                        val a = cx - left
+                        fun of(p: FloatArray) = (p[upper * w + left] * (1 - a) + p[upper * w + right] * a) * (1 - b) +
+                            (p[lower * w + left] * (1 - a) + p[lower * w + right] * a) * b
+                        val l = clean[row * width + x]
+                        val cb = of(blues)
+                        val cr = of(reds)
+                        // JFIF, which is what Android's cameras use.
+                        pixels[row * width + x] = (0xFF shl 24) or (tone(l + 1.402f * cr) shl 16) or
+                            (tone(l - 0.344136f * cb - 0.714136f * cr) shl 8) or tone(l + 1.772f * cb)
+                    }
+                }
+                onRows(top, rows, pixels)
+            }
+        }
+    }
+
+    companion object {
+        /** The sharpest of this many pictures is the one that the others are lined up with. */
+        const val CHOICE = 3
+        /** With fewer than this, an ordinary photo is better. */
+        const val FEWEST = 3
+        const val MOST = 15
+        /** What one picture counts where nothing moved. [MOST] times this fits in a byte. */
+        private const val FULL = 16
+        /** Light is counted from 0 to this. */
+        private const val WHITE = 16383
+        /** A picture that shows less than this share of the base is no help. */
+        private const val LEAST_SHARED = 0.3f
+        /** How many times the expected difference still counts as the same thing, and how many as another. */
+        private const val STILL = 2f
+        private const val MOVED = 4f
+        private const val STRIP = 64
+
+        private fun lights(gain: Float) =
+            IntArray(256) { (WHITE * (LookMath.toLinear(it / 255f) * gain).coerceAtMost(1f) + 0.5f).toInt() }
+    }
+}
+
+/** Runs [work] for every row, several at a time. */
+internal fun rows(count: Int, work: (Int) -> Unit) = IntStream.range(0, count).parallel().forEach { work(it) }
+
+/** A copy of a picture, tones from 0 to 255. */
+private class Plain(frame: BurstFrame, private val width: Int, private val height: Int) {
+    val exposure = frame.exposure
+    val luma = ByteArray(width * height)
+    val blue = ByteArray(width / 2 * (height / 2))
+    val red = ByteArray(width / 2 * (height / 2))
+
+    init {
+        val y = frame.y.duplicate()
+        rows(height) { row -> y.duplicate().apply { position(row * frame.yRowStride) }.get(luma, row * width, width) }
+        val w = width / 2
+        rows(height / 2) { row ->
+            for (x in 0 until w) {
+                val at = row * frame.uvRowStride + x * frame.uvPixelStride
+                blue[row * w + x] = frame.u.get(at)
+                red[row * w + x] = frame.v.get(at)
+            }
+        }
+        if (frame.isLimited) {
+            stretch(luma) { (it - 16) * 255 / 219 }
+            stretch(blue) { 128 + (it - 128) * 255 / 224 }
+            stretch(red) { 128 + (it - 128) * 255 / 224 }
+        }
+    }
+
+    private fun stretch(plane: ByteArray, tone: (Int) -> Int) {
+        val table = ByteArray(256) { tone(it).coerceIn(0, 255).toByte() }
+        for (i in plane.indices) plane[i] = table[plane[i].toInt() and 0xFF]
+    }
+
+    /** Higher for the sharper one of two pictures of the same thing. Blocks of 8 pixels hide the grain. */
+    fun sharpness(): Double {
+        val w = width / 8
+        val h = height / 8
+        val small = FloatArray(w * h)
+        rows(h) { y ->
+            for (x in 0 until w) {
+                var sum = 0
+                for (v in 0 until 8) for (u in 0 until 8) sum += luma[(y * 8 + v) * width + x * 8 + u].toInt() and 0xFF
+                small[y * w + x] = sum / 64f
+            }
+        }
+        var sum = 0.0
+        for (y in 0 until h - 1) for (x in 0 until w - 1) {
+            val i = y * w + x
+            val dx = small[i + 1] - small[i]
+            val dy = small[i + w] - small[i]
+            sum += dx * dx + dy * dy
+        }
+        return sum
+    }
+}
