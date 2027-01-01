@@ -14,6 +14,8 @@ Everything stays on the phone: no account, cloud or analytics.
   `Place` says what a grid shows. Thumbnails come from Android's own cache.
 - `search`: `PhotoIndex` reads labels and writing in photos with ML Kit's bundled models, into its own database. Off until
   the user turns it on. `gallery` reaches it through its own `PhotoSearch` interface, which `app` fills in.
+- `cutout`: `CutOutScreen` cuts the subject out of a photo with a bundled model (LiteRT) and saves it as a PNG. Only
+  `SubjectModel` knows which model it is. `assets/README.md` has its licence.
 - `updater`: `UpdateModel` checks GitHub Releases, downloads and installs. The only part that uses the internet.
 - `app`: `MainActivity` joins the parts. The stage 1 test screen is under Gallery > More > Engine test.
 
@@ -44,7 +46,7 @@ Put each new part in its own module (next: `photo-editor`, `video-editor`), depe
 ## Build and test
 
     python tools/build.py    # unit tests, lint and debug app; --install puts it on a phone. CI runs this too
-    ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :search:connectedDebugAndroidTest    # needs a phone or emulator
+    ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :search:connectedDebugAndroidTest :cutout:connectedDebugAndroidTest    # needs a phone or emulator
 
 `tools/publish.py` signs a build and publishes it to GitHub Releases. Only run it without `--dry-run` when the user asks.
 The version is the release tag; it is not stored in the code. Only published builds know the update address.
