@@ -105,6 +105,8 @@ class LensMatch(private val onHidden: (String) -> Unit = {}, private val clockGa
     }
 
     private fun compare(pictures: Pictures, change: Change?, seconds: Float) {
+        // Read before comparing, which takes long enough for the zoom to go on or end.
+        val zoomed = zoomSpeed * ln(2f) * seconds
         val started = System.nanoTime()
         val before = pictures.before()
         val now = pictures.now()
@@ -119,7 +121,7 @@ class LensMatch(private val onHidden: (String) -> Unit = {}, private val clockGa
                 x += step.x
                 y += step.y
                 // A smaller change is the zoom itself, or could not be told.
-                if (isNearChange && abs(step.scale - 1) > 0.015f) wider += ln(step.scale) - zoomSpeed * ln(2f) * seconds
+                if (abs(step.scale - 1) > 0.015f) wider += ln(step.scale) - zoomed
             }
         }
         val seen = step?.stops?.takeIf { stops -> stops.any { it != 0f } }
@@ -172,7 +174,7 @@ class LensMatch(private val onHidden: (String) -> Unit = {}, private val clockGa
         /** Seconds for most of each correction to go away. */
         private const val LIGHT_FADE = 1.2f
         private const val PLACE_FADE = 0.5f
-        private const val ENLARGE_TIME = 0.15f
+        private const val ENLARGE_TIME = 0.25f
         private const val SHRINK_TIME = 1.2f
         private const val ROOM = 0.1f
         private const val ALERT_NS = 1_000_000_000L
