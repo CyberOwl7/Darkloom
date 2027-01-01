@@ -312,13 +312,16 @@ class LensSwitchTest {
 
     private fun step(old: IntArray, now: IntArray, shift: Int, dx: Int = 0, dy: Int = 0): Float {
         fun level(argb: Int) = (argb shr shift) and 0xFF
-        val stops = mutableListOf<Float>()
+        val stops = FloatArray(WIDTH * HEIGHT)
+        var count = 0
         for (y in REACH until HEIGHT - REACH) for (x in REACH until WIDTH - REACH) {
             val from = level(old[y * WIDTH + x])
             val to = level(now[(y + dy) * WIDTH + x + dx])
-            if (from in 13..245 && to in 13..245) stops += log2(LookMath.toLinear(to / 255f) / LookMath.toLinear(from / 255f))
+            if (from in 13..245 && to in 13..245) stops[count++] = light[to] - light[from]
         }
-        return if (stops.isEmpty()) 0f else stops.sorted()[stops.size / 2]
+        if (count == 0) return 0f
+        stops.sort(0, count)
+        return stops[count / 2]
     }
 
     /** How far the view moved, in 1/160 of its width. Looks at half the size first, because trying every place is slow. */
@@ -387,6 +390,9 @@ class LensSwitchTest {
             SystemClock.sleep(50)
         }
     }
+
+    /** The light behind each sRGB level, in stops. */
+    private val light = FloatArray(256) { log2(LookMath.toLinear(maxOf(it, 1) / 255f)) }
 
     private companion object {
         const val TAG = "LensSwitch"
