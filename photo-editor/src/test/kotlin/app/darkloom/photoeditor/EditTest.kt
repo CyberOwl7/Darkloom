@@ -97,4 +97,16 @@ class EditTest {
         val raw = Edit(raw = RawSettings(exposure = -1f, kelvin = 4000f))
         assertEquals(raw, Json.decodeFromString<Edit>(Json.encodeToString(raw)))
     }
+
+    @Test fun theModelSeesWhatIsCoveredAndItsSurroundings() {
+        fun around(x: Float, y: Float, size: Float, width: Int = 4000, height: Int = 3000) =
+            Surroundings.of(Removal(listOf(Stroke(0, size, listOf(x, y)))), width, height)
+        // 400 pixels covered in the middle, so 800 are seen.
+        assertEquals(Surroundings(1600, 1100, 800, 800), around(0.5f, 0.5f, 0.1f))
+        // Small things still get the model's full resolution, and the corner stays inside the photo.
+        assertEquals(Surroundings(0, 0, 512, 512), around(0f, 0f, 0.01f))
+        assertEquals(Surroundings(0, 0, 4000, 3000), around(0.5f, 0.5f, 0.9f))
+        assertEquals(Surroundings(0, 0, 300, 200), around(0.5f, 0.5f, 0.1f, 300, 200))
+        assertNull(around(1.5f, 0.5f, 0.1f))
+    }
 }

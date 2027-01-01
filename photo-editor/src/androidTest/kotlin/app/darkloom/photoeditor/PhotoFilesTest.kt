@@ -153,4 +153,31 @@ class PhotoFilesTest {
     private companion object {
         const val DATE = "2025:06:01 12:30:00"
     }
+
+    @Test fun removalsAreFilledOnceAndStayInsideWhatWasCovered() {
+        var runs = 0
+        val red = Color.rgb(200, 0, 0)
+        val remover = ObjectRemover { picture, hole ->
+            runs++
+            IntArray(picture.size) { if (hole[it]) red else picture[it] }
+        }
+        val photo = ultraHdrPhoto()
+        val first = Removal(listOf(Stroke(0, 0.1f, listOf(0.2f, 0.5f, 0.3f, 0.5f))))
+        val second = Removal(listOf(Stroke(0, 0.1f, listOf(0.8f, 0.5f))))
+        val one = Edit(removals = listOf(first))
+        val both = Edit(removals = listOf(first, second))
+        val withRemover = PhotoFiles(context, remover)
+
+        val result = withRemover.render(photo, both)
+        assertEquals(red, result.getPixel(100, 150))
+        assertEquals(red, result.getPixel(320, 150))
+        assertEquals(files.decode(photo).getPixel(200, 150), result.getPixel(200, 150))
+        assertNotNull(result.gainmap)
+        withRemover.render(photo, both)
+        assertEquals("Each removal needs the model once", 2, runs)
+
+        assertTrue(!remover.isReady(one))
+        assertEquals(files.decode(photo).getPixel(320, 150), withRemover.render(photo, one).getPixel(320, 150))
+        assertEquals("Undoing needs no work", 2, runs)
+    }
 }

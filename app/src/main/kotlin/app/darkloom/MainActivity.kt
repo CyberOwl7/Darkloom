@@ -24,9 +24,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.darkloom.camera.CameraModel
 import app.darkloom.camera.CameraScreen
+import app.darkloom.eraser.EraserModel
 import app.darkloom.gallery.GalleryScreen
 import app.darkloom.gallery.PhotoSearch
 import app.darkloom.gallery.uri
+import app.darkloom.photoeditor.Eraser
 import app.darkloom.photoeditor.PhotoEditorScreen
 import app.darkloom.search.PhotoIndex
 import app.darkloom.updater.UpdateDialog
@@ -54,6 +56,7 @@ private fun Darkloom() {
     val context = LocalContext.current
     val camera = remember { CameraModel(context.applicationContext) }
     val search = remember { InsidePhotos(PhotoIndex.get(context)) }
+    val eraser = remember { Eraser { picture, hole -> EraserModel.fill(context.assets, picture, hole) } }
     val updates = viewModel<UpdateModel>()
     var screen by rememberSaveable { mutableStateOf(Screen.CAMERA) }
     var editing by rememberSaveable { mutableStateOf<Uri?>(null) }
@@ -80,7 +83,7 @@ private fun Darkloom() {
                 UpdateDialog(updates)
             }
         }
-        Screen.PHOTO_EDITOR -> editing?.let { PhotoEditorScreen(it, onClose = { screen = Screen.GALLERY }) }
+        Screen.PHOTO_EDITOR -> editing?.let { PhotoEditorScreen(it, eraser, onClose = { screen = Screen.GALLERY }) }
         Screen.ENGINE_TEST -> {
             BackHandler { screen = Screen.GALLERY }
             EngineLab()

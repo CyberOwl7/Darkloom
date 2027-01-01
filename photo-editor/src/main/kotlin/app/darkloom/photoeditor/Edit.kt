@@ -16,7 +16,7 @@ import kotlin.math.sin
 
 /**
  * Everything done to one photo, as settings. The steps run in this order: [raw] for a RAW photo, the
- * look, the marks and then the framing. Saved as JSON, so every new setting needs a default.
+ * removals, the look, the marks and then the framing. Saved as JSON, so every new setting needs a default.
  */
 @Serializable
 data class Edit(
@@ -24,6 +24,7 @@ data class Edit(
     val framing: Framing = Framing(),
     val marks: List<Mark> = emptyList(),
     val raw: RawSettings = RawSettings(),
+    val removals: List<Removal> = emptyList(),
 )
 
 /**

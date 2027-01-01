@@ -56,15 +56,15 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import kotlinx.coroutines.launch
 
 private enum class Tool(val title: String) {
-    RAW("RAW"), FILTERS("Filters"), LIGHT("Light"), COLOUR("Colour"), CURVES("Curves"), CROP("Crop"), MARKUP("Markup")
+    RAW("RAW"), FILTERS("Filters"), LIGHT("Light"), COLOUR("Colour"), CURVES("Curves"), CROP("Crop"), REMOVE("Remove"), MARKUP("Markup")
 }
 
 /** Edits one photo. The original is never changed: saving makes a copy, which can be opened and adjusted again. */
 @Composable
-fun PhotoEditorScreen(photo: Uri, onClose: () -> Unit) {
+fun PhotoEditorScreen(photo: Uri, eraser: Eraser?, onClose: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val model = remember(photo) { EditorModel(context.applicationContext, photo) }
+    val model = remember(photo) { EditorModel(context.applicationContext, photo, eraser) }
     // Still set after Android closed the app in the background, when the unsaved work is in a draft.
     var wasOpen by rememberSaveable(photo.toString()) { mutableStateOf(false) }
     LaunchedEffect(model) {
@@ -91,6 +91,7 @@ fun PhotoEditorScreen(photo: Uri, onClose: () -> Unit) {
     var tool by rememberSaveable { mutableStateOf(Tool.FILTERS) }
     var aspect by remember(model) { mutableStateOf<Float?>(null) }
     val markup = remember(model) { MarkupState(model) }
+    val removing = remember(model) { RemoveState(model) }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -101,13 +102,16 @@ fun PhotoEditorScreen(photo: Uri, onClose: () -> Unit) {
                         when {
                             model.original == null -> if (model.message == null) CircularProgressIndicator()
                             tool == Tool.CROP -> CropView(model, aspect, Modifier.fillMaxSize())
+                            tool == Tool.REMOVE -> removing.View(Modifier.fillMaxSize())
                             tool == Tool.MARKUP -> markup.View(Modifier.fillMaxSize())
                             else -> PictureView(model, Modifier.fillMaxSize())
                         }
                     }
                 }
                 val controls = @Composable { modifier: Modifier ->
-                    val tools = Tool.entries.filter { it != Tool.RAW || model.raw != null }
+                    val tools = Tool.entries.filter {
+                        (it != Tool.RAW || model.raw != null) && (it != Tool.REMOVE || model.canRemove)
+                    }
                     Column(modifier.background(MaterialTheme.colorScheme.surface)) {
                         PrimaryScrollableTabRow(selectedTabIndex = maxOf(0, tools.indexOf(tool)), edgePadding = 0.dp) {
                             for (t in tools) Tab(tool == t, { tool = t }, text = { Text(t.title) })
@@ -121,6 +125,7 @@ fun PhotoEditorScreen(photo: Uri, onClose: () -> Unit) {
                                     Tool.COLOUR -> ColourPanel(model)
                                     Tool.CURVES -> CurvePanel(model)
                                     Tool.CROP -> CropPanel(model, aspect) { aspect = it }
+                                    Tool.REMOVE -> removing.Panel()
                                     Tool.MARKUP -> markup.Panel()
                                 }
                             }

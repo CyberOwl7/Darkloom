@@ -52,7 +52,7 @@ internal class OpenedPhoto(val source: Uri, val edit: Edit, val copy: Uri?, val 
  * Reads photos, saves edited copies and remembers the settings behind each copy. An original is only
  * ever read. Every function here is slow, so call it in the background.
  */
-internal class PhotoFiles(private val context: Context) {
+internal class PhotoFiles(private val context: Context, private val remover: ObjectRemover? = null) {
     private val resolver = context.contentResolver
     private val json = Json { ignoreUnknownKeys = true }
     private val recipes = File(context.filesDir, "photo-edits").apply { mkdirs() }
@@ -103,6 +103,7 @@ internal class PhotoFiles(private val context: Context) {
     fun decode(photo: Uri, longestSide: Int? = null): Bitmap {
         val picture = ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, photo)) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            decoder.isMutableRequired = true
             // The look works on ordinary colour. These two hold HDR colour in a form it cannot read.
             if (info.colorSpace == ColorSpace.get(ColorSpace.Named.BT2020_HLG) ||
                 info.colorSpace == ColorSpace.get(ColorSpace.Named.BT2020_PQ)
@@ -121,9 +122,18 @@ internal class PhotoFiles(private val context: Context) {
         return if (isRaw(photo)) RawPictures.upright(resolver, photo, picture) else picture
     }
 
+    /** The whole photo at full size, as a bitmap that can be drawn on. */
+    fun openFull(source: Uri, edit: Edit): Bitmap {
+        val photo = openRaw(source)?.develop(edit.raw) ?: decode(source)
+        return if (photo.isMutable) photo else photo.copy(checkNotNull(photo.config), true).also { photo.recycle() }
+    }
+
     /** The finished photo at full size. */
     fun render(source: Uri, edit: Edit): Bitmap {
-        val photo = openRaw(source)?.develop(edit.raw) ?: decode(source)
+        // Opened again for the saved photo only after the remover let go of its own.
+        remover?.prepare(edit) { openFull(source, edit) }
+        val photo = openFull(source, edit)
+        remover?.draw(photo)
         val result = PhotoRenderer().render(photo, edit.look, edit.framing)
         if (edit.marks.isNotEmpty()) {
             val placement =

@@ -19,6 +19,9 @@ Everything stays on the phone: no account, cloud or analytics.
   `PhotoFiles` opens, saves and remembers the `Edit` behind each saved copy (`files/photo-edits`, by MediaStore id).
 - `search`: `PhotoIndex` reads labels and writing in photos with ML Kit's bundled models, into its own database. Off until
   the user turns it on. `gallery` reaches it through its own `PhotoSearch` interface, which `app` fills in.
+- `eraser`: `EraserModel` makes up what is behind a removed thing with a bundled model (LiteRT). `photo-editor` reaches it
+  through its own `Eraser` interface. `assets/README.md` has its licence. `ObjectRemover` keeps what the model made up,
+  so the saved photo matches the screen.
 - `updater`: `UpdateModel` checks GitHub Releases, downloads and installs. The only part that uses the internet.
 - `app`: `MainActivity` joins the parts. The stage 1 test screen is under Gallery > More > Engine test.
 
@@ -55,7 +58,7 @@ Put each new part in its own module (next: `video-editor`), depending on
 ## Build and test
 
     python tools/build.py    # unit tests, lint and debug app; --install puts it on a phone. CI runs this too
-    ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :photo-editor:connectedDebugAndroidTest :search:connectedDebugAndroidTest    # needs a phone or emulator
+    ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :photo-editor:connectedDebugAndroidTest :search:connectedDebugAndroidTest :eraser:connectedDebugAndroidTest    # needs a phone or emulator
 
 `tools/publish.py` signs a build and publishes it to GitHub Releases. Only run it without `--dry-run` when the user asks.
 The version is the release tag; it is not stored in the code. Only published builds know the update address.

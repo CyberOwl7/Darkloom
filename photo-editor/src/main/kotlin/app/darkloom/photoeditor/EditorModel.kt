@@ -29,10 +29,11 @@ import java.util.concurrent.Executors
 import kotlin.coroutines.CoroutineContext
 
 /** One photo being edited. */
-internal class EditorModel(context: Context, private val photo: Uri) {
+internal class EditorModel(context: Context, private val photo: Uri, eraser: Eraser?) {
     /** For small writes that should finish even if the user leaves the editor. */
     private val scope = MainScope()
-    private val files = PhotoFiles(context)
+    private val remover = eraser?.let(::ObjectRemover)
+    private val files = PhotoFiles(context, remover)
     private val looks = LookStore(context)
     private var opened: OpenedPhoto? = null
 
@@ -40,13 +41,18 @@ internal class EditorModel(context: Context, private val photo: Uri) {
         private set
     val edit get() = history.current
 
-    /** The whole photo at screen size, before and after the look. The crop and marks are drawn over it. */
+    /** The photo at screen size with the removals done, before and after the look. The crop and marks are drawn over it. */
     var original by mutableStateOf<Bitmap?>(null)
         private set
     /** Set when the photo is RAW and can be developed here. */
     var raw by mutableStateOf<RawPhoto?>(null)
         private set
     var preview by mutableStateOf<Bitmap?>(null)
+        private set
+    /** The photo at screen size before anything is removed. */
+    private var whole by mutableStateOf<Bitmap?>(null)
+    val canRemove = remover != null
+    var isRemoving by mutableStateOf(false)
         private set
     var message by mutableStateOf<String?>(null)
         private set
@@ -75,7 +81,8 @@ internal class EditorModel(context: Context, private val photo: Uri) {
         opened = found
         history = History(found.edit).apply { draft?.let(::change) }
         val developed = edit.raw
-        original = attempt { rawPhoto?.preview(developed) ?: screenSized(found.source) } ?: return
+        whole = attempt { rawPhoto?.preview(developed) ?: screenSized(found.source) } ?: return
+        original = whole
         raw = rawPhoto
         attempt { looks.load() }?.let { savedLooks = it }
 
@@ -105,11 +112,12 @@ internal class EditorModel(context: Context, private val photo: Uri) {
                             }
                         }
                     }
+                    launch { removeThings(found.source) }
                     if (rawPhoto != null) launch {
                         var shown = developed
                         snapshotFlow { edit.raw }.conflate().collect { settings ->
                             if (settings == shown) return@collect
-                            attempt { rawPhoto.preview(settings) }?.let { original = it }
+                            attempt { rawPhoto.preview(settings) }?.let { whole = it }
                             shown = settings
                         }
                     }
@@ -117,6 +125,32 @@ internal class EditorModel(context: Context, private val photo: Uri) {
             } finally {
                 withContext(NonCancellable + thread) { renderer.close() }
             }
+        }
+    }
+
+    /** Keeps [original] the same as [whole] but for what the user removed. */
+    private suspend fun removeThings(source: Uri) {
+        // Only the two parts of the edit that matter here, so that a slider of the look does not start this.
+        snapshotFlow { whole to Edit(raw = edit.raw, removals = edit.removals) }.collectLatest { (bitmap, wanted) ->
+            if (bitmap == null) return@collectLatest
+            if (remover == null || wanted.removals.isEmpty()) {
+                original = bitmap
+                return@collectLatest
+            }
+            val show = suspend { attempt { bitmap.copy(Bitmap.Config.ARGB_8888, true).also(remover::draw) }?.let { original = it } }
+            if (attempt { remover.isReady(wanted) } != true) {
+                // What was made up for the old RAW settings is close enough to follow a slider.
+                if (attempt { remover.isReady(wanted, anyRaw = true) } == true) show()
+                // Developing a RAW photo again changes this many times during a drag, so wait for the end.
+                delay(300)
+                isRemoving = true
+                try {
+                    attempt { remover.prepare(wanted) { files.openFull(source, wanted) } }
+                } finally {
+                    isRemoving = false
+                }
+            }
+            show()
         }
     }
 
