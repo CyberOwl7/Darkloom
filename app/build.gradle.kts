@@ -59,6 +59,7 @@ dependencies {
     implementation(project(":camera"))
     implementation(project(":gallery"))
     implementation(project(":photo-editor"))
+    implementation(project(":video-editor"))
     implementation(project(":search"))
     implementation(project(":cutout"))
     implementation(project(":eraser"))
