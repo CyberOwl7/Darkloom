@@ -114,7 +114,7 @@ fun PhotoEditorScreen(photo: Uri, onClose: () -> Unit) {
                             Box(
                                 // Tools share one height, so that the photo stays still when the tool changes.
                                 Modifier.weight(1f, fill = wide).heightIn(min = PANEL).fillMaxWidth()
-                                    .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
+                                    .verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 when (tool) {

@@ -65,6 +65,9 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
+/** Space at the sides of a panel. Rows that scroll go past it, to the edge of the screen. */
+private val SIDE = 20.dp
+
 /** One setting. Tapping its number puts it back to the middle. */
 @Composable
 internal fun Setting(
@@ -76,7 +79,7 @@ internal fun Setting(
     show: (Float) -> String = { "${(it * 100).roundToInt()}" },
     set: Edit.(Float) -> Edit,
 ) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = SIDE), verticalAlignment = Alignment.CenterVertically) {
         // Grows with the text size, so that no title is broken in the middle of a word.
         val fontScale = LocalDensity.current.fontScale
         val titleWidth = 84.dp * fontScale
@@ -126,7 +129,7 @@ internal fun FilterPanel(model: EditorModel) = Column {
     var deleting by remember { mutableStateOf<NamedLook?>(null) }
     val look = model.edit.look
     val filter = look.filter
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyRow(contentPadding = PaddingValues(horizontal = SIDE), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Sample("None", model.original, isSelected = filter == null) { model.change { withLook { copy(filter = null) } } }
         }
@@ -144,7 +147,7 @@ internal fun FilterPanel(model: EditorModel) = Column {
             withLook { copy(filter = filter.copy(strength = it)) }
         }
     }
-    Row {
+    Row(Modifier.padding(horizontal = SIDE - 12.dp)) {
         TextButton({ naming = true }, enabled = look != Look.NEUTRAL) { Text("Save this look") }
         val current = model.savedLooks.find { it.look == look }
         if (current != null) TextButton({ deleting = current }) { Text("Delete “${current.name}”") }
@@ -288,7 +291,7 @@ internal fun CropPanel(model: EditorModel, aspect: Float?, onAspect: (Float?) ->
     val photo = model.original ?: return@Column
     val framing = model.edit.framing
     val frame = framing.frameAspect(photo.width, photo.height)
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = SIDE), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for ((title, shape) in SHAPES) {
             val wanted = if (shape == 0f) frame else shape
             Choice(
@@ -304,7 +307,7 @@ internal fun CropPanel(model: EditorModel, aspect: Float?, onAspect: (Float?) ->
     Setting("Straighten", framing.angle, model, -45f..45f, show = { String.format(Locale.getDefault(), "%.1f°", it) }) {
         copy(framing = this.framing.copy(angle = it))
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.padding(horizontal = SIDE - 12.dp), verticalAlignment = Alignment.CenterVertically) {
         RoundButton(R.drawable.photo_turn, "Turn right") {
             model.change { copy(framing = framing.turned()) }
             onAspect(aspect?.let { 1 / it })
@@ -338,14 +341,14 @@ internal fun MarkupPanel(
     onEditText: () -> Unit,
     onDeleteText: () -> Unit,
 ) = Column {
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = SIDE), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (t in MarkTool.entries) Choice(t.title, t == tool) { onTool(t) }
     }
     if (tool == MarkTool.ERASER) {
-        Text("Touch a line or words to remove them.", Modifier.padding(vertical = 16.dp))
+        Text("Touch a line or words to remove them.", Modifier.padding(horizontal = SIDE, vertical = 16.dp))
         return@Column
     }
-    Row(Modifier.horizontalScroll(rememberScrollState())) {
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = SIDE)) {
         for ((name, value) in MARK_COLOURS) {
             Box(
                 Modifier.size(48.dp).selectable(value == colour, role = Role.RadioButton) { onColour(value) }
@@ -360,12 +363,12 @@ internal fun MarkupPanel(
             }
         }
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.padding(horizontal = SIDE), verticalAlignment = Alignment.CenterVertically) {
         Text("Size", Modifier.width(84.dp), style = MaterialTheme.typography.labelLarge)
         SlimSlider("Size", size, onSize, Modifier.weight(1f), onDone = onSizeDone)
     }
     if (tool == MarkTool.TEXT) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = SIDE), verticalAlignment = Alignment.CenterVertically) {
             if (hasSelection) {
                 TextButton(onEditText) { Text("Change words") }
                 TextButton(onDeleteText) { Text("Delete") }

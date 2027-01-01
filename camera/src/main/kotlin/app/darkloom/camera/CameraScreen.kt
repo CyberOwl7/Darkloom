@@ -138,7 +138,7 @@ private fun AskForCamera(onAnswer: (Boolean) -> Unit, onOpenGallery: () -> Unit)
         onAnswer(it)
     }
     EmptyState(
-        R.drawable.camera_gallery,
+        R.drawable.camera_camera,
         "Darkloom needs the camera to take photos and videos.",
         Modifier.fillMaxSize().safeDrawingPadding(),
     ) {
@@ -443,6 +443,8 @@ private fun RecordingTime(model: CameraModel, modifier: Modifier) {
 private fun ZoomButtons(model: CameraModel) {
     val zoom = model.zoom ?: return
     val steps = remember(zoom.minZoomRatio, zoom.maxZoomRatio) { zoomSteps(zoom.minZoomRatio, zoom.maxZoomRatio) }
+    // A camera with one lens has nothing to choose, but a pinch should still show how far it went.
+    if (steps.size == 1 && abs(zoom.zoomRatio - steps.first()) < 0.05f) return
     val active = steps.lastOrNull { it <= zoom.zoomRatio + 0.01f } ?: steps.first()
     val haptics = LocalHapticFeedback.current
     Row(Modifier.padding(4.dp).background(Shade, CircleShape)) {

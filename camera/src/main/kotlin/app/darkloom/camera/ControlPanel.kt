@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -164,6 +165,10 @@ private fun ManualPanel(model: CameraModel) {
     }
 }
 
+/** Grows with the text size, so that no label is broken in the middle of a word. */
+@Composable
+private fun labelWidth() = 84.dp * LocalDensity.current.fontScale
+
 @Composable
 private fun Choices(label: String, content: @Composable () -> Unit) {
     Row(
@@ -171,7 +176,7 @@ private fun Choices(label: String, content: @Composable () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, Modifier.width(80.dp), color = Color.White, style = MaterialTheme.typography.labelLarge)
+        Text(label, Modifier.width(labelWidth()), color = Color.White, style = MaterialTheme.typography.labelLarge)
         content()
     }
 }
@@ -185,10 +190,10 @@ private fun LabelledSlider(
     onChange: (Float) -> Unit,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.width(80.dp), color = Color.White, style = MaterialTheme.typography.labelLarge)
+        Text(label, Modifier.width(labelWidth()), color = Color.White, style = MaterialTheme.typography.labelLarge)
         SlimSlider(label, position, onChange, Modifier.weight(1f), range, origin = if (range.start < 0) 0f else range.start)
         Text(
-            value, Modifier.width(72.dp).padding(start = 8.dp),
+            value, Modifier.width(72.dp * LocalDensity.current.fontScale).padding(start = 8.dp),
             color = Color.White, maxLines = 1, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.End,
         )
     }
