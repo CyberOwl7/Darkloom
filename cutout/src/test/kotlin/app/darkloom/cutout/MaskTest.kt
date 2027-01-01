@@ -2,6 +2,7 @@ package app.darkloom.cutout
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -45,6 +46,12 @@ class MaskTest {
         assertEquals(Mask.Box(2, 1, 5, 4), Mask(6, 5, values).bounds())
         assertNull(Mask(6, 5, FloatArray(30)).bounds())
         assertNull(Mask(6, 5, FloatArray(30) { 0.1f }).stretched())
+    }
+
+    @Test fun faintPiecesAreNoClearSubject() {
+        fun mask(solid: Int) = Mask(20, 10, FloatArray(200) { if (it < solid) 0.9f else if (it < 100) 0.4f else 0f })
+        assertTrue(mask(solid = 25).isClear())
+        assertFalse(mask(solid = 15).isClear())
     }
 
     @Test fun removesHaze() {
