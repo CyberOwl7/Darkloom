@@ -9,6 +9,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.darkloom.core.Framing
 import app.darkloom.core.Look
+import app.darkloom.core.LookMath
 import app.darkloom.core.TestChart
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -21,6 +22,18 @@ class PathCheckTest {
     private val check = PathCheck(InstrumentationRegistry.getInstrumentation().targetContext)
 
     @Test fun photoMatchesReference() = expect("photo", check.photo(Look.TEST), PathCheck.PHOTO_LIMIT)
+
+    /** The chart's patches are flat, so it cannot show one pixel getting its neighbour's colour. */
+    @Test fun neighbouringPixelsDoNotMix() {
+        val pixels = IntArray(64 * 64) { Color.rgb(it * 37 % 256, it * 101 % 256, it * 211 % 256) }
+        val photo = Bitmap.createBitmap(pixels, 64, 64, Bitmap.Config.ARGB_8888)
+        val result = PhotoRenderer().render(photo, Look.TEST)
+        val uniforms = Look.TEST.uniforms()
+        val worst = pixels.indices.maxOf { i ->
+            TestChart.difference(LookMath.apply(pixels[i], uniforms), result.getPixel(i % 64, i / 64))
+        }
+        expect("uneven photo", worst, PathCheck.PHOTO_LIMIT)
+    }
 
     @Test fun cameraMatchesReference() = expect("camera", check.camera(Look.TEST), PathCheck.CAMERA_LIMIT)
 

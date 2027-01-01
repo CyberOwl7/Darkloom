@@ -44,7 +44,11 @@ def main(path: str) -> int:
     write("uGain", 0, 3)
     for i, name in enumerate(["uContrast", "uSaturation", "uStrength", "uHighlights", "uShadows", "uVibrance"]):
         write(name, 3 + i, 4 + i)
-    write("uCurve", 9, None)
+    curves = np.array([s[9:] for s in stages], "f4")
+    curve_texture = gl.texture((curves.shape[1] // 3, len(stages)), 3, curves.tobytes(), dtype="f4")
+    curve_texture.filter = (moderngl.NEAREST, moderngl.NEAREST)
+    curve_texture.use(1)
+    program["uCurve"].value = 1
     quad = gl.buffer(np.array([-1, -1, 1, -1, -1, 1, 1, 1], "f4").tobytes())
     gl.vertex_array(program, [(quad, "2f", "aPosition")]).render(moderngl.TRIANGLE_STRIP)
     actual = np.frombuffer(target.read(components=4), np.uint8).reshape(-1, 4)[:, :3].astype(int)
