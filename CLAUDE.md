@@ -43,6 +43,8 @@ Put each new part in its own module, depending on
   both are saved as JSON.
 - Marks are stored in places on the original photo, so they stay put when it is cropped later.
 - The activity handles its own configuration changes, so turning the phone never stops a recording.
+- A recording goes on while the app is hidden or the screen is off. `RecordingService` makes Android allow it, and
+  `CameraLifecycle` keeps the camera open. Nothing may give the preview a new surface meanwhile: that restarts the camera.
 - Favourites and trash are Android's own, so other apps see them. Android asks the user unless they allow "manage media".
 - Checking for updates sends nothing about the user or phone. Nothing else in the app may use the internet.
 - `EglSession` never terminates the EGL display, because Media3 shares it.
