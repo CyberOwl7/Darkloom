@@ -161,11 +161,17 @@ class LensStep private constructor(
             val oldQuarter = oldHalf.half()
             val newQuarter = newHalf.half()
 
-            // Two pictures through the same lens hardly differ, and looking close by is enough.
+            // Two pictures through the same lens hardly differ, and looking close by is enough. Two lenses can look
+            // that much alike too, except for the size.
             val close = Search(oldQuarter, newQuarter, every = 2).apply { around(View(1f, 0f, 0f), 1) }
             if (close.least < SAME) {
-                val half = Search(oldHalf, newHalf, every = 4).apply { around(close.best.twice(), 1) }
-                return refine(Search(old, new, every = 8).apply { around(half.best.twice(), 1) })
+                val half = Search(oldHalf, newHalf, every = 4)
+                for (scale in SCALES) half.around(close.best.twice().scaled(scale - 1), 1)
+                if (half.best.scale == 1f) {
+                    val near = Search(old, new, every = 8)
+                    for (more in ZOOMS) near.around(half.best.twice().scaled(more / 2), 1)
+                    return refine(near)
+                }
             }
 
             val oldEighth = oldQuarter.half()

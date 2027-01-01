@@ -231,6 +231,15 @@ class LensMatchTest {
         assertEquals(0.048f, seen.x, 0.008f)
     }
 
+    /** Soft scenes fit nearly as well at the wrong size. */
+    @Test fun theSizeIsFoundInASoftScene() {
+        // Shows an eighth of the scene, so that everything in it is large.
+        fun soft(zoom: Float) = picture(zoom = 8 * zoom)
+        for (zoom in listOf(0.95f, 1f, 1.05f)) {
+            assertEquals(zoom, LensStep.between(soft(1f), soft(zoom))!!.scale, 0.01f)
+        }
+    }
+
     /** What a phone did four pictures after the telephoto lens took over: dark places changed, bright ones did not. */
     @Test fun aChangeOfOnlyTheDarkTonesIsHidden() {
         val match = LensMatch().apply { isNearChange = true }
