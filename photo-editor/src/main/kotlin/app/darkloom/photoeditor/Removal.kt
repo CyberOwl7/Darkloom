@@ -63,21 +63,21 @@ internal class ObjectRemover(private val eraser: Eraser) {
     /** What the model made up for one removal. Places run from 0 to 1, so it fits the photo at any size. */
     private class Patch(val removal: Removal, val place: RectF, val picture: Bitmap?, val cover: FloatArray)
 
+    /** May hold more than the edit uses, so that redoing a removal costs no work. */
     private var patches = emptyList<Patch>()
     private var madeFor: RawSettings? = null
 
     /** Whether [draw] can already show all of [edit], or with [anyRaw] something close to it. */
     @Synchronized fun isReady(edit: Edit, anyRaw: Boolean = false) =
-        patches.map { it.removal } == edit.removals && (anyRaw || edit.removals.isEmpty() || madeFor == edit.raw)
+        patches.take(edit.removals.size).map { it.removal } == edit.removals && (anyRaw || edit.removals.isEmpty() || madeFor == edit.raw)
 
     /** Works out what is missing for [edit]. [open] gives the full photo, as a bitmap this may draw on. */
     @Synchronized fun prepare(edit: Edit, open: () -> Bitmap) {
         if (isReady(edit)) return
         if (madeFor != edit.raw) patches = emptyList()
         madeFor = edit.raw
-        // Undoing the last one must not cost any work, and a later one may have been filled from an earlier one.
+        // A later one may have been filled from an earlier one, so none stays after the first that differs.
         patches = patches.zip(edit.removals).takeWhile { (patch, removal) -> patch.removal == removal }.map { it.first }
-        if (isReady(edit)) return
         val photo = open()
         paste(photo, patches)
         for (removal in edit.removals.drop(patches.size)) {
@@ -88,8 +88,8 @@ internal class ObjectRemover(private val eraser: Eraser) {
         photo.recycle()
     }
 
-    /** Draws what [prepare] last made over [photo], which must be one that can be drawn on. */
-    @Synchronized fun draw(photo: Bitmap) = paste(photo, patches)
+    /** Draws what [prepare] made for [edit] over [photo], which must be one that can be drawn on. */
+    @Synchronized fun draw(photo: Bitmap, edit: Edit) = paste(photo, patches.take(edit.removals.size))
 
     private fun make(photo: Bitmap, removal: Removal): Patch {
         val part = Surroundings.of(removal, photo.width, photo.height) ?: return Patch(removal, RectF(), null, FloatArray(0))

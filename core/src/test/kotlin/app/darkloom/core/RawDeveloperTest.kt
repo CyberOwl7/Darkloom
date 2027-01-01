@@ -35,6 +35,11 @@ class RawDeveloperTest {
         }
     }
 
+    @Test fun knowsHowThePhotoWasTaken() {
+        val shot = Camera().take { _, _ -> grey(0.1) }.shot
+        assertEquals(listOf(0.02, null, 400, 6.9), listOf(shot.seconds, shot.aperture, shot.iso, shot.focalLength))
+    }
+
     @Test fun moreExposureDoublesTheLight() {
         val dark = develop(Camera().take { _, _ -> grey(0.1) }, plain.copy(exposure = 1f))
         val bright = develop(Camera().take { _, _ -> grey(0.2) }, plain)
@@ -187,6 +192,7 @@ class RawDeveloperTest {
                 254 to long(0), 256 to long(WIDTH), 257 to long(HEIGHT), 258 to short(16), 259 to short(compression),
                 262 to short(32803), 274 to short(orientation), 277 to short(1), 278 to long(HEIGHT),
                 33421 to short(2, 2), 33422 to (1 to byteArrayOf(1, 2, 0, 1)),
+                33434 to fractions(0.02), 34855 to short(400), 37386 to fractions(6.9),
                 50713 to short(2, 2), 50714 to short(256, 256, 256, 256), 50717 to short(4095),
                 50719 to long(CROP, CROP), 50720 to long(CROP_WIDTH, CROP_HEIGHT),
                 50721 to fractions(*TO_CAMERA), 50728 to fractions(*NEUTRAL), 50778 to short(21),

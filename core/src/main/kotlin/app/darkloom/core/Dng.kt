@@ -14,6 +14,9 @@ class ShadingMap(
 /** Undoes the lens's bending of straight lines. One set of six numbers for all colours, or one for each. */
 class LensWarp(val terms: List<DoubleArray>, val centreX: Double, val centreY: Double)
 
+/** What the camera was set to, as far as the file says. */
+class Shot(val seconds: Double?, val aperture: Double?, val iso: Int?, val focalLength: Double?)
+
 /**
  * A RAW photo as the sensor saw it, read from a DNG file. Places count from the corner of the
  * sensor's [width] by [height] active area; the picture itself is the crop inside it.
@@ -40,6 +43,7 @@ class Dng private constructor(
     val warp: LensWarp?,
     /** Noise of each colour: its variance is `scale * brightness + offset`, with brightness from 0 to 1. */
     val noise: List<Pair<Float, Float>>,
+    val shot: Shot,
 ) {
     /** The sensor's own number at a place, before anything is done to it. */
     fun raw(x: Int, y: Int): Int = file.getShort(rowStarts[y] + 2 * x).toInt() and 0xFFFF
@@ -103,6 +107,10 @@ class Dng private constructor(
                 baselineExposure = main.all(BASELINE)?.first()?.toFloat() ?: 0f,
                 shading = before.shading, warp = after.warp,
                 noise = List(3) { noise.getOrNull(it) ?: noise.firstOrNull() ?: (0f to 0f) },
+                shot = Shot(
+                    main.all(EXPOSURE_TIME)?.first(), main.all(APERTURE)?.first(), main.first(ISO),
+                    main.all(FOCAL_LENGTH)?.first(),
+                ),
             )
         }
 
@@ -228,6 +236,10 @@ private const val ROWS_PER_STRIP = 278
 private const val SUB_DIRECTORIES = 330
 private const val PATTERN_SIZE = 33421
 private const val PATTERN = 33422
+private const val EXPOSURE_TIME = 33434
+private const val APERTURE = 33437
+private const val ISO = 34855
+private const val FOCAL_LENGTH = 37386
 private const val LINEARISATION = 50712
 private const val BLACK_SIZE = 50713
 private const val BLACK = 50714

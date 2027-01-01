@@ -137,7 +137,7 @@ internal class EditorModel(context: Context, private val photo: Uri, eraser: Era
                 original = bitmap
                 return@collectLatest
             }
-            val show = suspend { attempt { bitmap.copy(Bitmap.Config.ARGB_8888, true).also(remover::draw) }?.let { original = it } }
+            val show = suspend { attempt { bitmap.copy(Bitmap.Config.ARGB_8888, true).also { remover.draw(it, wanted) } }?.let { original = it } }
             if (attempt { remover.isReady(wanted) } != true) {
                 // What was made up for the old RAW settings is close enough to follow a slider.
                 if (attempt { remover.isReady(wanted, anyRaw = true) } == true) show()

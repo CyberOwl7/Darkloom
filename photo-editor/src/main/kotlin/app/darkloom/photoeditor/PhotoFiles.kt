@@ -28,6 +28,7 @@ import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
+import kotlin.math.roundToInt
 
 /**
  * The time zone of a photo that only says its local time, found from the exact moment Android has for
@@ -133,7 +134,7 @@ internal class PhotoFiles(private val context: Context, private val remover: Obj
         // Opened again for the saved photo only after the remover let go of its own.
         remover?.prepare(edit) { openFull(source, edit) }
         val photo = openFull(source, edit)
-        remover?.draw(photo)
+        remover?.draw(photo, edit)
         val result = PhotoRenderer().render(photo, edit.look, edit.framing)
         if (edit.marks.isNotEmpty()) {
             val placement =
@@ -204,12 +205,23 @@ internal class PhotoFiles(private val context: Context, private val remover: Obj
     /** Keeps when and how the photo was taken. A photo without such details is saved without them. */
     private fun copyDetails(source: Uri, file: File) {
         try {
-            val from = resolver.openInputStream(source)?.use(::ExifInterface) ?: return
+            val from = resolver.openInputStream(source)?.use {
+                // ExifInterface would read a whole RAW photo into memory, but Android writes its details at the start.
+                ExifInterface(if (isRaw(source)) it.readNBytes(1 shl 20).inputStream() else it)
+            } ?: return
             val to = ExifInterface(file)
+            openRaw(source)?.shot?.let { shot ->
+                // Android writes these where ExifInterface does not look for them.
+                to.setAttribute(ExifInterface.TAG_EXPOSURE_TIME, shot.seconds?.toString())
+                to.setAttribute(ExifInterface.TAG_F_NUMBER, shot.aperture?.toString())
+                to.setAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, shot.iso?.toString())
+                to.setAttribute(ExifInterface.TAG_FOCAL_LENGTH, shot.focalLength?.let { "${(it * 1000).roundToInt()}/1000" })
+                to.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, from.getAttribute(ExifInterface.TAG_DATETIME))
+            }
             for (tag in DETAILS) from.getAttribute(tag)?.let { to.setAttribute(tag, it) }
             // Without a time zone, Android would list a copy saved days later under today.
             if (from.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL) == null) {
-                timeZone(from.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL), takenMs(source))
+                timeZone(to.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL), takenMs(source))
                     ?.let { to.setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL, it) }
             }
             to.setAttribute(ExifInterface.TAG_SOFTWARE, "Darkloom")

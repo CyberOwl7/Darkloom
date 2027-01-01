@@ -14,6 +14,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 /** An open RAW photo, developed from the sensor's own data. Every function is slow, so call it in the background. */
 class RawPhoto private constructor(dng: Dng) {
     private val developer = RawDeveloper(dng)
+    val shot = dng.shot
 
     /** The light the camera believed it saw. */
     val asShot by lazy { developer.asShot }

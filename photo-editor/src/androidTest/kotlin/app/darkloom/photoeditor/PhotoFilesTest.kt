@@ -176,8 +176,10 @@ class PhotoFilesTest {
         withRemover.render(photo, both)
         assertEquals("Each removal needs the model once", 2, runs)
 
-        assertTrue(!remover.isReady(one))
         assertEquals(files.decode(photo).getPixel(320, 150), withRemover.render(photo, one).getPixel(320, 150))
-        assertEquals("Undoing needs no work", 2, runs)
+        assertEquals(red, withRemover.render(photo, both).getPixel(320, 150))
+        assertEquals("Undoing and redoing need no work", 2, runs)
+        withRemover.render(photo, Edit(removals = listOf(second, first)))
+        assertEquals("What follows a change is made again", 4, runs)
     }
 }
