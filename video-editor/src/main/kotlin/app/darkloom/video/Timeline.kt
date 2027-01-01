@@ -1,5 +1,6 @@
 package app.darkloom.video
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -10,7 +11,6 @@ import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.Canvas
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,11 +23,15 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
@@ -56,6 +60,7 @@ private val CAPTION_HEIGHT = 28.dp
 private val CAPTION_STEP = 32.dp
 private const val MOST_ROWS = 3
 private val REACH = 22.dp
+private val ROUND = 8.dp
 
 /** Clips with their captions below. Drag to move through the video, tap to select, drag an end to trim, pinch to zoom. */
 @Composable
@@ -110,8 +115,13 @@ internal fun Timeline(model: VideoEditorModel, edit: VideoEdit, modifier: Modifi
         val scale = TimelineScale(model.positionMs, size.width / 2, pixelsPerMs)
         var start = 0L
         for (clip in edit.clips) {
-            drawClip(clip, start, scale, model.thumbnails, if (clip.id == model.selected) accent else null)
+            drawClip(clip, start, scale, model.thumbnails)
             start += clip.durationMs
+        }
+        // After all clips, so that the next one does not cover a handle.
+        edit.clip(model.selected ?: 0)?.let {
+            val (corner, area) = clipPlace(it, edit.startOf(it.id), scale)
+            drawHandles(corner, area, accent)
         }
         for (caption in edit.captions) {
             val row = rows[caption.id]?.takeIf { it < MOST_ROWS } ?: continue
@@ -120,7 +130,7 @@ internal fun Timeline(model: VideoEditorModel, edit: VideoEdit, modifier: Modifi
             if (left > size.width || left + width < 0) continue
             val corner = Offset(left, (CAPTION_TOP + CAPTION_STEP * row).toPx())
             val area = Size(width, CAPTION_HEIGHT.toPx())
-            drawRoundRect(captionColour, corner, area, CornerRadius(6.dp.toPx()))
+            drawRoundRect(captionColour, corner, area, CornerRadius(ROUND.toPx()))
             if (width > 24.dp.toPx()) {
                 val line = measurer.measure(
                     caption.text.replace('\n', ' '), captionText, TextOverflow.Ellipsis, maxLines = 1,
@@ -130,19 +140,28 @@ internal fun Timeline(model: VideoEditorModel, edit: VideoEdit, modifier: Modifi
             }
             if (caption.id == model.selected) drawHandles(corner, area, accent)
         }
-        drawLine(Color.White, Offset(size.width / 2, 0f), Offset(size.width / 2, size.height), 2.dp.toPx())
+        drawLine(
+            Color.White, Offset(size.width / 2, 2.dp.toPx()), Offset(size.width / 2, size.height - 2.dp.toPx()),
+            3.dp.toPx(), StrokeCap.Round,
+        )
     }
 }
 
-private fun DrawScope.drawClip(clip: Clip, startMs: Long, scale: TimelineScale, thumbnails: Thumbnails, accent: Color?) {
+private fun DrawScope.clipPlace(clip: Clip, startMs: Long, scale: TimelineScale): Pair<Offset, Size> {
     val left = scale.x(startMs)
     // A thin gap shows where one clip ends and the next begins.
     val width = (scale.x(startMs + clip.durationMs) - left - 2.dp.toPx()).coerceAtLeast(1f)
+    return Offset(left, CLIP_TOP.toPx()) to Size(width, CLIP_HEIGHT.toPx())
+}
+
+private fun DrawScope.drawClip(clip: Clip, startMs: Long, scale: TimelineScale, thumbnails: Thumbnails) {
+    val (corner, area) = clipPlace(clip, startMs, scale)
+    val left = corner.x
+    val width = area.width
     if (left > size.width || left + width < 0) return
-    val corner = Offset(left, CLIP_TOP.toPx())
-    val area = Size(width, CLIP_HEIGHT.toPx())
-    drawRect(Color.DarkGray, corner, area)
-    clipRect(corner.x, corner.y, corner.x + area.width, corner.y + area.height) {
+    val shape = Path().apply { addRoundRect(RoundRect(Rect(corner, area), CornerRadius(ROUND.toPx()))) }
+    clipPath(shape) {
+        drawRect(Color.DarkGray, corner, area)
         // Tiles stand at fixed places in the file, so trimming uncovers them instead of sliding them.
         val tile = area.height
         val pixelsPerSourceMs = scale.pixelsPerMs / clip.speed
@@ -163,15 +182,26 @@ private fun DrawScope.drawClip(clip: Clip, startMs: Long, scale: TimelineScale, 
             )
         }
     }
-    if (accent != null) drawHandles(corner, area, accent)
 }
 
+/** A frame with a grip at each end, to drag. */
 private fun DrawScope.drawHandles(corner: Offset, area: Size, colour: Color) {
+    val grip = 12.dp.toPx()
     val line = 3.dp.toPx()
-    drawRect(colour, corner, area, style = Stroke(line))
-    val handle = Size(8.dp.toPx(), area.height)
-    for (x in listOf(corner.x - handle.width, corner.x + area.width)) {
-        drawRoundRect(colour, Offset(x, corner.y), handle, CornerRadius(3.dp.toPx()))
+    val inside = Rect(corner, area)
+    val frame = Path().apply {
+        fillType = PathFillType.EvenOdd
+        val outside = Rect(inside.left - grip, inside.top - line, inside.right + grip, inside.bottom + line)
+        addRoundRect(RoundRect(outside, CornerRadius(ROUND.toPx())))
+        addRoundRect(RoundRect(inside, CornerRadius(4.dp.toPx())))
+    }
+    drawPath(frame, colour)
+    for (x in listOf(inside.left - grip / 2, inside.right + grip / 2)) {
+        val reach = 7.dp.toPx()
+        drawLine(
+            Color.Black.copy(alpha = 0.6f), Offset(x, inside.center.y - reach), Offset(x, inside.center.y + reach),
+            2.dp.toPx(), StrokeCap.Round,
+        )
     }
 }
 

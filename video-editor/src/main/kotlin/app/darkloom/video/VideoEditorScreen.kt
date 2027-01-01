@@ -19,8 +19,11 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,8 +32,6 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -54,13 +55,16 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleStartEffect
+import app.darkloom.design.EmptyState
+import app.darkloom.design.RoundButton
 
 /** Edits the video at [uri]. The original never changes: the edit is saved on its own and exported as a copy. */
 @Composable
@@ -80,16 +84,11 @@ fun VideoEditorScreen(uri: Uri, onClose: () -> Unit) {
     KeepScreenOn(exporting || model.playing)
 
     val history = model.history
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) {
+    Box(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
         when {
-            model.failed -> Column(
-                Modifier.align(Alignment.Center).padding(32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Text("This phone cannot open this video for editing.", textAlign = TextAlign.Center)
-                Button(onClick = onClose) { Text("Back") }
-            }
+            model.failed -> EmptyState(
+                R.drawable.video_play, "This phone cannot open this video for editing.", Modifier.align(Alignment.Center),
+            ) { Button(onClick = onClose) { Text("Back") } }
             history == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
             else -> Editor(model, history, onClose)
         }
@@ -114,37 +113,84 @@ private fun Editor(model: VideoEditorModel, history: History<VideoEdit>, onClose
     }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconAction(R.drawable.video_back, "Back", onClick = onClose)
-            Row(Modifier.weight(1f)) {
-                IconAction(R.drawable.video_undo, "Undo", history.canUndo, model::undo)
-                IconAction(R.drawable.video_redo, "Redo", history.canRedo, model::redo)
-            }
-            Button(onClick = model::export, Modifier.padding(end = 8.dp)) { Text("Save copy") }
+            RoundButton(R.drawable.video_back, "Back", onClick = onClose)
+            Spacer(Modifier.weight(1f))
+            RoundButton(R.drawable.video_undo, "Undo", enabled = history.canUndo, onClick = model::undo)
+            RoundButton(R.drawable.video_redo, "Redo", enabled = history.canRedo, onClick = model::redo)
+            Button(onClick = model::export, Modifier.padding(start = 8.dp, end = 8.dp)) { Text("Save") }
         }
-        Box(
-            Modifier.weight(1f).fillMaxWidth()
-                // Beside the video. Touches on the video itself stay with its captions.
-                .pointerInput(model) { detectTapGestures { model.selected = null } }
-                .padding(horizontal = 8.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Preview(model, edit)
-        }
-        Row(Modifier.fillMaxWidth(), Arrangement.Center, Alignment.CenterVertically) {
-            Text(clock(model.positionMs), style = MaterialTheme.typography.labelLarge)
-            IconAction(
-                if (model.playing) R.drawable.video_pause else R.drawable.video_play,
-                if (model.playing) "Pause" else "Play",
-                onClick = model::playOrPause,
+        PictureAndControls(
+            Modifier.weight(1f).fillMaxWidth(),
+            picture = {
+                Box(
+                    // Beside the video. Touches on the video itself stay with its captions.
+                    Modifier.fillMaxSize().pointerInput(model) { detectTapGestures { model.selected = null } }.padding(8.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Preview(model, edit) }
+            },
+        ) { wide ->
+            PlayRow(model, edit)
+            Timeline(model, edit)
+            Tools(
+                model, edit, wide,
+                onAddVideo = { videos.launch(PickVisualMediaRequest(PickVisualMedia.VideoOnly)) },
+                onAddMusic = { music.launch(arrayOf("audio/*", "application/ogg")) },
             )
-            Text(clock(edit.durationMs), style = MaterialTheme.typography.labelLarge)
         }
-        Timeline(model, edit)
-        Tools(
-            model, edit,
-            onAddVideo = { videos.launch(PickVisualMediaRequest(PickVisualMedia.VideoOnly)) },
-            onAddMusic = { music.launch(arrayOf("audio/*", "application/ogg")) },
+    }
+}
+
+/**
+ * The controls are under the picture, or beside it on a wide screen. The picture keeps its place in the code either way,
+ * so turning the phone does not start the preview again.
+ */
+@Composable
+private fun PictureAndControls(
+    modifier: Modifier,
+    picture: @Composable () -> Unit,
+    controls: @Composable ColumnScope.(wide: Boolean) -> Unit,
+) = BoxWithConstraints(modifier) {
+    val wide = maxWidth > maxHeight
+    Layout({
+        Box { picture() }
+        Column { controls(wide) }
+    }) { (pictureBox, controlColumn), limits ->
+        val width = limits.maxWidth
+        val height = limits.maxHeight
+        if (wide) {
+            val side = 360.dp.roundToPx().coerceAtMost(width / 2)
+            val right = controlColumn.measure(Constraints.fixed(side, height))
+            val left = pictureBox.measure(Constraints.fixed(width - side, height))
+            layout(width, height) {
+                left.placeRelative(0, 0)
+                right.placeRelative(width - side, 0)
+            }
+        } else {
+            val low = controlColumn.measure(Constraints(width, width, 0, height))
+            val top = pictureBox.measure(Constraints.fixed(width, height - low.height))
+            layout(width, height) {
+                top.place(0, 0)
+                low.place(0, top.height)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayRow(model: VideoEditorModel, edit: VideoEdit) {
+    // Digits of one width, so that the time does not shake while it runs.
+    val digits = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
+    ) {
+        Text(clock(model.positionMs), Modifier.weight(1f), textAlign = TextAlign.End, style = digits)
+        RoundButton(
+            if (model.playing) R.drawable.video_pause else R.drawable.video_play,
+            if (model.playing) "Pause" else "Play",
+            colour = MaterialTheme.colorScheme.surfaceContainerHighest, onClick = model::playOrPause,
         )
+        Text(clock(edit.durationMs), Modifier.weight(1f), MaterialTheme.colorScheme.onSurfaceVariant, style = digits)
     }
 }
 
@@ -238,9 +284,4 @@ private fun KeepScreenOn(on: Boolean) {
         view.keepScreenOn = on
         onDispose { view.keepScreenOn = false }
     }
-}
-
-@Composable
-internal fun IconAction(icon: Int, label: String, enabled: Boolean = true, onClick: () -> Unit) {
-    IconButton(onClick, enabled = enabled) { Icon(painterResource(icon), label) }
 }

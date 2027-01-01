@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -43,7 +42,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke as Outline
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -57,7 +55,9 @@ import app.darkloom.core.Framing
 import app.darkloom.core.Look
 import app.darkloom.core.NamedLook
 import app.darkloom.design.Choice
+import app.darkloom.design.ColourDots
 import app.darkloom.design.RoundButton
+import app.darkloom.design.SliderRow
 import app.darkloom.design.SlimSlider
 import app.darkloom.design.scrollSideways
 import java.util.Locale
@@ -79,25 +79,10 @@ internal fun Setting(
     show: (Float) -> String = { "${(it * 100).roundToInt()}" },
     set: Edit.(Float) -> Edit,
 ) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = SIDE), verticalAlignment = Alignment.CenterVertically) {
-        // Grows with the text size, so that no title is broken in the middle of a word.
-        val fontScale = LocalDensity.current.fontScale
-        val titleWidth = 84.dp * fontScale
-        Text(title, Modifier.width(titleWidth), style = MaterialTheme.typography.labelLarge)
-        SlimSlider(
-            title, value, { new -> model.drag { set(new) } },
-            // The gap keeps a finger on the far end of the slider off the reset button.
-            Modifier.weight(1f).padding(end = 8.dp),
-            range, origin = if (range.start < 0) 0f else range.start, onDone = model::settle,
-        )
-        TextButton(
-            onClick = { model.change { set(neutral) } },
-            enabled = value != neutral,
-            // Wider for large text, so that the end of the number is not cut off.
-            modifier = Modifier.width(maxOf(72.dp, 48.dp * fontScale)).semantics { contentDescription = "Reset $title" },
-            contentPadding = PaddingValues(horizontal = 4.dp),
-        ) { Text(show(value), maxLines = 1, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")) }
-    }
+    SliderRow(
+        title, value, { new -> model.drag { set(new) } }, model::settle, Modifier.padding(horizontal = SIDE),
+        range, neutral, show, onReset = { model.change { set(neutral) } },
+    )
 }
 
 @Composable
@@ -350,21 +335,7 @@ internal fun MarkupPanel(
         return@Column
     }
     // The dots have room around them to touch, which would otherwise put them out of line.
-    Row(Modifier.scrollSideways().padding(horizontal = SIDE - 10.dp)) {
-        for ((name, value) in MARK_COLOURS) {
-            Box(
-                Modifier.size(48.dp).selectable(value == colour, role = Role.RadioButton) { onColour(value) }
-                    .semantics { contentDescription = name },
-                contentAlignment = Alignment.Center,
-            ) {
-                val ring = if (value == colour) MaterialTheme.colorScheme.primary else Color.Gray
-                Box(
-                    Modifier.size(if (value == colour) 36.dp else 28.dp).background(Color(value), CircleShape)
-                        .border(if (value == colour) 3.dp else 1.dp, ring, CircleShape),
-                )
-            }
-        }
-    }
+    Row(Modifier.scrollSideways().padding(horizontal = SIDE - 10.dp)) { ColourDots(MARK_COLOURS, colour, onColour) }
     Row(Modifier.padding(horizontal = SIDE), verticalAlignment = Alignment.CenterVertically) {
         Text("Size", Modifier.width(84.dp), style = MaterialTheme.typography.labelLarge)
         SlimSlider("Size", size, onSize, Modifier.weight(1f), onDone = onSizeDone)

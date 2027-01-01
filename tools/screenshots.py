@@ -109,6 +109,13 @@ def back():
     time.sleep(1.5)
 
 
+def turn(quarters=1):
+    """Turns the screen. Only outside the camera: it stays upright, and reading the screen there locks it that way."""
+    adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
+    adb("shell", "settings", "put", "system", "user_rotation", str(quarters))
+    time.sleep(3)
+
+
 def start(screen="camera"):
     adb("shell", "am", "force-stop", PACKAGE)
     adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
@@ -116,8 +123,8 @@ def start(screen="camera"):
     if screen != "camera":
         tap("Open gallery")
         time.sleep(2)
-    if screen == "editor":
-        tap("Photo, .*", which=1)
+    if screen in ("editor", "video editor"):
+        tap("Photo, .*", which=1) if screen == "editor" else tap("Video, .*")
         tap("Edit")
         time.sleep(3)
 
@@ -186,13 +193,22 @@ def main():
     shot("28-countdown-stopped", lambda: tap("Take photo"))
     shot("29-viewer-bars-hidden", lambda: start("gallery"), lambda: tap("Photo, .*", which=1),
          lambda: adb("shell", "input", "tap", "500", "1000"), lambda: time.sleep(1))
-    adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
-    adb("shell", "settings", "put", "system", "user_rotation", "1")
-    shot("30-sideways-photos", lambda: start("gallery"))
+    shot("34-video-editor", lambda: start("video editor"))
+    shot("35-video-look", lambda: tap("Look"))
+    shot("36-video-speed", lambda: tap("Speed"))
+    shot("37-video-volume", lambda: tap("Volume"))
+    shot("38-video-clip-selected", lambda: tap("Volume"), lambda: tap("Timeline"))
+    shot("39-video-text", lambda: tap("Text"), lambda: adb("shell", "input", "text", "Hello"), lambda: tap("Done"), lambda: tap("Style"))
+    shot("30-sideways-photos", lambda: start("gallery"), turn)
     shot("31-sideways-viewer", lambda: tap("Photo, .*", which=1))
-    shot("32-sideways-editor", lambda: start("editor"), lambda: tap("Light"))
+    shot("32-sideways-editor", lambda: tap("Edit"), lambda: time.sleep(3), lambda: tap("Light"))
     shot("33-sideways-curves", lambda: tap("Curves"))
-    adb("shell", "settings", "put", "system", "user_rotation", "0")
+    shot("40-sideways-video-editor", lambda: start("video editor"), turn)
+    shot("41-sideways-video-look", lambda: tap("Look"))
+    turn(0)
+    adb("shell", "settings", "put", "system", "font_scale", "1.5")
+    shot("42-large-text-video-editor", lambda: start("video editor"), lambda: tap("Look"))
+    adb("shell", "settings", "put", "system", "font_scale", "1.0")
     print(f"Saved in {folder}")
     if missing:
         sys.exit("Not reached:\n" + "\n".join(missing))

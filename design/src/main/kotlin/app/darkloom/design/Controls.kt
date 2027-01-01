@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.InteractionSource
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -51,6 +54,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -62,6 +66,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 
 private const val FADED = 0.38f
 
@@ -254,6 +259,66 @@ fun SlimSlider(
             }
         },
     )
+}
+
+/** One setting: its name, a slider and its number. With [onReset], tapping the number puts the setting back to [neutral]. */
+@Composable
+fun SliderRow(
+    title: String,
+    value: Float,
+    onChange: (Float) -> Unit,
+    onDone: () -> Unit,
+    modifier: Modifier = Modifier,
+    range: ClosedFloatingPointRange<Float> = -1f..1f,
+    neutral: Float = 0f,
+    show: (Float) -> String = { "${(it * 100).roundToInt()}" },
+    onReset: (() -> Unit)? = null,
+) {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        // Grows with the text size, so that no title is broken in the middle of a word.
+        val fontScale = LocalDensity.current.fontScale
+        Text(title, Modifier.width(84.dp * fontScale), style = MaterialTheme.typography.labelLarge)
+        SlimSlider(
+            title, value, onChange,
+            // The gap keeps a finger on the far end of the slider off the reset button.
+            Modifier.weight(1f).padding(end = 8.dp),
+            range, origin = if (range.start < 0) 0f else range.start, onDone = onDone,
+        )
+        // Wider for large text, so that the end of the number is not cut off.
+        val numberWidth = Modifier.width(maxOf(72.dp, 48.dp * fontScale))
+        val style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")
+        if (onReset == null) {
+            Text(show(value), numberWidth, textAlign = TextAlign.Center, maxLines = 1, style = style)
+        } else {
+            TextButton(
+                onClick = onReset,
+                enabled = value != neutral,
+                modifier = numberWidth.semantics { contentDescription = "Reset $title" },
+                contentPadding = PaddingValues(horizontal = 4.dp),
+            ) { Text(show(value), maxLines = 1, style = style) }
+        }
+    }
+}
+
+/** Colours to choose from, each with its name for screen readers. */
+@Composable
+fun ColourDots(colours: List<Pair<String, Int>>, selected: Int, onPick: (Int) -> Unit) {
+    Row {
+        for ((name, value) in colours) {
+            val isOn = value == selected
+            Box(
+                Modifier.size(48.dp).clip(CircleShape).selectable(isOn, role = Role.RadioButton) { onPick(value) }
+                    .semantics { contentDescription = name },
+                contentAlignment = Alignment.Center,
+            ) {
+                val ring = if (isOn) MaterialTheme.colorScheme.primary else Color.Gray
+                Box(
+                    Modifier.size(if (isOn) 36.dp else 28.dp).background(Color(value), CircleShape)
+                        .border(if (isOn) 3.dp else 1.dp, ring, CircleShape),
+                )
+            }
+        }
+    }
 }
 
 /** What an empty screen says. [action] can offer a way on. */
