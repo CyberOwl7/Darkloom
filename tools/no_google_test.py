@@ -124,6 +124,8 @@ def use_app():
     print("Recorded a video", flush=True)
 
     tap("Open gallery")
+    # The gallery looks for updates by itself and offers the one this test serves.
+    tap("Later")
     for kind in ("Photo", "Video"):
         tap(f"{kind}, [^\"]*")
         time.sleep(2)
@@ -137,7 +139,7 @@ def use_app():
 
 
 def update():
-    """Starts afresh, because the gallery may have offered the update by itself."""
+    """Asks for the update that was put off before, and lets Android install it."""
     adb("shell", "am", "force-stop", PACKAGE)
     adb("shell", "appops", "set", PACKAGE, "REQUEST_INSTALL_PACKAGES", "allow")
     adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
