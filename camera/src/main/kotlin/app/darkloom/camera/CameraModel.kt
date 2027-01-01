@@ -47,7 +47,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Observer
 import app.darkloom.core.AutoLook
@@ -61,7 +63,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -171,6 +178,11 @@ class CameraModel internal constructor(
     var problem by mutableStateOf<String?>(null)
         private set
 
+    /** The screen that has the camera now. The app has one, and another for over the lock screen. */
+    internal var screen by mutableStateOf<LifecycleOwner?>(null)
+        private set
+    private var runner: Job? = null
+
     private var camera: Camera? = null
     private var preview: Preview? = null
     private var imageCapture: ImageCapture? = null
@@ -220,6 +232,7 @@ class CameraModel internal constructor(
 
     /** Keeps the camera open until cancelled. Start it again when mode, style, lens, quality, raw or rawZoom changes. */
     suspend fun run(owner: LifecycleOwner) {
+        takeOver(owner)
         saving.launch { developer.saveLeftovers()?.let { lastSaved = it } }
         failedToStart = false
         try {
@@ -228,6 +241,18 @@ class CameraModel internal constructor(
         } finally {
             shutterWaiting = false
         }
+    }
+
+    /** Takes the camera from another screen, but only while this one is in front, and never during a photo or recording. */
+    private suspend fun takeOver(owner: LifecycleOwner) {
+        if (screen !== owner && runner?.isActive == true) {
+            combine(snapshotFlow { isBusy }, owner.lifecycle.currentStateFlow) { busy, state ->
+                !busy && state == Lifecycle.State.RESUMED
+            }.first { it }
+        }
+        runner?.cancelAndJoin()
+        runner = currentCoroutineContext().job
+        screen = owner
     }
 
     /** Returns only if the camera could not start. */

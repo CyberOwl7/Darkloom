@@ -119,6 +119,40 @@ class CameraButtonsTest {
         waitFor("It did not stop") { model.lastSaved != null }
     }
 
+    /** As when the phone is locked and its camera shortcut opens a second screen. */
+    @Test fun aSecondScreenTakesTheCameraAndGivesItBack() {
+        val second = openSecondScreen()
+        waitFor("The second screen got no camera") { model.screen === second && model.surface != null && model.zoom != null }
+        onMain { second.finish() }
+        waitFor("The first screen did not get it back") { model.screen === activity && model.surface != null && model.zoom != null }
+    }
+
+    @Test fun aSecondScreenDoesNotEndARecording() {
+        onMain { model.switchMode(CameraMode.VIDEO) }
+        SystemClock.sleep(1_000)
+        waitForCamera()
+        onMain { model.startRecording() }
+        waitFor("It did not start") { model.recordedNs > 1_000_000_000 }
+        val second = openSecondScreen()
+        try {
+            val before = model.recordedNs
+            waitFor("The recording ended") { model.recordedNs > before + 2_000_000_000 }
+            press("VOLUME_UP")
+            waitFor("The second screen could not stop it") { model.lastSaved != null }
+            waitFor("The second screen got no camera") { model.screen === second && model.surface != null }
+        } finally {
+            onMain { second.finish() }
+        }
+    }
+
+    private fun openSecondScreen(): ComponentActivity {
+        val intent = Intent(context, ComponentActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        val second = instrumentation.startActivitySync(intent) as ComponentActivity
+        onMain { second.setContent { CameraScreen(model, onOpenGallery = {}, overLockScreen = true) } }
+        return second
+    }
+
     private fun waitForCamera() {
         waitFor("The camera did not open") { model.surface != null && model.zoom != null }
         SystemClock.sleep(1_000)

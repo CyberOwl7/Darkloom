@@ -22,6 +22,7 @@ import publish
 PACKAGE = "app.darkloom"
 GOOGLE = ("com.google.android.gms", "com.google.android.gsf", "com.android.vending")
 PORT = 8123
+PIN = "2580"
 PICTURE = build.ROOT / "build/no-google-failure.png"
 
 
@@ -136,8 +137,32 @@ def use_app():
     print("Looked inside them", flush=True)
     # What pressing the power button twice sends, once the user has chosen Darkloom for it.
     adb("shell", "am", "start", "-W", "-a", "android.media.action.STILL_IMAGE_CAMERA", "-p", PACKAGE)
-    wait_for("Start recording")
+    wait_for("Take photo")
     print("The camera shortcut went from the gallery to the camera", flush=True)
+
+
+def use_locked():
+    """What pressing the power button twice does while the phone is locked with a PIN."""
+    adb("shell", "locksettings", "set-pin", PIN)
+    try:
+        adb("shell", "input", "keyevent", "SLEEP")
+        time.sleep(7)
+        adb("shell", "am", "start", "-W", "-a", "android.media.action.STILL_IMAGE_CAMERA_SECURE", "-p", PACKAGE)
+        wait_for("Take photo")
+        if "mDreamingLockscreen=true" not in adb("shell", "dumpsys", "window"):
+            fail("The phone is not locked, so this proves nothing.")
+        tap("Take photo")
+        time.sleep(5)
+        tap("Open gallery")
+        time.sleep(3)
+        if any('text="Search"' in node or 'content-desc="Search"' in node for node in nodes()):
+            fail("The gallery opened on a locked phone.")
+        adb("shell", "input", "text", PIN)
+        adb("shell", "input", "keyevent", "ENTER")
+        wait_for("Search")
+        print("The camera opened over the lock screen, and the gallery only after the PIN", flush=True)
+    finally:
+        adb("shell", "locksettings", "clear", "--old", PIN)
 
 
 def update():
@@ -176,6 +201,7 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         use_app()
+        use_locked()
         update()
         if f"Process: {PACKAGE}" in crashes():
             sys.exit(f"The app crashed.\n{crashes()}")

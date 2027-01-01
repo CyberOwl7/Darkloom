@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.Settings
 import android.view.OrientationEventListener
@@ -107,6 +108,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.darkloom.design.EmptyState
 import app.darkloom.design.PillSwitch
@@ -120,8 +122,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/** [overLockScreen] shows no photos from before, because anyone may be holding the phone. */
 @Composable
-fun CameraScreen(model: CameraModel, onOpenGallery: () -> Unit) {
+fun CameraScreen(model: CameraModel, onOpenGallery: () -> Unit, overLockScreen: Boolean = false) {
     var allowed by remember { mutableStateOf(model.isAllowed(Manifest.permission.CAMERA)) }
     // Covers permission being turned on in Android's settings.
     LifecycleResumeEffect(model) {
@@ -130,7 +133,7 @@ fun CameraScreen(model: CameraModel, onOpenGallery: () -> Unit) {
     }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (allowed) {
-            OpenCamera(model, onOpenGallery)
+            OpenCamera(model, onOpenGallery, overLockScreen)
         } else {
             AskForCamera(onAnswer = { allowed = it }, onOpenGallery)
         }
@@ -170,7 +173,7 @@ private fun AskForCamera(onAnswer: (Boolean) -> Unit, onOpenGallery: () -> Unit)
 }
 
 @Composable
-private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
+private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit, overLockScreen: Boolean) {
     val activity = LocalActivity.current
     val owner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
@@ -183,8 +186,21 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
     var leaving by remember { mutableStateOf(false) }
     val recording = model.recordingState != RecordingState.IDLE
 
-    LaunchedEffect(owner, model.mode, model.style, model.facing, model.quality, model.raw, model.rawZoom) { model.run(owner) }
-    LaunchedEffect(model.lastSaved) { model.loadLastCapture() }
+    var turn by remember { mutableIntStateOf(0) }
+    LaunchedEffect(owner, model.mode, model.style, model.facing, model.quality, model.raw, model.rawZoom, turn) { model.run(owner) }
+    var tookHere by remember { mutableStateOf(false) }
+    var tookPicture by remember { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(model.lastSaved) {
+        model.loadLastCapture()
+        if (tookHere) tookPicture = model.lastCapture
+    }
+    LifecycleStartEffect(model) {
+        // Whoever wakes the phone next may be someone else.
+        onStopOrDispose {
+            tookHere = false
+            tookPicture = null
+        }
+    }
     LaunchedEffect(model.message) {
         if (model.message != null) {
             delay(4_000)
@@ -194,6 +210,8 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
     LifecycleResumeEffect(model) {
         // The last photo may have been deleted in another app.
         scope.launch { model.loadLastCapture() }
+        // The camera over the lock screen may have taken the camera meanwhile.
+        if (model.screen != null && model.screen !== owner) turn++
         // A countdown or an early press must not go off after the user has left the app.
         onPauseOrDispose {
             countdownJob?.cancel()
@@ -230,11 +248,15 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
     // The notification is how the user stops a recording from the lock screen or another app. It records without either.
     val forVideo = listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
     val askForVideo = rememberLauncherForActivityResult(RequestMultiplePermissions()) { model.startRecording() }
-    fun capture() = when {
-        recording -> model.stopRecording()
-        model.mode == CameraMode.PHOTO -> model.takePhoto()
-        forVideo.all(model::isAllowed) -> model.startRecording()
-        else -> askForVideo.launch(forVideo.toTypedArray())
+    fun capture() {
+        tookHere = true
+        when {
+            recording -> model.stopRecording()
+            model.mode == CameraMode.PHOTO -> model.takePhoto()
+            // Android cannot ask over the lock screen.
+            overLockScreen || forVideo.all(model::isAllowed) -> model.startRecording()
+            else -> askForVideo.launch(forVideo.toTypedArray())
+        }
     }
 
     fun pressShutter() {
@@ -267,7 +289,9 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
         }
     }
 
-    Box(Modifier.fillMaxSize().tapInstead(enabled = showPanel) { showPanel = false }) { PlacedViewfinder(model, showGrid) }
+    Box(Modifier.fillMaxSize().tapInstead(enabled = showPanel) { showPanel = false }) {
+        if (model.screen === owner) PlacedViewfinder(model, showGrid)
+    }
 
     Column(Modifier.fillMaxSize().safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         // The video picture is narrower, and its buttons lie on it.
@@ -291,6 +315,7 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
             ) { showPanel = !showPanel }
         }
         (model.problem ?: model.message)?.let { Notice(it) }
+        if (recording && model.screen !== owner) Notice("Still recording, without a picture here")
         if (leaving) Notice(if (recording) "Go back again to leave. Recording goes on." else "Go back again to leave")
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             if (countdown > 0) {
@@ -325,7 +350,7 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
                     onClick = model::togglePause,
                 )
             } else {
-                GalleryButton(model, enabled = !model.takingPhoto && countdown == 0, onOpenGallery)
+                GalleryButton(if (overLockScreen) tookPicture else model.lastCapture, enabled = !model.takingPhoto && countdown == 0, onOpenGallery)
             }
             Shutter(model, recording, onClick = { pressShutter() })
             if (model.features.canSwitch && !recording) {
@@ -555,8 +580,7 @@ private fun ZoomButtons(model: CameraModel) {
 }
 
 @Composable
-private fun GalleryButton(model: CameraModel, enabled: Boolean, onClick: () -> Unit) {
-    val picture = model.lastCapture
+private fun GalleryButton(picture: Bitmap?, enabled: Boolean, onClick: () -> Unit) {
     if (picture == null) {
         RoundButton(R.drawable.camera_gallery, "Open gallery", Modifier.size(SIDE_BUTTON), enabled, Shade, onClick = onClick)
     } else {

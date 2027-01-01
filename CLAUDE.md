@@ -23,6 +23,8 @@ Everything stays on the phone: no account, cloud or analytics.
   position), then fades to nothing.
   `LensSwitchTest` measures the jumps on a real phone; the emulator has one lens.
   With RAW on, each lens is opened by itself, because RAW from the combined camera always comes from the main one.
+  The app has one `CameraModel` for two screens: `MainActivity`, and `LockScreenCamera` for the phone's camera shortcut while
+  it is locked. `takeOver` hands the camera from one to the other. Nothing from before may be shown over the lock screen.
   `HardwareButtons` makes the volume keys the shutter (or zoom, or volume) and obeys camera and zoom keys.
 - `gallery`: `MediaLibrary` reads MediaStore, `GalleryViewModel` joins it with the user's albums (Room, ids only),
   `Place` says what a grid shows. Thumbnails come from Android's own cache.
