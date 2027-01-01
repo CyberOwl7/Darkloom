@@ -75,6 +75,13 @@ fun zoomSteps(min: Float, max: Float, lenses: List<Lens> = emptyList()): List<Fl
     }
 }
 
+/** Whether zooming from one ratio to another may make [current] hand over to another lens. */
+fun mayChangeLens(from: Float, to: Float, current: Lens, lenses: List<Lens>): Boolean {
+    val place = lenses.indexOf(current)
+    val longer = lenses.getOrNull(place + 1)
+    return if (to >= from) longer != null && to * 1.15f >= longer.zoom else place > 0 && to * 0.87f < current.zoom
+}
+
 /** The lens to open for a RAW photo at this zoom. It has to show at least that view, because RAW cannot be enlarged. */
 fun lensAt(zoom: Float, lenses: List<Lens>): Lens? = lenses.lastOrNull { it.zoom <= zoom * 1.02f } ?: lenses.firstOrNull()
 

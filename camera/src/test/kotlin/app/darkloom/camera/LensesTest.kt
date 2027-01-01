@@ -1,6 +1,7 @@
 package app.darkloom.camera
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Locale
@@ -41,6 +42,18 @@ class LensesTest {
         assertEquals(exposure.copy(iso = 278), limits.sameLight(exposure, main, telephoto))
         assertEquals(exposure, limits.sameLight(exposure, main, main))
         assertEquals(5333, limits.sameLight(exposure.copy(iso = 4000), main, telephoto).iso)
+    }
+
+    @Test fun onlyAZoomThatReachesAnotherLensIsPreparedForIt() {
+        val lenses = lensesOf(pixel, main)
+        val (wide, standard, telephoto) = lenses
+        assertTrue(mayChangeLens(0.5f, 1f, wide, lenses))
+        assertTrue(mayChangeLens(1f, 5f, standard, lenses))
+        assertTrue(mayChangeLens(5f, 2f, telephoto, lenses))
+        assertTrue(mayChangeLens(1f, 0.5f, standard, lenses))
+        assertFalse(mayChangeLens(1f, 2f, standard, lenses))
+        assertFalse(mayChangeLens(3f, 2f, standard, lenses))
+        assertFalse(mayChangeLens(5f, 10f, telephoto, lenses))
     }
 
     @Test fun rawUsesALensThatShowsAtLeastTheWantedView() {

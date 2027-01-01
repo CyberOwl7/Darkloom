@@ -183,12 +183,21 @@ internal data class FrameReport(
 /** Hears about every picture, on a camera thread. [lensId] is set when one lens was opened by itself. */
 internal class FrameWatcher(
     private val lensId: String? = null,
+    /** Gets the camera that took each picture, and when. Tells it once or twice for each, as early as it can. */
+    private val onLens: (String, Long) -> Unit = { _, _ -> },
     private val onFrame: (FrameReport) -> Unit,
 ) : CameraCaptureSession.CaptureCallback() {
     /** The exposure the camera last used, so manual exposure can start from what is on screen. */
     @Volatile
     var latest: ManualSettings.Exposure? = null
         private set
+
+    /** Some of the answers come early, which is in time to hide a change of lens before its picture is shown. */
+    override fun onCaptureProgressed(session: CameraCaptureSession, request: CaptureRequest, partialResult: CaptureResult) {
+        val id = partialResult.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID) ?: return
+        val timestamp = partialResult.get(CaptureResult.SENSOR_TIMESTAMP) ?: return
+        onLens(lensId ?: id, timestamp)
+    }
 
     override fun onCaptureCompleted(
         session: CameraCaptureSession,
@@ -200,10 +209,13 @@ internal class FrameWatcher(
         val shutter = own.get(CaptureResult.SENSOR_EXPOSURE_TIME)
         val exposure = if (iso != null && shutter != null) ManualSettings.Exposure(iso, shutter) else null
         if (exposure != null) latest = exposure
+        val timestamp = result.get(CaptureResult.SENSOR_TIMESTAMP) ?: 0
+        val id = lensId ?: result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID)
+        if (id != null) onLens(id, timestamp)
         onFrame(
             FrameReport(
-                timestampNs = result.get(CaptureResult.SENSOR_TIMESTAMP) ?: 0,
-                cameraId = lensId ?: result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID),
+                timestampNs = timestamp,
+                cameraId = id,
                 exposure = exposure,
                 zoom = result.get(CaptureResult.CONTROL_ZOOM_RATIO),
             ),

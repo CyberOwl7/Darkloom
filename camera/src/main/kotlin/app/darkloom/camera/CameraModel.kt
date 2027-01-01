@@ -184,6 +184,8 @@ class CameraModel internal constructor(
     private var frameWatcher = FrameWatcher { }
     /** Lets a test follow every picture. Called on a camera thread. */
     internal var onFrame: ((FrameReport) -> Unit)? = null
+    /** Tells a test what the matching did. Called on the matching's own thread. */
+    internal var onHidden: ((String) -> Unit)? = null
     /** Lets a test turn the matching on or off. Otherwise it is on for a camera with several lenses. */
     internal var matchLenses: Boolean? = null
     private var match: LensMatch? = null
@@ -364,7 +366,7 @@ class CameraModel internal constructor(
         this.preview = preview
         // Screen and recording then share one picture, so a change of lens is hidden in both alike.
         val effect = if (mode == CameraMode.VIDEO && (matchLenses ?: (lenses.sumOf { it.ids.size } > 1))) {
-            val match = LensMatch { SystemClock.elapsedRealtimeNanos() - System.nanoTime() }
+            val match = LensMatch(onHidden = { onHidden?.invoke(it) }) { SystemClock.elapsedRealtimeNanos() - System.nanoTime() }
             this.match = match
             LensMatchEffect(match).also { matchEffect = it }
         } else {
@@ -512,13 +514,15 @@ class CameraModel internal constructor(
         glideTo(ratio, if (recordingState == RecordingState.IDLE) ZoomGlide.PINCH else ZoomGlide.PINCH_RECORDING)
 
     private fun glideTo(ratio: Float, pace: Float) {
-        if (savesRaw) {
+        // The camera may still be opening for RAW.
+        if (raw && mode == CameraMode.PHOTO && features.hasRaw) {
             if (pace == ZoomGlide.BUTTON && !isBusy) rawZoom = ratio
             return
         }
         val range = zoom ?: return
         zoomTarget = ratio.coerceIn(range.minZoomRatio, range.maxZoomRatio)
         zoomPace = pace
+        lens?.let { match?.isNearChange = mayChangeLens(range.zoomRatio, zoomTarget, it, features.lenses) }
         if (gliding?.isActive == true) return
         val glide = glide ?: ZoomGlide(range.zoomRatio).also { glide = it }
         gliding = zooming.launch {
@@ -533,16 +537,26 @@ class CameraModel internal constructor(
                 camera?.cameraControl?.setZoomRatio(glide.ratio.coerceIn(range.minZoomRatio, range.maxZoomRatio))
             } while (isMoving)
             match?.isZooming = false
+            match?.isNearChange = false
         }
     }
 
     private fun watchLens(lenses: List<Lens>): FrameWatcher {
         lens = ownLens ?: lenses.singleOrNull()
         var lastId = ownLens?.mainId
-        return FrameWatcher(ownLens?.mainId) { frame ->
+        var newestId = ownLens?.mainId
+        var newestNs = 0L
+        val onLens = { id: String, timestampNs: Long ->
+            // Early news of one picture can come before the full report of the one before.
+            if (timestampNs > newestNs) {
+                newestNs = timestampNs
+                if (newestId != null && id != newestId) match?.lensChanged(timestampNs)
+                newestId = id
+            }
+        }
+        return FrameWatcher(ownLens?.mainId, onLens) { frame ->
             onFrame?.invoke(frame)
             if (frame.cameraId != null && frame.cameraId != lastId) {
-                if (lastId != null) match?.lensChanged(frame.timestampNs)
                 lastId = frame.cameraId
                 mainExecutor.execute {
                     lens = lenses.find { frame.cameraId in it.ids } ?: lens

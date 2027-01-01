@@ -48,12 +48,14 @@ class LensSwitchTest {
         instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.CAMERA)
         val provider = runBlocking { ProcessCameraProvider.awaitInstance(context) }
         assumeTrue("No back camera", provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA))
+        deleteOwnFiles()
         val intent = Intent(context, ComponentActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         activity = instrumentation.startActivitySync(intent) as ComponentActivity
     }
 
     @After fun closeScreen() {
         if (::activity.isInitialized) onMain { activity.finish() }
+        deleteOwnFiles()
     }
 
     @Test fun aMatchedRecordingKeepsItsSizeWhileZooming() {
@@ -65,7 +67,7 @@ class LensSwitchTest {
             onMain { model.zoomTo(target) }
             waitFor("The zoom did not reach $target") { abs((model.zoom?.zoomRatio ?: 0f) - target) < 0.01f }
             SystemClock.sleep(500)
-        }) { video ->
+        }) { video, _ ->
             val width = video.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toInt()
             val height = video.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toInt()
             if (Quality.FHD in model.features.qualities) {
@@ -93,9 +95,10 @@ class LensSwitchTest {
             val to = if (lens.zoom < 1f) 1.2f else lens.zoom * 1.35f
             for (byHand in listOf(false, true)) for (matching in listOf(false, true)) {
                 val jump = measure(from, to, byHand, matching) ?: continue
-                if (matching && jump > 0.15f) jumps += "${lens.name}, by hand $byHand: $jump stops"
+                if (matching && jump > 0.08f) jumps += "${lens.name}, by hand $byHand: $jump stops"
             }
         }
+        glideOverEveryLens(lenses)
         assertTrue(jumps.joinToString("; "), jumps.isEmpty())
     }
 
@@ -109,12 +112,13 @@ class LensSwitchTest {
         assumeTrue("One lens", lenses.size > 1)
         assumeTrue("No RAW", model.features.hasRaw)
         onMain { model.saveRaw(true) }
+        waitFor("RAW did not open") { !model.canPickStyle && model.surface != null }
         val wrong = mutableListOf<String>()
         for (lens in lenses) {
             onMain { model.zoomTo(lens.zoom) }
             // The camera opens again for each lens.
             SystemClock.sleep(1_000)
-            waitFor("${lens.name} did not open: ${model.message}") {
+            waitFor({ "${lens.name} did not open: ${model.message}, at ${model.shownZoom}x" }) {
                 model.surface != null && abs(model.shownZoom / lens.zoom - 1) < 0.05f
             }
             SystemClock.sleep(2_000)
@@ -143,6 +147,13 @@ class LensSwitchTest {
             }
         }
         assertTrue(wrong.joinToString("; "), wrong.isEmpty())
+    }
+
+    /** A test that was cut off leaves its last file behind. Files of other apps are never touched. */
+    private fun deleteOwnFiles() {
+        for (files in listOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)) {
+            context.contentResolver.delete(files, "${MediaColumns.OWNER_PACKAGE_NAME} = ?", arrayOf(context.packageName))
+        }
     }
 
     /** The photos this test made, with their types. */
@@ -179,6 +190,18 @@ class LensSwitchTest {
         return a.indices.sumOf { a[it] * b[it] } / sqrt(a.sumOf { it * it } * b.sumOf { it * it })
     }
 
+    /** What a user does: the zoom buttons, in both directions. The log says what the matching did. */
+    private fun glideOverEveryLens(lenses: List<Lens>) {
+        openVideo(matching = true)
+        onMain { model.onHidden = { Log.i(TAG, "buttons at %.2fx: $it".format(model.zoom?.zoomRatio)) } }
+        record({
+            for (lens in lenses + lenses.reversed()) {
+                onMain { model.zoomTo(lens.zoom * 1.1f) }
+                SystemClock.sleep(3_500)
+            }
+        }) { _, _ -> }
+    }
+
     /** The biggest step in brightness or colour between two pictures, or null if the lens never changed. */
     private fun measure(from: Float, to: Float, byHand: Boolean, matching: Boolean): Float? {
         openVideo(matching)
@@ -189,15 +212,18 @@ class LensSwitchTest {
         val title = "%.2f to %.2f, by hand $byHand, matching $matching".format(from, to)
         val frames = mutableListOf<FrameReport>()
         var biggest = 0f
-        onMain { model.onFrame = { synchronized(frames) { frames += it } } }
+        onMain {
+            model.onFrame = { synchronized(frames) { frames += it } }
+            model.onHidden = { Log.i(TAG, "$title: $it") }
+        }
         record({
-            val steps = 120
+            val steps = 70
             for (i in 0..2 * steps) {
                 val share = 1 - abs(i - steps) / steps.toFloat()
                 onMain { model.pinchTo(from * (to / from).pow(share)) }
                 SystemClock.sleep(33)
             }
-        }) { video -> biggest = compare(title, video) }
+        }) { _, video -> biggest = compare(title, video) }
         onMain { model.onFrame = null }
         val reports = synchronized(frames) { frames.toList() }
         reports.zipWithNext().withIndex().filter { (_, pair) -> pair.first.cameraId != pair.second.cameraId }
@@ -210,31 +236,32 @@ class LensSwitchTest {
         return biggest.takeIf { reports.mapNotNull { it.cameraId }.distinct().size > 1 }
     }
 
-    private fun compare(title: String, video: MediaMetadataRetriever): Float {
-        val count = checkNotNull(video.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)).toInt()
+    private fun compare(title: String, video: Uri): Float {
         var before: IntArray? = null
+        var number = 0
         var biggest = 0f
-        // Full-size pictures, so only a few at a time.
-        for (start in 0 until count step 8) {
-            video.getFramesAtIndex(start, minOf(8, count - start)).forEachIndexed { i, frame ->
-                val now = IntArray(WIDTH * HEIGHT)
-                Bitmap.createScaledBitmap(frame, WIDTH, HEIGHT, true).getPixels(now, 0, WIDTH, 0, 0, WIDTH, HEIGHT)
-                before?.let { old ->
-                    val steps = listOf(16, 8, 0).map { shift -> step(old, now, shift) }
-                    biggest = maxOf(biggest, steps.maxOf { abs(it) })
-                    val (x, y) = shift(old, now)
-                    Log.i(TAG, "$title: video picture ${start + i}, %.3f %.3f %.3f stops, moved $x $y".format(*steps.toTypedArray()))
-                }
-                before = now
+        readVideo(context, video, WIDTH, HEIGHT) { now ->
+            before?.let { old ->
+                // Find the same place first, or a moved edge would count as a change in brightness.
+                val (x, y) = shift(old, now)
+                val steps = listOf(16, 8, 0).map { shift -> step(old, now, shift, x, y) }
+                biggest = maxOf(biggest, steps.maxOf { abs(it) })
+                Log.i(TAG, "$title: video picture $number, %.3f %.3f %.3f stops, moved $x $y".format(*steps.toTypedArray()))
             }
+            before = now
+            number++
         }
         return biggest
     }
 
-    private fun step(old: IntArray, now: IntArray, shift: Int): Float {
+    private fun step(old: IntArray, now: IntArray, shift: Int, dx: Int = 0, dy: Int = 0): Float {
         fun level(argb: Int) = (argb shr shift) and 0xFF
-        val stops = old.indices.filter { level(old[it]) in 13..245 && level(now[it]) in 13..245 }
-            .map { log2(LookMath.toLinear(level(now[it]) / 255f) / LookMath.toLinear(level(old[it]) / 255f)) }
+        val stops = mutableListOf<Float>()
+        for (y in REACH until HEIGHT - REACH) for (x in REACH until WIDTH - REACH) {
+            val from = level(old[y * WIDTH + x])
+            val to = level(now[(y + dy) * WIDTH + x + dx])
+            if (from in 13..245 && to in 13..245) stops += log2(LookMath.toLinear(to / 255f) / LookMath.toLinear(from / 255f))
+        }
         return if (stops.isEmpty()) 0f else stops.sorted()[stops.size / 2]
     }
 
@@ -265,7 +292,7 @@ class LensSwitchTest {
         SystemClock.sleep(1_000)
     }
 
-    private fun record(action: () -> Unit, check: (MediaMetadataRetriever) -> Unit) {
+    private fun record(action: () -> Unit, check: (MediaMetadataRetriever, Uri) -> Unit) {
         onMain { model.startRecording() }
         waitFor("Recording did not start") { model.recordedNs > 0 }
         action()
@@ -275,7 +302,7 @@ class LensSwitchTest {
         try {
             MediaMetadataRetriever().use {
                 it.setDataSource(context, uri)
-                check(it)
+                check(it, uri)
             }
         } finally {
             context.contentResolver.delete(uri, null, null)
@@ -284,10 +311,12 @@ class LensSwitchTest {
 
     private fun onMain(action: () -> Unit) = instrumentation.runOnMainSync(action)
 
-    private fun waitFor(failure: String, condition: () -> Boolean) {
+    private fun waitFor(failure: String, condition: () -> Boolean) = waitFor({ failure }, condition)
+
+    private fun waitFor(failure: () -> String, condition: () -> Boolean) {
         val end = SystemClock.uptimeMillis() + 10_000
         while (!condition()) {
-            if (SystemClock.uptimeMillis() > end) throw AssertionError(failure)
+            if (SystemClock.uptimeMillis() > end) throw AssertionError(failure())
             SystemClock.sleep(50)
         }
     }
@@ -296,6 +325,6 @@ class LensSwitchTest {
         const val TAG = "LensSwitch"
         const val WIDTH = 160
         const val HEIGHT = 90
-        const val REACH = 5
+        const val REACH = 8
     }
 }
