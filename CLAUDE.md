@@ -39,7 +39,7 @@ Put each new part in its own module (next: `photo-editor`, `video-editor`), depe
 ## Build and test
 
     python tools/build.py    # unit tests, lint and debug app; --install puts it on a phone. CI runs this too
-    ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :search:connectedDebugAndroidTest    # needs a phone or emulator
+    ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :camera:connectedDebugAndroidTest :search:connectedDebugAndroidTest    # needs a phone or emulator
 
 `tools/publish.py` signs a build and publishes it to GitHub Releases. Only run it without `--dry-run` when the user asks.
 The version is the release tag; it is not stored in the code. Only published builds know the update address.

@@ -99,6 +99,9 @@ class CameraModel(private val context: Context) {
         private set
     var takingPhoto by mutableStateOf(false)
         private set
+    /** The shutter was pressed while the camera was still starting. It takes effect once the camera is open. */
+    var shutterWaiting by mutableStateOf(false)
+        private set
     var recordingState by mutableStateOf(RecordingState.IDLE)
         private set
     var recordedNs by mutableLongStateOf(0L)
@@ -122,11 +125,23 @@ class CameraModel(private val context: Context) {
     private var recording: Recording? = null
     /** Whether the open camera is set up for RAW, which it may lack even if [raw] is on. */
     private var savesRaw = false
+    private var failedToStart = false
     private var deviceRotation = Surface.ROTATION_0
     private var exposureWatcher = ExposureWatcher()
 
     /** Keeps the camera open until cancelled. Start it again when mode, lens, quality or raw changes. */
     suspend fun run(owner: LifecycleOwner) {
+        failedToStart = false
+        try {
+            keepOpen(owner)
+            failedToStart = true
+        } finally {
+            shutterWaiting = false
+        }
+    }
+
+    /** Returns only if the camera could not start. */
+    private suspend fun keepOpen(owner: LifecycleOwner) {
         val provider = try {
             ProcessCameraProvider.awaitInstance(context)
         } catch (e: CancellationException) {
@@ -141,6 +156,10 @@ class CameraModel(private val context: Context) {
             open(provider, owner)
             camera?.cameraInfo?.zoomState?.observe(owner, zoomObserver)
             camera?.cameraInfo?.cameraState?.observe(owner, stateObserver)
+            if (shutterWaiting) {
+                shutterWaiting = false
+                if (mode == CameraMode.PHOTO) takePhoto() else startRecording()
+            }
             awaitCancellation()
         } catch (e: CancellationException) {
             // Switching mode or lens ends up here. It is an IllegalStateException too, but not a failure.
@@ -336,8 +355,17 @@ class CameraModel(private val context: Context) {
         preview?.targetRotation = rotation
     }
 
+    private fun pressBeforeOpen() {
+        if (failedToStart) message = "The camera could not start" else shutterWaiting = true
+    }
+
+    /** The user left before the camera opened, so the press must not take effect when they return. */
+    fun forgetPress() {
+        shutterWaiting = false
+    }
+
     fun takePhoto() {
-        val capture = imageCapture ?: return
+        val capture = imageCapture ?: return pressBeforeOpen()
         if (isBusy) return
         takingPhoto = true
         val name = newName()
@@ -369,7 +397,7 @@ class CameraModel(private val context: Context) {
     /** Records without sound if the user has not allowed the microphone. */
     @SuppressLint("MissingPermission")
     fun startRecording() {
-        val capture = videoCapture ?: return
+        val capture = videoCapture ?: return pressBeforeOpen()
         if (isBusy) return
         val target = MediaStoreOutputOptions.Builder(resolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
             .setContentValues(newFile(newName(), "mp4", "video/mp4"))
