@@ -14,6 +14,7 @@ import android.provider.MediaStore.MediaColumns
 import android.util.AtomicFile
 import app.darkloom.engine.PhotoDetails
 import app.darkloom.engine.PhotoRenderer
+import app.darkloom.engine.RawPhoto
 import app.darkloom.engine.RawPictures
 import app.darkloom.engine.drawOnGainmap
 import app.darkloom.engine.writeText
@@ -51,7 +52,7 @@ internal class OpenedPhoto(val source: Uri, val edit: Edit, val copy: Uri?, val 
  * Reads photos, saves edited copies and remembers the settings behind each copy. An original is only
  * ever read. Every function here is slow, so call it in the background.
  */
-internal class PhotoFiles(private val context: Context) {
+internal class PhotoFiles(private val context: Context, private val remover: ObjectRemover? = null) {
     private val resolver = context.contentResolver
     private val json = Json { ignoreUnknownKeys = true }
     private val recipes = File(context.filesDir, "photo-edits").apply { mkdirs() }
@@ -93,10 +94,16 @@ internal class PhotoFiles(private val context: Context) {
         null
     }
 
+    /** The sensor's own data, or null for an ordinary photo or a kind of RAW that only Android can open. */
+    fun openRaw(photo: Uri): RawPhoto? = if (isRaw(photo)) RawPhoto.open(resolver, photo) else null
+
+    private fun isRaw(photo: Uri) = resolver.getType(photo) == "image/x-adobe-dng"
+
     /** Reads a photo upright, no larger than [longestSide] if given. */
     fun decode(photo: Uri, longestSide: Int? = null): Bitmap {
         val picture = ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, photo)) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            decoder.isMutableRequired = true
             // The look works on ordinary colour. These two hold HDR colour in a form it cannot read.
             if (info.colorSpace == ColorSpace.get(ColorSpace.Named.BT2020_HLG) ||
                 info.colorSpace == ColorSpace.get(ColorSpace.Named.BT2020_PQ)
@@ -112,12 +119,21 @@ internal class PhotoFiles(private val context: Context) {
             }
         }
         // Android leaves only RAW photos lying on their side.
-        return if (resolver.getType(photo) == "image/x-adobe-dng") RawPictures.upright(resolver, photo, picture) else picture
+        return if (isRaw(photo)) RawPictures.upright(resolver, photo, picture) else picture
+    }
+
+    /** The whole photo at full size, as a bitmap that can be drawn on. */
+    fun openFull(source: Uri, edit: Edit): Bitmap {
+        val photo = openRaw(source)?.develop(edit.raw) ?: decode(source)
+        return if (photo.isMutable) photo else photo.drawableCopy().also { photo.recycle() }
     }
 
     /** The finished photo at full size. */
     fun render(source: Uri, edit: Edit): Bitmap {
-        val photo = decode(source)
+        // Opened again for the saved photo only after the remover let go of its own.
+        remover?.prepare(edit) { openFull(source, edit) }
+        val photo = openFull(source, edit)
+        remover?.draw(photo, edit)
         val result = PhotoRenderer().render(photo, edit.look, edit.framing)
         if (edit.marks.isNotEmpty()) {
             val placement =
@@ -149,7 +165,8 @@ internal class PhotoFiles(private val context: Context) {
             photo.recycle()
             // Without a time zone, Android would list a copy saved days later under today.
             PhotoDetails.copy(
-                from = { resolver.openInputStream(source) }, to = file,
+                from = { resolver.openInputStream(source)?.let { if (isRaw(source)) it.use { raw -> raw.readNBytes(1 shl 20) }.inputStream() else it } },
+                to = file, shot = openRaw(source)?.shot,
                 missingTimeZone = { localTime -> timeZone(localTime, takenMs(source)) },
             )
             val target = copy?.takeIf { replace(it, file) } ?: insert(file, if (isPng) "image/png" else "image/jpeg")

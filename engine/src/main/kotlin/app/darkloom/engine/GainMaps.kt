@@ -10,6 +10,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
+import android.graphics.RectF
 import android.os.Build
 import kotlin.math.abs
 import kotlin.math.ln
@@ -71,6 +72,67 @@ fun Bitmap.drawOnGainmap(draw: (canvas: Canvas, colour: Int) -> Unit) {
     canvas.scale(contents.width.toFloat() / width, contents.height.toFloat() / height)
     draw(canvas, old.neutral())
     gainmap = old.withContents(contents)
+}
+
+/**
+ * Smooths over the gain map where something was taken out of the photo, or its outline would still glow. [place] runs
+ * from 0 to 1 across the photo, and [cover] says for [side] by [side] places inside it how much is replaced.
+ */
+fun Bitmap.fillGainmap(place: RectF, cover: FloatArray, side: Int) {
+    val old = gainmap ?: return
+    val contents = checkNotNull(old.gainmapContents.copy(checkNotNull(old.gainmapContents.config), true))
+    val left = (place.left * contents.width).toInt().coerceIn(0, contents.width - 1)
+    val top = (place.top * contents.height).toInt().coerceIn(0, contents.height - 1)
+    val width = (place.right * contents.width).roundToInt().coerceIn(left + 1, contents.width) - left
+    val height = (place.bottom * contents.height).roundToInt().coerceIn(top + 1, contents.height) - top
+    val pixels = IntArray(width * height).also { contents.getPixels(it, 0, width, left, top, width, height) }
+    val covered = BooleanArray(pixels.size) { i ->
+        val x = (i % width + 0.5f) * side / width
+        val y = (i / width + 0.5f) * side / height
+        cover[y.toInt() * side + x.toInt()] > 0
+    }
+    fillFromEdges(pixels, covered, width, height)
+    contents.setPixels(pixels, 0, width, left, top, width, height)
+    gainmap = old.withContents(contents)
+}
+
+/** Works inwards from the edge of what is [covered], giving each pixel the average of its known neighbours. */
+internal fun fillFromEdges(pixels: IntArray, covered: BooleanArray, width: Int, height: Int) {
+    val known = BooleanArray(pixels.size) { !covered[it] }
+    var left = covered.indices.filter { covered[it] }
+    while (left.isNotEmpty()) {
+        val found = left.mapNotNull { i ->
+            val near = neighbours(i, width, height).filter { known[it] }
+            if (near.isEmpty()) null else i to average(pixels, near)
+        }
+        if (found.isEmpty()) return
+        for ((i, value) in found) {
+            pixels[i] = value
+            known[i] = true
+        }
+        left = left.filter { !known[it] }
+    }
+    // Evens out the streaks that meet in the middle.
+    repeat(8) {
+        val smoother = covered.indices.filter { covered[it] }.map { it to average(pixels, neighbours(it, width, height)) }
+        for ((i, value) in smoother) pixels[i] = value
+    }
+}
+
+private fun neighbours(i: Int, width: Int, height: Int) = buildList(8) {
+    for (dy in -1..1) for (dx in -1..1) {
+        val x = i % width + dx
+        val y = i / width + dy
+        if ((dx != 0 || dy != 0) && x in 0 until width && y in 0 until height) add(y * width + x)
+    }
+}
+
+private fun average(pixels: IntArray, at: List<Int>): Int {
+    var result = 0
+    for (shift in listOf(0, 8, 16, 24)) {
+        result = result or ((at.sumOf { pixels[it] ushr shift and 255 } + at.size / 2) / at.size shl shift)
+    }
+    return result
 }
 
 /** The gain map value for "exactly as bright as the ordinary photo". */

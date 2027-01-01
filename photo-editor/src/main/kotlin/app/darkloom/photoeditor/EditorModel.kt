@@ -13,12 +13,15 @@ import app.darkloom.core.Look
 import app.darkloom.core.NamedLook
 import app.darkloom.engine.LookStore
 import app.darkloom.engine.PhotoPreview
+import app.darkloom.engine.RawPhoto
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -26,10 +29,11 @@ import java.util.concurrent.Executors
 import kotlin.coroutines.CoroutineContext
 
 /** One photo being edited. */
-internal class EditorModel(context: Context, private val photo: Uri) {
+internal class EditorModel(context: Context, private val photo: Uri, eraser: Eraser?) {
     /** For small writes that should finish even if the user leaves the editor. */
     private val scope = MainScope()
-    private val files = PhotoFiles(context)
+    private val remover = eraser?.let(::ObjectRemover)
+    private val files = PhotoFiles(context, remover)
     private val looks = LookStore(context)
     private var opened: OpenedPhoto? = null
 
@@ -37,10 +41,18 @@ internal class EditorModel(context: Context, private val photo: Uri) {
         private set
     val edit get() = history.current
 
-    /** The whole photo at screen size, before and after the look. The crop and marks are drawn over it. */
+    /** The photo at screen size with the removals done, before and after the look. The crop and marks are drawn over it. */
     var original by mutableStateOf<Bitmap?>(null)
         private set
+    /** Set when the photo is RAW and can be developed here. */
+    var raw by mutableStateOf<RawPhoto?>(null)
+        private set
     var preview by mutableStateOf<Bitmap?>(null)
+        private set
+    /** The photo at screen size before anything is removed. */
+    private var whole by mutableStateOf<Bitmap?>(null)
+    val canRemove = remover != null
+    var isRemoving by mutableStateOf(false)
         private set
     var message by mutableStateOf<String?>(null)
         private set
@@ -57,18 +69,21 @@ internal class EditorModel(context: Context, private val photo: Uri) {
 
     /** Runs for as long as the editor is open: loads the photo, then follows every change to the look. */
     suspend fun run(continueDraft: Boolean) {
-        val (found, bitmap, draft) = attempt {
+        val (found, rawPhoto, draft) = attempt {
             val found = files.open(photo)
             val draft = if (continueDraft) files.loadDraft(photo) else null
             files.deleteDraft()
-            Triple(found, screenSized(found.source), draft)
+            Triple(found, files.openRaw(found.source), draft)
         } ?: return
         if (found.sourceIsGone) {
             message = "The original photo was changed or removed, so its earlier edits can't be adjusted."
         }
         opened = found
         history = History(found.edit).apply { draft?.let(::change) }
-        original = bitmap
+        val developed = edit.raw
+        whole = attempt { rawPhoto?.preview(developed) ?: screenSized(found.source) } ?: return
+        original = whole
+        raw = rawPhoto
         attempt { looks.load() }?.let { savedLooks = it }
 
         // The GPU belongs to one thread, so every preview runs on this one.
@@ -77,16 +92,34 @@ internal class EditorModel(context: Context, private val photo: Uri) {
             try {
                 coroutineScope {
                     launch {
-                        snapshotFlow { edit.look }.conflate().collect { look ->
-                            attempt(thread) { renderer.render(bitmap, look) }?.let { preview = it }
+                        snapshotFlow { original to edit.look }.conflate().collect { (bitmap, look) ->
+                            if (bitmap != null) attempt(thread) { renderer.render(bitmap, look) }?.let { preview = it }
                         }
                     }
                     launch {
-                        val sample = withContext(Dispatchers.Default) { sample(bitmap) }
-                        snapshotFlow { Filters.all + savedLooks }.collect { all ->
+                        var sampled: Bitmap? = null
+                        snapshotFlow { original to Filters.all + savedLooks }.collectLatest { (bitmap, all) ->
+                            if (bitmap == null) return@collectLatest
+                            if (bitmap !== sampled) {
+                                // Developing a RAW photo again changes this many times during a drag, so wait for the end.
+                                if (sampled != null) delay(300)
+                                samples.clear()
+                                sampled = bitmap
+                            }
+                            val sample = withContext(Dispatchers.Default) { sample(bitmap) }
                             for (look in all.map { it.look }.filter { it !in samples }) {
                                 attempt(thread) { renderer.render(sample, look) }?.let { samples[look] = it }
                             }
+                        }
+                    }
+                    launch { removeThings(found.source) }
+                    if (rawPhoto != null) launch {
+                        var shown = developed
+                        // Saving develops the same photo at full size, and a new preview would only slow it down.
+                        snapshotFlow { edit.raw.takeUnless { isSaving } }.conflate().collect { settings ->
+                            if (settings == null || settings == shown) return@collect
+                            attempt { rawPhoto.preview(settings) }?.let { whole = it }
+                            shown = settings
                         }
                     }
                 }
@@ -96,9 +129,35 @@ internal class EditorModel(context: Context, private val photo: Uri) {
         }
     }
 
+    /** Keeps [original] the same as [whole] but for what the user removed. */
+    private suspend fun removeThings(source: Uri) {
+        // Only the two parts of the edit that matter here, so that a slider of the look does not start this.
+        snapshotFlow { whole to Edit(raw = edit.raw, removals = edit.removals) }.collectLatest { (bitmap, wanted) ->
+            if (bitmap == null) return@collectLatest
+            if (remover == null || wanted.removals.isEmpty()) {
+                original = bitmap
+                return@collectLatest
+            }
+            val show = suspend { attempt { bitmap.drawableCopy().also { remover.draw(it, wanted) } }?.let { original = it } }
+            if (attempt { remover.isReady(wanted) } != true) {
+                // What was made up for the old RAW settings is close enough to follow a slider.
+                if (attempt { remover.isReady(wanted, anyRaw = true) } == true) show()
+                // Developing a RAW photo again changes this many times during a drag, so wait for the end.
+                delay(300)
+                isRemoving = true
+                try {
+                    attempt { remover.prepare(wanted) { files.openFull(source, wanted) } }
+                } finally {
+                    isRemoving = false
+                }
+            }
+            show()
+        }
+    }
+
     private fun screenSized(source: Uri): Bitmap {
         val bitmap = files.decode(source, SCREEN_PIXELS)
-        return if (bitmap.config == Bitmap.Config.ARGB_8888) bitmap else bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        return if (bitmap.config == Bitmap.Config.ARGB_8888) bitmap else bitmap.drawableCopy(Bitmap.Config.ARGB_8888)
     }
 
     /** A small square from the middle, for the filter buttons. */

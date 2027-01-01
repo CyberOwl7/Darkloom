@@ -6,7 +6,8 @@ Everything stays on the phone: no account, cloud or analytics.
 ## Modules
 
 - `core`: plain Kotlin, no Android. `Look` (settings), `look.glsl` (GPU), `LookMath` (CPU reference), `TestChart`.
-  `Scene` measures a picture and `AutoLook` picks a flattering look for it. Also `Filters` (built in), `Curves` and `Framing` (turn, straighten, crop).
+  `Scene` measures a picture and `AutoLook` picks a flattering look for it. Also `Filters` (built in), `Curves` and `Framing` (turn, straighten, crop),
+  and RAW: `Dng` reads the file, `RawDeveloper` makes the picture and `RawColour` does white balance.
 - `engine`: Android library that runs the look. `PhotoRenderer` (bitmaps, tiled), `PhotoPreview` (follows a slider),
   `GainMaps` (Ultra HDR), `LookStore` (the user's saved looks), `LookVideoEffect`
   (Media3 playback and export), `LookPreview` (the camera screen), `LookCameraEffect` (the engine test
@@ -32,6 +33,9 @@ Everything stays on the phone: no account, cloud or analytics.
   the user turns it on. `gallery` reaches it through its own `PhotoSearch` interface, which `app` fills in.
 - `cutout`: `CutOutScreen` cuts the subject out of a photo with a bundled model (LiteRT) and saves it as a PNG. Only
   `SubjectModel` knows which model it is. `assets/README.md` has its licence.
+- `eraser`: `EraserModel` makes up what is behind a removed thing with a bundled model (LiteRT). `photo-editor` reaches it
+  through its own `Eraser` interface. `assets/README.md` has its licence. `ObjectRemover` keeps what the model made up,
+  so the saved photo matches the screen.
 - `updater`: `UpdateModel` checks GitHub Releases, downloads and installs. The only part that uses the internet.
 - `app`: `MainActivity` joins the parts. The stage 1 test screen is under Gallery > More > Engine test.
 
@@ -64,7 +68,8 @@ Put each new part in its own module, depending on
   models and code. ML Kit's two in `search` do; its `play-services-*` and `genai-*` ones do not. CI tests on plain Android.
 - RAW photos are saved as DNG beside a JPEG of the same name. That JPEG is not Ultra HDR, because CameraX cannot do both.
   `RawFiles` writes them, because CameraX 1.7.0 gives every DNG the settings of the first photo taken.
-  Android opens a DNG lying on its side, so open one through `RawPictures` in `engine`.
+  The photo editor develops a DNG itself through `RawPhoto` in `engine`. Everywhere else, and for DNGs `Dng` cannot
+  read, use `RawPictures`, because Android opens a DNG lying on its side.
 - Versions live in `gradle/libs.versions.toml`. Stable releases only.
 - Media3's `CompositionPlayer` is experimental, so the video editor has one video track. Music in the preview has its own
   player (`MusicPreview`), because a second sequence made a phone drop half the frames.
@@ -82,7 +87,7 @@ Put each new part in its own module, depending on
 ## Build and test
 
     python tools/build.py    # unit tests, lint and debug app; --install puts it on a phone. CI runs this too
-    ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :camera:connectedDebugAndroidTest :photo-editor:connectedDebugAndroidTest :video-editor:connectedDebugAndroidTest :search:connectedDebugAndroidTest :cutout:connectedDebugAndroidTest    # needs a phone or emulator
+    ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :camera:connectedDebugAndroidTest :photo-editor:connectedDebugAndroidTest :video-editor:connectedDebugAndroidTest :search:connectedDebugAndroidTest :cutout:connectedDebugAndroidTest :eraser:connectedDebugAndroidTest    # needs a phone or emulator
 
 `tools/publish.py` signs a build and publishes it to GitHub Releases. Only run it without `--dry-run` when the user asks.
 The version is the release tag; it is not stored in the code. Only published builds know the update address.
