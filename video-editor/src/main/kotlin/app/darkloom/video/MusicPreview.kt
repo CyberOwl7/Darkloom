@@ -26,6 +26,10 @@ internal class MusicPreview(context: Context, onError: () -> Unit) {
     private var startDelay = 0L
     private var measured = false
 
+    /** How far the music is behind, in ms, averaged because some devices report its place in large steps. */
+    private var averageBehind: Float? = null
+    private var averagedAt = 0L
+
     val player: ExoPlayer = ExoPlayer.Builder(context)
         .setUsePlatformDiagnostics(false)
         // The video's player asks for the sound of other apps to stop. Asking twice would stop the video.
@@ -59,19 +63,20 @@ internal class MusicPreview(context: Context, onError: () -> Unit) {
         }
         val length = player.duration
         if (length == C.TIME_UNSET || length <= 0) return
-        val behind = behind(videoMs, length)
-        val sinceStart = SystemClock.elapsedRealtime() - startedAt
-        when {
-            !player.playWhenReady -> start(videoMs, length)
-            // Its place means nothing until the sound really runs.
-            !player.isPlaying || sinceStart < 400 -> return
-            abs(behind) > 500 && sinceStart > 2_000 -> start(videoMs, length)
-            else -> {
-                if (!measured) startDelay = (startDelay + behind).coerceIn(0, 400)
-                measured = true
-                keepPace(behind)
-            }
-        }
+        if (!player.playWhenReady) return start(videoMs, length)
+        // Its place means nothing until the sound really runs.
+        val now = SystemClock.elapsedRealtime()
+        if (!player.isPlaying || now - startedAt < 300) return
+        val latest = behind(videoMs, length)
+        val before = averageBehind ?: latest.toFloat()
+        val behind = before + (latest - before) * ((now - averagedAt) / 400f).coerceAtMost(1f)
+        averageBehind = behind
+        averagedAt = now
+        if (now - startedAt < 1_000) return
+        if (abs(behind) > 500) return start(videoMs, length)
+        if (!measured) startDelay = (startDelay + behind.toLong()).coerceIn(0, 400)
+        measured = true
+        keepPace(behind)
     }
 
     /** How far the music is behind the video, or ahead of it if negative, when it repeats every [length] ms. */
@@ -87,10 +92,11 @@ internal class MusicPreview(context: Context, onError: () -> Unit) {
         player.play()
         startedAt = SystemClock.elapsedRealtime()
         measured = false
+        averageBehind = null
     }
 
     /** Catches up by playing slightly faster or slower at the same pitch. A jump would be heard as a gap. */
-    private fun keepPace(behind: Long) {
+    private fun keepPace(behind: Float) {
         val speed = player.playbackParameters.speed
         val wanted = when {
             behind > 40 -> 1.05f
