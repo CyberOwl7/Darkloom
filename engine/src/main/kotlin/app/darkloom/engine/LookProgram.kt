@@ -29,11 +29,16 @@ internal class LookProgram(input: LookShader.Input) {
     private val highlights = perStage("uHighlights")
     private val shadows = perStage("uShadows")
     private val vibrance = perStage("uVibrance")
-    private val curve = perStage("uCurve", size = Curves.STEPS)
+    private val curve = uniform("uCurve")
+    private val curveTexture = IntArray(1).also { GLES30.glGenTextures(1, it, 0) }[0]
+    private val loadedCurves = arrayOfNulls<FloatArray>(LookUniforms.MAX_STAGES)
     private val linearHdr = uniform("uLinearHdr")
 
     fun draw(textureId: Int, matrix: FloatArray, look: LookUniforms, isLinearHdr: Boolean = false) {
         GLES30.glUseProgram(program)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+        loadCurves(look)
+        GLES30.glUniform1i(curve, 1)
         GLES30.glDisable(GLES30.GL_BLEND)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(target, textureId)
@@ -48,7 +53,6 @@ internal class LookProgram(input: LookShader.Input) {
             GLES30.glUniform1f(highlights[i], stage.highlights)
             GLES30.glUniform1f(shadows[i], stage.shadows)
             GLES30.glUniform1f(vibrance[i], stage.vibrance)
-            GLES30.glUniform3fv(curve[i], Curves.STEPS, stage.curve, 0)
         }
         GLES30.glUniform1i(linearHdr, if (isLinearHdr) 1 else 0)
 
@@ -58,26 +62,57 @@ internal class LookProgram(input: LookShader.Input) {
         GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
         GLES30.glDisableVertexAttribArray(position)
         GLES30.glBindTexture(target, 0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         checkGl("draw look")
     }
 
-    fun release() = GLES30.glDeleteProgram(program)
+    fun release() {
+        GLES30.glDeleteTextures(1, intArrayOf(curveTexture), 0)
+        GLES30.glDeleteProgram(program)
+    }
+
+    /** Binds the curves' texture, and fills it again only when a curve has changed. */
+    private fun loadCurves(look: LookUniforms) {
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, curveTexture)
+        if (loadedCurves.all { it == null }) {
+            for (filter in intArrayOf(GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_TEXTURE_MAG_FILTER)) {
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, filter, GLES30.GL_NEAREST)
+            }
+            GLES30.glTexStorage2D(
+                GLES30.GL_TEXTURE_2D, 1, GLES30.GL_RGB32F, Curves.STEPS, LookUniforms.MAX_STAGES,
+            )
+        }
+        look.stages.forEachIndexed { i, stage ->
+            if (loadedCurves[i]?.contentEquals(stage.curve) != true) {
+                GLES30.glTexSubImage2D(
+                    GLES30.GL_TEXTURE_2D, 0, 0, i, Curves.STEPS, 1,
+                    GLES30.GL_RGB, GLES30.GL_FLOAT, floatBuffer(stage.curve),
+                )
+                loadedCurves[i] = stage.curve.copyOf()
+            }
+        }
+    }
 
     private fun uniform(name: String) = GLES30.glGetUniformLocation(program, name)
 
     /**
-     * Where each stage's part of an array starts, when a part is [size] items long. Every place is
-     * asked for by name, because OpenGL ES does not promise that the places follow each other.
+     * Where each stage's setting is. Every place is asked for by name, because OpenGL ES does not
+     * promise that the places follow each other.
      */
-    private fun perStage(name: String, size: Int = 1) =
-        IntArray(LookUniforms.MAX_STAGES) { uniform("$name[${it * size}]") }
+    private fun perStage(name: String) =
+        IntArray(LookUniforms.MAX_STAGES) { uniform("$name[$it]") }
 
     companion object {
-        private val QUAD = ByteBuffer.allocateDirect(8 * Float.SIZE_BYTES)
-            .order(ByteOrder.nativeOrder())
-            .asFloatBuffer()
-            .put(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f))
-            .apply { rewind() }
+        private val QUAD = floatBuffer(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f))
+
+        private fun floatBuffer(values: FloatArray) =
+            ByteBuffer.allocateDirect(values.size * Float.SIZE_BYTES)
+                .order(ByteOrder.nativeOrder())
+                .asFloatBuffer()
+                .put(values)
+                .apply { rewind() }
 
         private fun link(vertex: String, fragment: String): Int {
             val program = GLES30.glCreateProgram()

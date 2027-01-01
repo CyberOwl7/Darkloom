@@ -33,6 +33,8 @@ Put each new part in its own module (next: `video-editor`), depending on
 - Filters and adjustments go in `core` and reach the screen through `engine`. Never write a second version for one path.
 - Change `look.glsl` and `LookMath.kt` together. New settings go in `Look`, and in `Look.TEST` so the tests cover them.
 - Edits are stored as settings, never as pixels. Never overwrite an original; save a copy.
+- In `look.glsl`, never read a uniform array at a place worked out per pixel. Some drivers mix up neighbouring
+  pixels' values. Use a small texture, as `uCurve` does.
 - SDR colour reaches the shader sRGB-encoded. Media3 supplies HDR as linear BT.2020 (`uLinearHdr`), which has no test yet.
 - A photo's Ultra HDR gain map must survive every edit. Crops move it, drawings cover it (`drawOnGainmap`), and
   looks that remove colour remove its colour. Other look settings leave it alone.
