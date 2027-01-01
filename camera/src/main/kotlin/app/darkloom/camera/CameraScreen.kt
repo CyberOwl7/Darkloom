@@ -181,8 +181,10 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
             model.message = null
         }
     }
-    // A countdown or an early press must not go off after the user has left the app.
     LifecycleResumeEffect(model) {
+        // The last photo may have been deleted in another app.
+        scope.launch { model.loadLastCapture() }
+        // A countdown or an early press must not go off after the user has left the app.
         onPauseOrDispose {
             countdownJob?.cancel()
             countdown = 0
