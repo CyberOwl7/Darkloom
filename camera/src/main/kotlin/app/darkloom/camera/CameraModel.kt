@@ -361,7 +361,7 @@ class CameraModel internal constructor(
                     .apply {
                         if (savesRaw) {
                             setOutputFormat(ImageCapture.OUTPUT_FORMAT_RAW_JPEG)
-                            rawFiles.listen(this)
+                            rawFiles.listen(this, ownLens?.mainId)
                         } else if (plain?.curve == null && ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR in formats) {
                             // The standard curve describes an ordinary photo. What it does to an HDR one is up to the phone.
                             setOutputFormat(ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR)

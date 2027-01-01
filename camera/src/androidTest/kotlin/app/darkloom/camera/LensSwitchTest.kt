@@ -152,19 +152,24 @@ class LensSwitchTest {
             try {
                 val raw = files.entries.find { it.value == RAW_TYPE }?.key
                 val jpeg = files.entries.find { it.value == "image/jpeg" }?.key
+                raw?.let { keep(it, "${lens.name}.dng") }
+                jpeg?.let { keep(it, "${lens.name}.jpg") }
                 if (raw == null || jpeg == null) {
                     wrong += "${lens.name}: saved only ${files.values}"
                     continue
                 }
-                keep(raw, "${lens.name}.dng")
-                keep(jpeg, "${lens.name}.jpg")
                 val rawFocal = rawFocalLength(raw)
                 val jpegFocal = focalLength(jpeg)
                 val rawOpened = RawPictures.open(context.contentResolver, raw, 640)
                 val jpegOpened = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, jpeg)) { decoder, _, _ ->
                     decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 }
-                val rawPicture = small(rawOpened)
+                // The phone may show less of the scene in its JPEG than the sensor sees, around the same middle.
+                val rawPicture = (80..100).map { percent ->
+                    val width = rawOpened.width * percent / 100
+                    val height = rawOpened.height * percent / 100
+                    small(Bitmap.createBitmap(rawOpened, (rawOpened.width - width) / 2, (rawOpened.height - height) / 2, width, height))
+                }.maxBy { likeness(it, small(jpegOpened)) }
                 val jpegPicture = small(jpegOpened)
                 val likeness = likeness(rawPicture, jpegPicture)
                 val colour = listOf(16, 8, 0).map { shift -> step(jpegPicture, rawPicture, shift) }

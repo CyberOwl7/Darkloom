@@ -52,9 +52,16 @@ internal class RawFiles(
 ) {
     private val results = StillResults()
 
-    /** Call this while setting up the camera: a DNG needs what the camera reports about its photo. */
-    fun listen(builder: ImageCapture.Builder) {
-        builder.camera2Interop { stillCaptureCallback = results }
+    /**
+     * Call this while setting up the camera: a DNG needs what the camera reports about its photo. CameraX 1.7.0
+     * passes the lens of a [androidx.camera.core.CameraSelector] on to the preview but not to photos, which would
+     * then come from the main lens. So [lensId], if any, is set here too, for the whole session.
+     */
+    fun listen(builder: ImageCapture.Builder, lensId: String?) {
+        builder.camera2Interop {
+            stillCaptureCallback = results
+            if (lensId != null) physicalCameraId = lensId
+        }
     }
 
     /**
@@ -75,7 +82,12 @@ internal class RawFiles(
                 is Taken.Raw -> {
                     val result = results.at(photo.timestamp, lensId)
                     if (result == null) Log.w(TAG, "No details for the ${photo.size} RAW photo of lens $lensId at ${photo.timestamp}")
-                    result?.let { save(newFile("dng", RAW_TYPE)) { out -> photo.writeDng(out, characteristics, it) } }
+                    val saved = result?.let { save(newFile("dng", RAW_TYPE)) { out -> photo.writeDng(out, characteristics, it) } }
+                    if (saved == null) {
+                        val sensor = characteristics.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+                        Log.w(TAG, "No DNG: the photo is ${photo.size}, the sensor of lens $lensId is $sensor")
+                    }
+                    saved
                 }
             }
             if (uri != null) saved += uri
