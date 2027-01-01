@@ -20,6 +20,8 @@ Everything stays on the phone: no account, cloud or analytics.
   `Place` says what a grid shows. Thumbnails come from Android's own cache.
 - `photo-editor`: `Edit` is everything done to one photo. `EditorModel` holds the screen's state and undo `History`.
   `PhotoFiles` opens, saves and remembers the `Edit` behind each saved copy (`files/photo-edits`, by MediaStore id).
+- `video-editor`: `VideoEdit` is the whole edit and all its rules, in plain Kotlin. `toComposition` turns it into what Media3
+  previews and exports. `CaptionPainter` draws captions for both. `VideoEditorModel` holds the player, undo and saving.
 - `search`: `PhotoIndex` reads labels and writing in photos with ML Kit's bundled models, into its own database. Off until
   the user turns it on. `gallery` reaches it through its own `PhotoSearch` interface, which `app` fills in.
 - `cutout`: `CutOutScreen` cuts the subject out of a photo with a bundled model (LiteRT) and saves it as a PNG. Only
@@ -27,7 +29,7 @@ Everything stays on the phone: no account, cloud or analytics.
 - `updater`: `UpdateModel` checks GitHub Releases, downloads and installs. The only part that uses the internet.
 - `app`: `MainActivity` joins the parts. The stage 1 test screen is under Gallery > More > Engine test.
 
-Put each new part in its own module (next: `video-editor`), depending on
+Put each new part in its own module, depending on
 `engine` and never on each other. `app` joins them.
 
 ## Rules
@@ -56,12 +58,16 @@ Put each new part in its own module (next: `video-editor`), depending on
   `RawFiles` writes them, because CameraX 1.7.0 gives every DNG the settings of the first photo taken.
   Android opens a DNG lying on its side, so open one through `RawPictures` in `engine`.
 - Versions live in `gradle/libs.versions.toml`. Stable releases only.
-- Media3's `CompositionPlayer` is experimental, so the video editor starts with one video track.
+- Media3's `CompositionPlayer` is experimental, so the video editor has one video track. Music in the preview has its own
+  player (`MusicPreview`), because a second sequence made a phone drop half the frames.
+- Changing the player's composition rebuilds it, so slider and trim drags wait for the finger to lift. Looks change live.
+- Edited videos are always saved as SDR. Media3 makes HLG clips too dark, so `HlgBrightness` puts that right first.
+  An unfinished edit is kept as JSON per original, so give new fields a default.
 
 ## Build and test
 
     python tools/build.py    # unit tests, lint and debug app; --install puts it on a phone. CI runs this too
-    ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :camera:connectedDebugAndroidTest :photo-editor:connectedDebugAndroidTest :search:connectedDebugAndroidTest :cutout:connectedDebugAndroidTest    # needs a phone or emulator
+    ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :photo-editor:connectedDebugAndroidTest :video-editor:connectedDebugAndroidTest :camera:connectedDebugAndroidTest :search:connectedDebugAndroidTest :cutout:connectedDebugAndroidTest    # needs a phone or emulator
 
 `tools/publish.py` signs a build and publishes it to GitHub Releases. Only run it without `--dry-run` when the user asks.
 The version is the release tag; it is not stored in the code. Only published builds know the update address.
