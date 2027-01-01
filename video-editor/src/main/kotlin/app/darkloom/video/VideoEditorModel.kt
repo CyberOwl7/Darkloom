@@ -81,6 +81,21 @@ internal class VideoEditorModel(context: Context, private val original: Uri) {
         changed(waitForGesture = gesture != null)
     }
 
+    /** Changes how long clips last, and keeps the playhead on the picture the user is looking at. */
+    fun changeTiming(new: VideoEdit) {
+        val before = edit ?: return
+        positionMs = before.samePicture(positionMs, new)
+        change(new)
+    }
+
+    fun split() {
+        val before = edit ?: return
+        val new = before.split(positionMs)
+        change(new)
+        // The playhead is now at the start of the second part, so the tools should act on that one.
+        if (selected != null) selected = new.clipAt(positionMs)?.id
+    }
+
     fun endGesture() {
         history = history?.endGesture()
         trimJob?.cancel()
@@ -282,8 +297,9 @@ internal class VideoEditorModel(context: Context, private val original: Uri) {
         shown = null
         exportJob = scope.launch {
             message = try {
-                Exporter.export(context, edit) { exportProgress = it }
-                "Saved a copy in Movies/Darkloom. The original is unchanged."
+                val saved = Exporter.export(context, edit) { exportProgress = it }
+                "Saved a copy in Movies/Darkloom. The original is unchanged." +
+                    if (saved.smaller) " This phone could not save it at full size, so the copy is smaller." else ""
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

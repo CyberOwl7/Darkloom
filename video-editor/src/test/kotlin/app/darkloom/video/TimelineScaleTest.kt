@@ -19,16 +19,17 @@ class TimelineScaleTest {
     }
 
     @Test fun onlyTheSelectedClipHasEnds() {
-        assertEquals(Grip.Body(1), edit.gripAt(Row.CLIPS, 598f, scale, null, 20f))
-        assertEquals(Grip.End(1), edit.gripAt(Row.CLIPS, 598f, scale, 1, 20f))
-        assertEquals(Grip.Start(2), edit.gripAt(Row.CLIPS, 598f, scale, 2, 20f))
-        assertEquals(Grip.Start(1), edit.gripAt(Row.CLIPS, 390f, scale, 1, 20f))
+        assertEquals(Grip.Body(1), edit.gripAt(null, 598f, scale, null, 20f))
+        assertEquals(Grip.End(1), edit.gripAt(null, 598f, scale, 1, 20f))
+        assertEquals(Grip.Start(2), edit.gripAt(null, 598f, scale, 2, 20f))
+        assertEquals(Grip.Start(1), edit.gripAt(null, 390f, scale, 1, 20f))
     }
 
-    @Test fun emptySpaceHoldsNothing() = assertNull(edit.gripAt(Row.CLIPS, 390f, scale, 2, 20f))
+    @Test fun emptySpaceHoldsNothing() = assertNull(edit.gripAt(null, 390f, scale, 2, 20f))
 
-    @Test fun theSelectedCaptionWinsOverTheOneOnTop() {
-        assertEquals(Grip.Body(4), edit.gripAt(Row.CAPTIONS, 475f, scale, null, 5f))
-        assertEquals(Grip.Body(3), edit.gripAt(Row.CAPTIONS, 475f, scale, 3, 5f))
+    @Test fun captionsAreFoundInTheirOwnRow() {
+        assertEquals(Grip.Body(3), edit.gripAt(0, 475f, scale, null, 5f))
+        assertEquals(Grip.Body(4), edit.gripAt(1, 475f, scale, null, 5f))
+        assertNull(edit.gripAt(2, 475f, scale, 4, 5f))
     }
 }

@@ -11,6 +11,7 @@ import android.net.Uri
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.Size
@@ -56,7 +57,8 @@ class ExportTest {
     }
 
     @Test fun clipsAreCutMovedAndSpedUp() {
-        val edit = edit(source(640, 360, RED, GREEN, BLUE))
+        val video = source(640, 360, RED, GREEN, BLUE)
+        val edit = edit(video)
             .split(2_000) // red and green, then blue
             .let { it.move(it.clips[1].id, -1) }
             .let { it.trimStart(1, 500) }
@@ -65,9 +67,11 @@ class ExportTest {
         assertEquals(2_000, edit.durationMs)
         val out = export(edit)
         assertEquals(2_000f, length(out).toFloat(), 120f)
-        assertColour(BLUE, frame(out, 500))
-        assertColour(RED, frame(out, 1_150))
-        assertColour(GREEN, frame(out, 1_700))
+        // Compared with the source read by the same frame reader, which has its own idea of strong colours.
+        // Whether colours are right is PathCheck's job, in `engine`.
+        assertColour(centre(frame(video, 2_500)), frame(out, 500))
+        assertColour(centre(frame(video, 500)), frame(out, 1_150))
+        assertColour(centre(frame(video, 1_500)), frame(out, 1_700))
     }
 
     @Test fun eachClipHasItsOwnLook() {
@@ -141,7 +145,9 @@ class ExportTest {
     }
 
     private fun export(edit: VideoEdit): File =
-        File(folder, "out-${System.nanoTime()}.mp4").also { runBlocking { Exporter.write(context, edit, it) } }
+        File(folder, "out-${System.nanoTime()}.mp4").also {
+            runBlocking { Exporter.write(context, edit, it) }
+        }
 
     /** A video that shows each colour for one second, without sound. */
     private fun source(width: Int, height: Int, vararg colours: Int): File {
@@ -157,7 +163,9 @@ class ExportTest {
         val done = CountDownLatch(1)
         var failure: Exception? = null
         onMain {
-            Transformer.Builder(context).setUsePlatformDiagnostics(false).build().apply {
+            Transformer.Builder(context).setUsePlatformDiagnostics(false)
+                // The emulator's HEVC encoder cannot reach even this size, and Media3 then shrinks the picture.
+                .setVideoMimeType(MimeTypes.VIDEO_H264).build().apply {
                 addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, result: ExportResult) = done.countDown()
 
@@ -231,7 +239,9 @@ class ExportTest {
         read(video) { checkNotNull(it.getFrameAtTime(timeMs * 1000, MediaMetadataRetriever.OPTION_CLOSEST)) }
 
     private fun assertColour(expected: Int, picture: Bitmap) =
-        assertClose(expected, picture.getPixel(picture.width / 2, picture.height / 2))
+        assertClose(expected, centre(picture))
+
+    private fun centre(picture: Bitmap): Int = picture.getPixel(picture.width / 2, picture.height / 2)
 
     private fun assertClose(expected: Int, actual: Int) = assertTrue(
         "Expected ${Integer.toHexString(expected)}, got ${Integer.toHexString(actual)}",

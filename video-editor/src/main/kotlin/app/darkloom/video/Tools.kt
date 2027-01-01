@@ -18,14 +18,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.border
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,12 +37,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.darkloom.core.Look
@@ -64,11 +71,11 @@ internal fun Tools(model: VideoEditorModel, edit: VideoEdit, onAddVideo: () -> U
     if (open != null) {
         Column(
             Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer)
-                .heightIn(max = 200.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+                .heightIn(max = 220.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         ) {
             when (open) {
                 Panel.SPEED -> SpeedPanel(clip) { speed ->
-                    model.change(edit.change(clip.id) { it.copy(speed = speed) })
+                    model.changeTiming(edit.change(clip.id) { it.copy(speed = speed) })
                 }
                 Panel.VOLUME -> PercentSlider("Volume", clip.volume, model::endGesture) { volume ->
                     model.change(edit.change(clip.id) { it.copy(volume = volume) }, gesture = "volume ${clip.id}")
@@ -97,7 +104,7 @@ internal fun Tools(model: VideoEditorModel, edit: VideoEdit, onAddVideo: () -> U
         val at = edit.clips.indexOf(clip)
         val start = edit.startOf(clip.id)
         val inside = model.positionMs in start + Clip.MIN_MS..start + clip.durationMs - Clip.MIN_MS
-        Tool(R.drawable.video_split, "Split", edit.canSplit(model.positionMs)) { model.change(edit.split(model.positionMs)) }
+        Tool(R.drawable.video_split, "Split", edit.canSplit(model.positionMs)) { model.split() }
         Tool(R.drawable.video_trim_start, "Start here", inside) {
             model.change(edit.trimStart(clip.id, checkNotNull(edit.sourceTimeAt(model.positionMs))))
             // The frame that was under the playhead is now the clip's first.
@@ -147,13 +154,9 @@ private fun VideoEditorModel.addCaption(edit: VideoEdit, caption: Caption) {
     selected = new.captions.last().id
 }
 
-/** Keeps the moved clip under the playhead. */
 private fun VideoEditorModel.moveClip(edit: VideoEdit, clip: Clip, by: Int) {
-    val inClip = (positionMs - edit.startOf(clip.id)).coerceIn(0, clip.durationMs - 1)
-    val new = edit.move(clip.id, by)
     selected = clip.id
-    change(new)
-    seek(new.startOf(clip.id) + inClip)
+    changeTiming(edit.move(clip.id, by))
 }
 
 @Composable
@@ -186,11 +189,6 @@ private fun LookPanel(model: VideoEditorModel, edit: VideoEdit, clip: Clip) {
     val look = clip.look
     fun set(new: Look, name: String?) =
         model.change(edit.change(clip.id) { it.copy(look = new) }, gesture = name?.let { "$it ${clip.id}" })
-    LabelledSlider("Exposure", look.exposure, -2f..2f, model::endGesture) { set(look.copy(exposure = it), "exposure") }
-    LabelledSlider("Contrast", look.contrast, -1f..1f, model::endGesture) { set(look.copy(contrast = it), "contrast") }
-    LabelledSlider("Colour", look.saturation, -1f..1f, model::endGesture) { set(look.copy(saturation = it), "saturation") }
-    LabelledSlider("Warmth", look.temperature, -1f..1f, model::endGesture) { set(look.copy(temperature = it), "temperature") }
-    LabelledSlider("Tint", look.tint, -1f..1f, model::endGesture) { set(look.copy(tint = it), "tint") }
     Row {
         TextButton(onClick = { set(Look.NEUTRAL, null) }, enabled = look != Look.NEUTRAL) { Text("Reset") }
         if (edit.clips.size > 1) {
@@ -199,6 +197,11 @@ private fun LookPanel(model: VideoEditorModel, edit: VideoEdit, clip: Clip) {
             }
         }
     }
+    LabelledSlider("Exposure", look.exposure, -2f..2f, model::endGesture) { set(look.copy(exposure = it), "exposure") }
+    LabelledSlider("Contrast", look.contrast, -1f..1f, model::endGesture) { set(look.copy(contrast = it), "contrast") }
+    LabelledSlider("Colour", look.saturation, -1f..1f, model::endGesture) { set(look.copy(saturation = it), "saturation") }
+    LabelledSlider("Warmth", look.temperature, -1f..1f, model::endGesture) { set(look.copy(temperature = it), "temperature") }
+    LabelledSlider("Tint", look.tint, -1f..1f, model::endGesture) { set(look.copy(tint = it), "tint") }
 }
 
 @Composable
@@ -270,6 +273,7 @@ private fun Chips(content: @Composable () -> Unit) {
 private fun PercentSlider(label: String, value: Float, onDone: () -> Unit, onChange: (Float) -> Unit) =
     LabelledSlider(label, value, 0f..1f, onDone, onChange)
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LabelledSlider(
     label: String,
@@ -283,6 +287,8 @@ private fun LabelledSlider(
         Slider(
             value, onChange, Modifier.weight(1f).semantics { contentDescription = label },
             valueRange = range, onValueChangeFinished = onDone,
+            // A slider with its zero in the middle is filled from there.
+            track = { if (range.start < 0) SliderDefaults.CenteredTrack(it) else SliderDefaults.Track(it) },
         )
         Text("${(value * 100).roundToInt()}", Modifier.width(48.dp).padding(start = 8.dp), style = MaterialTheme.typography.labelMedium)
     }
@@ -290,12 +296,14 @@ private fun LabelledSlider(
 
 @Composable
 private fun TextDialog(old: String, onDismiss: () -> Unit, onDone: (String) -> Unit) {
-    var text by remember { mutableStateOf(old) }
+    var text by remember { mutableStateOf(TextFieldValue(old, TextRange(old.length))) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(focus) { focus.requestFocus() }
     AlertDialog(
         onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = { onDone(text.trim()) }, enabled = text.isNotBlank()) { Text("Done") } },
+        confirmButton = { TextButton(onClick = { onDone(text.text.trim()) }, enabled = text.text.isNotBlank()) { Text("Done") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-        text = { OutlinedTextField(text, { text = it }, label = { Text("Text") }) },
+        text = { OutlinedTextField(text, { text = it }, Modifier.focusRequester(focus), label = { Text("Text") }) },
     )
 }
 

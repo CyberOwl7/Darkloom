@@ -53,7 +53,8 @@ private val CLIP_TOP = 8.dp
 private val CLIP_HEIGHT = 56.dp
 private val CAPTION_TOP = 72.dp
 private val CAPTION_HEIGHT = 28.dp
-private val HEIGHT = 108.dp
+private val CAPTION_STEP = 32.dp
+private const val MOST_ROWS = 3
 private val REACH = 22.dp
 
 /** Clips with their captions below. Drag to move through the video, tap to select, drag an end to trim, pinch to zoom. */
@@ -82,8 +83,12 @@ internal fun Timeline(model: VideoEditorModel, edit: VideoEdit, modifier: Modifi
         snapshotFlow { scroll.isScrollInProgress }.collect { if (it) model.startScrubbing() else model.stopScrubbing() }
     }
 
+    val rows = edit.captionRows()
+    // One row is always there, so the screen does not jump when the first caption is added.
+    val shownRows = ((rows.values.maxOrNull() ?: 0) + 1).coerceAtMost(MOST_ROWS)
+
     Canvas(
-        modifier.fillMaxWidth().height(HEIGHT)
+        modifier.fillMaxWidth().height(CAPTION_TOP + CAPTION_STEP * shownRows + 4.dp)
             .semantics {
                 contentDescription = "Timeline"
                 stateDescription = "${clock(model.positionMs)} of ${clock(edit.durationMs)}"
@@ -109,10 +114,11 @@ internal fun Timeline(model: VideoEditorModel, edit: VideoEdit, modifier: Modifi
             start += clip.durationMs
         }
         for (caption in edit.captions) {
+            val row = rows[caption.id]?.takeIf { it < MOST_ROWS } ?: continue
             val left = scale.x(caption.startMs)
             val width = scale.x(caption.endMs) - left
             if (left > size.width || left + width < 0) continue
-            val corner = Offset(left, CAPTION_TOP.toPx())
+            val corner = Offset(left, (CAPTION_TOP + CAPTION_STEP * row).toPx())
             val area = Size(width, CAPTION_HEIGHT.toPx())
             drawRoundRect(captionColour, corner, area, CornerRadius(6.dp.toPx()))
             if (width > 24.dp.toPx()) {
@@ -179,10 +185,10 @@ private suspend fun PointerInputScope.timelineGestures(
     val base = edit()
     val basePosition = model.positionMs
     val scale = TimelineScale(basePosition, size.width / 2f, pixelsPerMs())
-    val row = if (down.position.y < (CLIP_TOP + CLIP_HEIGHT).toPx()) Row.CLIPS else Row.CAPTIONS
+    val row = if (down.position.y < CAPTION_TOP.toPx()) null else ((down.position.y - CAPTION_TOP.toPx()) / CAPTION_STEP.toPx()).toInt()
     val grip = base.gripAt(row, down.position.x, scale, model.selected, REACH.toPx())
     // A clip's body scrolls the timeline. Its ends, and the selected caption, are dragged.
-    val draggable = grip != null && grip.id == model.selected && (row == Row.CAPTIONS || grip !is Grip.Body)
+    val draggable = grip != null && grip.id == model.selected && (row != null || grip !is Grip.Body)
     if (draggable) {
         val dragged = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
         if (dragged != null) {

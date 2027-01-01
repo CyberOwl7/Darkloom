@@ -10,6 +10,7 @@ So far it has a camera, a gallery and one filter engine for photos, video and th
 | `engine` | The photo, video and camera paths that run the shader. |
 | `camera` | Photo and video capture with manual controls. |
 | `gallery` | Photo grid, viewer, albums, favourites and trash. |
+| `search` | Finds photos by what is in them, on the phone. |
 | `updater` | Finds and installs new versions. |
 | `app` | Joins the parts. Also holds the engine test screen. |
 
@@ -17,7 +18,7 @@ So far it has a camera, a gallery and one filter engine for photos, video and th
 
     python tools/build.py              # test and build
     python tools/build.py --install    # and put it on a connected phone
-    ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest   # needs a phone or emulator
+    ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :search:connectedDebugAndroidTest   # needs a phone or emulator
 
 The look is defined twice on purpose: `look.glsl` for the GPU and `LookMath.kt` for the CPU. Change
 both together, or the tests fail.

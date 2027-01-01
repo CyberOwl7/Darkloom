@@ -55,6 +55,12 @@ internal fun ControlPanel(
             }
             Choice("Grid", grid) { onGrid(!grid) }
         }
+        if (model.mode == CameraMode.PHOTO && features.hasRaw) {
+            Choices("Save as") {
+                Choice("JPEG", !model.raw, enabled && !model.takingPhoto) { model.saveRaw(false) }
+                Choice("RAW + JPEG", model.raw, enabled && !model.takingPhoto) { model.saveRaw(true) }
+            }
+        }
         if (model.mode == CameraMode.VIDEO) {
             // The camera may lack the chosen size. CameraModel then records the next smaller one, or else larger.
             val sizes = QUALITY_NAMES.map { it.first }

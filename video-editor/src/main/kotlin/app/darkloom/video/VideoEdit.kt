@@ -36,6 +36,13 @@ data class VideoEdit(
     fun sourceTimeAt(timeMs: Long): Long? =
         clipAt(timeMs)?.let { it.toSource(timeMs - startOf(it.id)) }
 
+    /** Where the picture at [timeMs] is after the change to [new], so the playhead can stay on it. */
+    fun samePicture(timeMs: Long, new: VideoEdit): Long {
+        val clip = clipAt(timeMs)?.let { new.clip(it.id) } ?: return timeMs
+        val source = checkNotNull(sourceTimeAt(timeMs)).coerceIn(clip.startMs, clip.endMs)
+        return new.startOf(clip.id) + clip.toTimeline(source)
+    }
+
     // Clips. Captions stay with the picture they were placed on when clips before them change.
 
     fun change(id: Long, change: (Clip) -> Clip): VideoEdit =
@@ -118,6 +125,17 @@ data class VideoEdit(
     fun captionsAt(timeMs: Long): List<Caption> =
         // The last frame shows at the very end, where every caption would otherwise be over.
         timeMs.coerceAtMost(durationMs - 1).let { at -> captions.filter { at >= it.startMs && at < it.endMs } }
+
+    /** Which of the timeline's caption rows each caption is in, so that those showing together do not hide each other. */
+    fun captionRows(): Map<Long, Int> {
+        val ends = ArrayList<Long>()
+        return captions.sortedWith(compareBy(Caption::startMs, Caption::id)).associate { caption ->
+            val free = ends.indexOfFirst { it <= caption.startMs }
+            val row = if (free >= 0) free else ends.size.also { ends.add(0) }
+            ends[row] = caption.endMs
+            caption.id to row
+        }
+    }
 
     /** Clips and captions share one set of ids, so the screen can hold one selected id. */
     fun nextId(): Long = maxOf(clips.maxOfOrNull { it.id } ?: 0, captions.maxOfOrNull { it.id } ?: 0) + 1

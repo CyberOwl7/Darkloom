@@ -26,19 +26,24 @@ import kotlin.coroutines.resumeWithException
 @OptIn(UnstableApi::class)
 internal object Exporter {
 
+    /** [smaller] is true if the phone's encoder could not manage the full size, which Media3 otherwise hides. */
+    class Saved(val uri: Uri, val smaller: Boolean)
+
     /** Returns the new video in Movies/Darkloom. [onProgress] gets 0 to 100. */
-    suspend fun export(context: Context, edit: VideoEdit, onProgress: (Int) -> Unit): Uri {
+    suspend fun export(context: Context, edit: VideoEdit, onProgress: (Int) -> Unit): Saved {
         val file = File(context.cacheDir, "video-export-${System.nanoTime()}.mp4")
         try {
-            write(context, edit, file, onProgress)
-            return withContext(Dispatchers.IO) { publish(context, file) }
+            val result = write(context, edit, file, onProgress)
+            // The encoder may work on the picture sideways, so only the shorter sides are compared.
+            val smaller = minOf(result.width, result.height) < minOf(edit.width, edit.height) / 2 * 2
+            return Saved(withContext(Dispatchers.IO) { publish(context, file) }, smaller)
         } finally {
             file.delete()
         }
     }
 
     /** Transformer belongs to one thread with a looper, so this stays on the main thread. */
-    suspend fun write(context: Context, edit: VideoEdit, file: File, onProgress: (Int) -> Unit = {}) =
+    suspend fun write(context: Context, edit: VideoEdit, file: File, onProgress: (Int) -> Unit = {}): ExportResult =
         withContext(Dispatchers.Main) {
             coroutineScope {
                 val transformer = Transformer.Builder(context)
@@ -52,9 +57,9 @@ internal object Exporter {
                         delay(200)
                     }
                 }
-                suspendCancellableCoroutine { done ->
+                val finished = suspendCancellableCoroutine { done ->
                     transformer.addListener(object : Transformer.Listener {
-                        override fun onCompleted(composition: Composition, result: ExportResult) = done.resume(Unit)
+                        override fun onCompleted(composition: Composition, result: ExportResult) = done.resume(result)
 
                         override fun onError(composition: Composition, result: ExportResult, exception: ExportException) =
                             done.resumeWithException(exception)
@@ -63,6 +68,7 @@ internal object Exporter {
                     transformer.start(edit.toComposition(), file.path)
                 }
                 progress.cancel()
+                finished
             }
         }
 

@@ -90,6 +90,18 @@ class VideoEditTest {
         assertEquals(1f, captioned.changeCaption(3) { it.copy(x = 4f) }.captions.single().x)
     }
 
+    @Test fun captionsThatShowTogetherGetTheirOwnRows() {
+        val captioned = edit.addCaption(Caption("a"), 0).addCaption(Caption("b"), 1_000).addCaption(Caption("c"), 3_000)
+        assertEquals(mapOf(3L to 0, 4L to 1, 5L to 0), captioned.captionRows())
+    }
+
+    @Test fun thePlayheadCanStayOnItsPicture() {
+        val slower = edit.change(1) { it.copy(speed = 0.5f) }
+        assertEquals(8_000, edit.samePicture(4_000, slower))
+        assertEquals(21_000, edit.samePicture(11_000, slower))
+        assertEquals(5_000, edit.samePicture(3_000, edit.move(1, 1)))
+    }
+
     @Test fun savedEditsOpenUnchanged() {
         val full = edit.addCaption(Caption("Ha ✨", box = true), 0)
             .copy(music = Music("m", "Song", 5_000))
