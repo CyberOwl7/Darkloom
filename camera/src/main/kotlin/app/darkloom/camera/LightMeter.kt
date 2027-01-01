@@ -4,20 +4,27 @@ import android.annotation.SuppressLint
 import android.graphics.Color
 import android.hardware.DataSpace
 import android.os.SystemClock
+import android.util.Size
 import androidx.annotation.OptIn
 import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import app.darkloom.core.PlainLight
 import app.darkloom.core.Scene
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 
 /**
  * Works out how much a Natural picture has to be brightened, from small frames that show what the preview
- * shows, brightening included. Use it on [executor]'s thread only.
+ * shows, brightening included. The frames are small and measured in the background, so the preview stays smooth.
+ * Use it on [executor]'s thread only, which is also where it calls back.
  */
 internal class LightMeter(
     private val executor: Executor,
@@ -28,16 +35,27 @@ internal class LightMeter(
     /** In stops. It is kept while the camera is closed, so the next picture starts about right. */
     var brightening = 0f
         private set
-    private var next = 0L
+    private val next = AtomicLong()
     private var isFirst = true
     private var first: CompletableDeferred<Unit>? = null
 
     fun useCase(): ImageAnalysis {
         isFirst = true
-        first = CompletableDeferred()
+        val session = CompletableDeferred<Unit>().also { first = it }
         waitFor(FIRST_MS)
-        return ImageAnalysis.Builder().build().apply {
-            setAnalyzer(executor) { frame -> frame.use { if (SystemClock.uptimeMillis() >= next && canChange()) measure(it) } }
+        val small = ResolutionSelector.Builder().setResolutionStrategy(
+            ResolutionStrategy(Size(320, 240), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER),
+        ).build()
+        return ImageAnalysis.Builder().setResolutionSelector(small).build().apply {
+            setAnalyzer(Dispatchers.Default.asExecutor()) { frame ->
+                frame.use {
+                    if (SystemClock.uptimeMillis() < next.get()) return@use
+                    waitFor(REPEAT_MS)
+                    val scene = Scene.of(it.greys())
+                    // A camera that has closed since then no longer matters.
+                    executor.execute { if (first === session && canChange()) follow(scene) }
+                }
+            }
         }
     }
 
@@ -54,9 +72,8 @@ internal class LightMeter(
     /** Call this when the exposure is about to change, which takes the camera a moment. */
     fun exposureChanges() = waitFor(EXPOSURE_MS)
 
-    private fun measure(frame: ImageProxy) {
-        waitFor(REPEAT_MS)
-        val wanted = PlainLight.next(Scene.of(frame.greys()), brightening, asked())
+    private fun follow(scene: Scene) {
+        val wanted = PlainLight.next(scene, brightening, asked())
         // Little by little after the first time, so the live picture never jumps.
         val share = if (isFirst) 1f else 0.4f
         isFirst = false
@@ -68,7 +85,7 @@ internal class LightMeter(
     }
 
     private fun waitFor(ms: Long) {
-        next = maxOf(next, SystemClock.uptimeMillis() + ms)
+        next.accumulateAndGet(SystemClock.uptimeMillis() + ms, ::maxOf)
     }
 
     private companion object {
