@@ -41,6 +41,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -84,7 +85,7 @@ class BurstSpeedTest {
     @Test fun aStreamOfFullSizePictures() {
         val largest = largestYuv()
         for (shutterNs in SHUTTERS) {
-            val seen = Collections.synchronizedList(mutableListOf<Seen>())
+            val seen = CopyOnWriteArrayList<Seen>()
             val stream = fullSizeStream(largest) { seen += it.seen() }
             val camera = bind("Stream", stream) ?: return
             expose(camera, shutterNs)
@@ -150,7 +151,7 @@ class BurstSpeedTest {
                 val camera = bind("Photos, $name", capture) ?: continue
                 expose(camera, shutterNs)
                 waitFor { exposures.values.any { isNear(it.shutterNs, shutterNs) } }
-                val seen = Collections.synchronizedList(mutableListOf<Seen>())
+                val seen = CopyOnWriteArrayList<Seen>()
                 val failures = Collections.synchronizedList(mutableListOf<String>())
                 onMain {
                     repeat(PICTURES) {
