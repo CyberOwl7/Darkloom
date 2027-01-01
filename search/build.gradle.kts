@@ -24,6 +24,7 @@ room3 {
 }
 
 dependencies {
+    implementation(project(":engine"))
     implementation(libs.mlkit.labels)
     implementation(libs.mlkit.text)
     implementation(libs.room3.runtime)
