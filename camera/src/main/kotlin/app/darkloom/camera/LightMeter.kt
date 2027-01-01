@@ -43,10 +43,11 @@ internal class LightMeter(
     private fun measure(frame: ImageProxy) {
         waitFor(REPEAT_MS)
         val wanted = PlainLight.next(Scene.of(frame.greys()), brightening, asked())
-        if (abs(wanted - brightening) < SMALLEST_STEP) return
         // Little by little after the first time, so the live picture never jumps.
-        brightening = if (isFirst) wanted else brightening + (wanted - brightening) * 0.4f
+        val share = if (isFirst) 1f else 0.4f
         isFirst = false
+        if (abs(wanted - brightening) < SMALLEST_STEP) return
+        brightening += (wanted - brightening) * share
         onChange()
     }
 
