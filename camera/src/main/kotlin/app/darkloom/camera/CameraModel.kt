@@ -223,6 +223,9 @@ class CameraModel(private val context: Context) {
                 val recorder = Recorder.Builder()
                     // With AMR sound, which some devices prefer, the sound falls behind after a pause.
                     .setAudioMimeType(MediaFormat.MIMETYPE_AUDIO_AAC)
+                    // The defaults are mono. CameraX falls back by itself on a phone that cannot record this.
+                    .setTargetAudioChannelCount(STEREO)
+                    .setTargetAudioEncodingBitRate(SOUND_BITS_PER_SECOND)
                     .setAspectRatio(AspectRatio.RATIO_16_9)
                     .setQualitySelector(
                         QualitySelector.from(quality, FallbackStrategy.lowerQualityOrHigherThan(quality)),
@@ -453,6 +456,8 @@ class CameraModel(private val context: Context) {
 
     private companion object {
         val FOLDER = "${Environment.DIRECTORY_DCIM}/Darkloom"
+        const val STEREO = 2
+        const val SOUND_BITS_PER_SECOND = 192_000
         val KEPT = setOf(
             VideoRecordEvent.Finalize.ERROR_NONE,
             VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE,
