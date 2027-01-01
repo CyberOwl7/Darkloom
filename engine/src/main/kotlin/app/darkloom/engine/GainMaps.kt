@@ -11,6 +11,7 @@ import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.os.Build
+import app.darkloom.core.Glow
 import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.pow
@@ -71,6 +72,32 @@ fun Bitmap.drawOnGainmap(draw: (canvas: Canvas, colour: Int) -> Unit) {
     canvas.scale(contents.width.toFloat() / width, contents.height.toFloat() / height)
     draw(canvas, old.neutral())
     gainmap = old.withContents(contents)
+}
+
+/** Makes this an Ultra HDR photo whose brighter parts get up to [stops] brighter on an HDR screen. See [Glow]. */
+fun Bitmap.addGlow(stops: Float) {
+    if (stops <= 0f) return
+    // Halving it step by step averages all pixels, so grain does not end up in the gain map.
+    var small = this
+    repeat(3) {
+        val half = Bitmap.createScaledBitmap(small, maxOf(small.width / 2, 1), maxOf(small.height / 2, 1), true)
+        if (small !== this && small !== half) small.recycle()
+        small = half
+    }
+    val pixels = IntArray(small.width * small.height)
+    small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
+    for (i in pixels.indices) {
+        val value = (Glow.share(pixels[i]) * 255).roundToInt()
+        pixels[i] = Color.rgb(value, value, value)
+    }
+    val contents = Bitmap.createBitmap(pixels, small.width, small.height, Bitmap.Config.ARGB_8888)
+    if (small !== this) small.recycle()
+    val most = 2f.pow(stops)
+    gainmap = Gainmap(contents).apply {
+        setRatioMin(1f, 1f, 1f)
+        setRatioMax(most, most, most)
+        displayRatioForFullHdr = most
+    }
 }
 
 /** The gain map value for "exactly as bright as the ordinary photo". */

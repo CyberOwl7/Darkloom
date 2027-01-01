@@ -162,7 +162,7 @@ object PlainLight {
 private fun stops(from: Float, to: Float) =
     log2(LookMath.toLinear(to) / LookMath.toLinear(from).coerceAtLeast(0.001f))
 
-private fun ramp(low: Float, high: Float, v: Float): Float {
+internal fun ramp(low: Float, high: Float, v: Float): Float {
     val t = ((v - low) / (high - low)).coerceIn(0f, 1f)
     return t * t * (3 - 2 * t)
 }
