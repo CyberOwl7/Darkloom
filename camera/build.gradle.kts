@@ -33,4 +33,5 @@ dependencies {
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.test.runner)
+    androidTestImplementation(libs.exifinterface)
 }

@@ -13,12 +13,15 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
 import android.util.Size
+import android.view.Display
 import android.view.Surface
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraState
+import androidx.camera.core.DisplayOrientedMeteringPointFactory
 import androidx.camera.core.DynamicRange
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
@@ -44,6 +47,10 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Observer
+import app.darkloom.core.AutoLook
+import app.darkloom.core.Look
+import app.darkloom.core.Scene
+import app.darkloom.engine.LookPreview
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
@@ -56,6 +63,15 @@ import java.util.Date
 import java.util.Locale
 
 enum class CameraMode { PHOTO, VIDEO }
+
+/** How photos are processed. */
+enum class PhotoStyle {
+    /** As close to the scene as the phone allows: no added contrast, colour or sharpening. */
+    NATURAL,
+
+    /** The phone's best processing, then [AutoLook] fits brightness and colour to the scene. */
+    ENHANCED,
+}
 
 enum class RecordingState { IDLE, RECORDING, PAUSED }
 
@@ -70,15 +86,26 @@ data class CameraFeatures(
     val hasRaw: Boolean = false,
 )
 
+/** The live picture with a look on it. The size is for the phone's natural position. */
+internal class LiveView(val look: LookPreview, val width: Int, val height: Int)
+
 /** Runs CameraX and holds the camera screen's state. Use it on the main thread. */
-class CameraModel(private val context: Context) {
+class CameraModel internal constructor(
+    private val context: Context,
+    private val chooseLook: (scene: Scene, keepExposure: Boolean, keepWhite: Boolean, iso: Int?) -> Look,
+) {
+    constructor(context: Context) : this(context, AutoLook::of)
+
     private val resolver = context.contentResolver
+    private val settings = context.getSharedPreferences("camera", Context.MODE_PRIVATE)
     private val mainExecutor = ContextCompat.getMainExecutor(context)
     private val rawFiles = RawFiles(resolver)
-    /** Never cancelled, so leaving the app does not lose a RAW photo that is being saved. */
+    /** Never cancelled, so leaving the app does not lose a photo that is being saved. */
     private val saving = MainScope()
 
     var mode by mutableStateOf(CameraMode.PHOTO)
+        private set
+    var style by mutableStateOf(savedStyle())
         private set
     var facing by mutableStateOf(CameraSelector.LENS_FACING_BACK)
         private set
@@ -97,6 +124,9 @@ class CameraModel(private val context: Context) {
         private set
 
     var surface by mutableStateOf<SurfaceRequest?>(null)
+        private set
+    /** Set when [surface] is already taken and the screen has to show this instead. */
+    internal var live by mutableStateOf<LiveView?>(null)
         private set
     var features by mutableStateOf(CameraFeatures())
         private set
@@ -130,13 +160,26 @@ class CameraModel(private val context: Context) {
     private var recording: Recording? = null
     private var lifecycle: CameraLifecycle? = null
     /** Whether the open camera is set up for RAW, which it may lack even if [raw] is on. */
-    private var savesRaw = false
+    private var savesRaw by mutableStateOf(false)
+    private var look: LookPreview? = null
     private var failedToStart = false
+    /** Whether the camera is open and, for a Natural photo, knows how bright to make it. */
+    private var isReady = false
     private var deviceRotation = Surface.ROTATION_0
     private var exposureWatcher = ExposureWatcher()
+    private var plain: PlainProcessing? = null
+    private val lightMeter = LightMeter(
+        mainExecutor,
+        asked = { exposureStep * features.stopsPerStep },
+        // Brightness set by hand must not move, and neither may a photo being taken.
+        canChange = { manual.exposure == null && !takingPhoto },
+        onChange = { sendSettings() },
+    )
+    private val developer = PhotoDeveloper(context, FOLDER)
 
-    /** Keeps the camera open until cancelled. Start it again when mode, lens, quality or raw changes. */
+    /** Keeps the camera open until cancelled. Start it again when mode, style, lens, quality or raw changes. */
     suspend fun run(owner: LifecycleOwner) {
+        saving.launch { developer.saveLeftovers()?.let { lastSaved = it } }
         failedToStart = false
         try {
             keepOpen(owner)
@@ -168,6 +211,8 @@ class CameraModel(private val context: Context) {
             open(provider, lifecycle)
             camera?.cameraInfo?.zoomState?.observe(lifecycle, zoomObserver)
             camera?.cameraInfo?.cameraState?.observe(lifecycle, stateObserver)
+            lightMeter.awaitFirst()
+            isReady = true
             if (shutterWaiting) {
                 shutterWaiting = false
                 if (mode == CameraMode.PHOTO) takePhoto() else startRecording()
@@ -188,6 +233,8 @@ class CameraModel(private val context: Context) {
             problem = null
             recording?.stop()
             provider.unbindAll()
+            look?.close()
+            look = null
             lifecycle.close()
             this.lifecycle = null
             camera = null
@@ -195,7 +242,10 @@ class CameraModel(private val context: Context) {
             imageCapture = null
             videoCapture = null
             savesRaw = false
+            isReady = false
+            lightMeter.stop()
             surface = null
+            live = null
             zoom = null
         }
     }
@@ -223,6 +273,9 @@ class CameraModel(private val context: Context) {
         savesRaw = raw && hasRaw && mode == CameraMode.PHOTO
 
         exposureWatcher = ExposureWatcher()
+        plain = if (mode == CameraMode.PHOTO && usedStyle == PhotoStyle.NATURAL) plainProcessing(info) else null
+        val look = if (mode == CameraMode.PHOTO && usedStyle == PhotoStyle.ENHANCED) liveLook() else null
+        this.look = look
         val shape = ResolutionSelector.Builder().setAspectRatioStrategy(
             if (mode == CameraMode.PHOTO) {
                 AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
@@ -233,7 +286,17 @@ class CameraModel(private val context: Context) {
         val preview = Preview.Builder()
             .setResolutionSelector(shape)
             .build()
-            .apply { setSurfaceProvider { surface = it } }
+            .apply {
+                setSurfaceProvider { request ->
+                    live = look?.let {
+                        it.onSurfaceRequested(request)
+                        val size = request.resolution
+                        val onItsSide = info.sensorRotationDegrees % 180 != 0
+                        if (onItsSide) LiveView(it, size.height, size.width) else LiveView(it, size.width, size.height)
+                    }
+                    surface = request
+                }
+            }
 
         val capture: UseCase = when (mode) {
             CameraMode.PHOTO -> {
@@ -246,7 +309,8 @@ class CameraModel(private val context: Context) {
                         if (savesRaw) {
                             setOutputFormat(ImageCapture.OUTPUT_FORMAT_RAW_JPEG)
                             rawFiles.listen(this)
-                        } else if (ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR in formats) {
+                        } else if (plain?.curve == null && ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR in formats) {
+                            // The standard curve describes an ordinary photo. What it does to an HDR one is up to the phone.
                             setOutputFormat(ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR)
                         }
                     }
@@ -272,7 +336,8 @@ class CameraModel(private val context: Context) {
         }
 
         this.preview = preview
-        val camera = provider.bindToLifecycle(owner, selector, preview, capture)
+        val camera = bindWithLightMeter(provider, owner, selector, preview, capture)
+            ?: provider.bindToLifecycle(owner, selector, preview, capture)
         this.camera = camera
         val exposure = camera.cameraInfo.exposureState
         features = CameraFeatures(
@@ -294,11 +359,55 @@ class CameraModel(private val context: Context) {
         torch = false
     }
 
+    /** Returns null if the picture needs no brightening, or the camera cannot measure it beside everything else. */
+    private fun bindWithLightMeter(
+        provider: ProcessCameraProvider, owner: LifecycleOwner, selector: CameraSelector, preview: Preview, capture: UseCase,
+    ): Camera? {
+        if (plain?.curve != PlainProcessing.Curve.POINTS) return null
+        return try {
+            provider.bindToLifecycle(owner, selector, preview, capture, lightMeter.useCase())
+        } catch (_: IllegalArgumentException) {
+            lightMeter.stop()
+            provider.unbindAll()
+            null
+        }
+    }
+
+    /** Follows the scene a little at a time, as eyes do, so the picture never jumps. */
+    private fun liveLook(): LookPreview {
+        // Both functions run on the preview's own thread.
+        var look: Look? = null
+        return LookPreview(
+            look = { look ?: Look.NEUTRAL },
+            onSample = { pixels ->
+                val wanted = lookFor(Scene.of(pixels))
+                look = look?.let { AutoLook.blend(it, wanted, 0.2f) } ?: wanted
+            },
+        )
+    }
+
+    /** Brightness and white balance set by hand are left as the user set them. */
+    private fun lookFor(scene: Scene) =
+        chooseLook(scene, manual.exposure != null || exposureStep != 0, manual.whiteBalance != null, exposureWatcher.latest?.iso)
+
+    /** RAW is for editing later, so the JPEG beside it is as plain as the phone can make it. */
+    val usedStyle get() = if (savesRaw) PhotoStyle.NATURAL else style
+    val canPickStyle get() = !savesRaw
+
     private val isBusy get() = recordingState != RecordingState.IDLE || takingPhoto
 
     fun switchMode(value: CameraMode) {
         if (!isBusy) mode = value
     }
+
+    fun pickStyle(value: PhotoStyle) {
+        if (isBusy) return
+        style = value
+        settings.edit().putString(STYLE, value.name).apply()
+    }
+
+    private fun savedStyle() =
+        PhotoStyle.entries.find { it.name == settings.getString(STYLE, null) } ?: PhotoStyle.NATURAL
 
     fun switchLens() {
         if (isBusy) return
@@ -340,17 +449,31 @@ class CameraModel(private val context: Context) {
         camera?.cameraControl?.setZoomRatio(ratio)
     }
 
+    /** The place is in pixels of the picture on [display], which is [width] by [height]. */
+    internal fun focusAt(x: Float, y: Float, width: Float, height: Float, display: Display) {
+        val camera = camera ?: return
+        val point = DisplayOrientedMeteringPointFactory(display, camera.cameraInfo, width, height).createPoint(x, y)
+        // CameraX goes back to automatic focus after five seconds.
+        camera.cameraControl.startFocusAndMetering(FocusMeteringAction.Builder(point).build())
+    }
+
     fun setExposure(step: Int) {
         exposureStep = step
+        lightMeter.exposureChanges()
         camera?.cameraControl?.setExposureCompensationIndex(step)
     }
 
     fun change(settings: ManualSettings) {
         // An earlier tap to focus would otherwise keep hold of the lens.
         if (settings.focus != null && manual.focus == null) camera?.cameraControl?.cancelFocusAndMetering()
+        if (settings.exposure == null && manual.exposure != null) lightMeter.exposureChanges()
         manual = settings
         updateFlash()
-        camera?.cameraControl?.applyManual(settings, exposureWatcher)
+        sendSettings()
+    }
+
+    private fun sendSettings() {
+        camera?.cameraControl?.applySettings(manual, plain, lightMeter.brightening, exposureWatcher)
     }
 
     /** Freezes what automatic exposure is doing now, ready to adjust by hand. */
@@ -380,19 +503,37 @@ class CameraModel(private val context: Context) {
     }
 
     fun takePhoto() {
-        val capture = imageCapture ?: return pressBeforeOpen()
+        val capture = imageCapture
+        if (capture == null || !isReady) return pressBeforeOpen()
         if (isBusy) return
         if (savesRaw) {
             takeRawPhoto(capture)
             return
         }
         takingPhoto = true
+        val name = newName()
+        val enhanced = if (usedStyle == PhotoStyle.ENHANCED) developer.newFile(name) else null
+        val keepExposure = manual.exposure != null || exposureStep != 0
+        val keepWhite = manual.whiteBalance != null
+        val iso = exposureWatcher.latest?.iso
         val images = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-        val target = ImageCapture.OutputFileOptions.Builder(resolver, images, newFile(newName(), "jpg", "image/jpeg")).build()
+        val target = if (enhanced != null) {
+            ImageCapture.OutputFileOptions.Builder(enhanced).build()
+        } else {
+            ImageCapture.OutputFileOptions.Builder(resolver, images, newFile(name, "jpg", "image/jpeg")).build()
+        }
         capture.takePicture(target, mainExecutor, object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(results: ImageCapture.OutputFileResults) {
                 takingPhoto = false
-                lastSaved = results.savedUri
+                if (enhanced == null) {
+                    lastSaved = results.savedUri
+                    return
+                }
+                // The next photo can be taken meanwhile.
+                saving.launch {
+                    val developed = developer.develop(enhanced) { chooseLook(it, keepExposure, keepWhite, iso) }
+                    if (developed != null) lastSaved = developed else message = "The photo was not saved"
+                }
             }
 
             override fun onError(exception: ImageCaptureException) {
@@ -527,6 +668,7 @@ class CameraModel(private val context: Context) {
     }
 
     private companion object {
+        const val STYLE = "style"
         val FOLDER = "${Environment.DIRECTORY_DCIM}/Darkloom"
         const val STEREO = 2
         const val SOUND_BITS_PER_SECOND = 192_000

@@ -12,7 +12,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
 import android.util.AtomicFile
-import androidx.exifinterface.media.ExifInterface
+import app.darkloom.engine.PhotoDetails
 import app.darkloom.engine.PhotoRenderer
 import app.darkloom.engine.RawPictures
 import app.darkloom.engine.drawOnGainmap
@@ -147,7 +147,11 @@ internal class PhotoFiles(private val context: Context) {
                 check(photo.compress(format, JPEG_QUALITY, it)) { "The photo could not be encoded" }
             }
             photo.recycle()
-            copyDetails(source, file)
+            // Without a time zone, Android would list a copy saved days later under today.
+            PhotoDetails.copy(
+                from = { resolver.openInputStream(source) }, to = file,
+                missingTimeZone = { localTime -> timeZone(localTime, takenMs(source)) },
+            )
             val target = copy?.takeIf { replace(it, file) } ?: insert(file, if (isPng) "image/png" else "image/jpeg")
             val recipe = Recipe(file.length(), source.toString(), bytes(source) ?: -1, edit)
             recipeFile(target)?.writeText(json.encodeToString(recipe))
@@ -185,24 +189,6 @@ internal class PhotoFiles(private val context: Context) {
         return target
     }
 
-    /** Keeps when and how the photo was taken. A photo without such details is saved without them. */
-    private fun copyDetails(source: Uri, file: File) {
-        try {
-            val from = resolver.openInputStream(source)?.use(::ExifInterface) ?: return
-            val to = ExifInterface(file)
-            for (tag in DETAILS) from.getAttribute(tag)?.let { to.setAttribute(tag, it) }
-            // Without a time zone, Android would list a copy saved days later under today.
-            if (from.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL) == null) {
-                timeZone(from.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL), takenMs(source))
-                    ?.let { to.setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL, it) }
-            }
-            to.setAttribute(ExifInterface.TAG_SOFTWARE, "Darkloom")
-            to.saveAttributes()
-        } catch (_: IOException) {
-            // The picture itself is already in the file.
-        }
-    }
-
     /** When Android's photo library says the photo was taken, if it knows. */
     private fun takenMs(photo: Uri): Long? =
         resolver.query(photo, arrayOf(MediaColumns.DATE_TAKEN), null, null, null)?.use { row ->
@@ -230,31 +216,5 @@ internal class PhotoFiles(private val context: Context) {
 
     private companion object {
         const val JPEG_QUALITY = 95
-
-        // Android hides a photo's place from apps without a separate permission, so it is not listed.
-        val DETAILS = listOf(
-            ExifInterface.TAG_DATETIME,
-            ExifInterface.TAG_DATETIME_ORIGINAL,
-            ExifInterface.TAG_DATETIME_DIGITIZED,
-            ExifInterface.TAG_OFFSET_TIME,
-            ExifInterface.TAG_OFFSET_TIME_ORIGINAL,
-            ExifInterface.TAG_OFFSET_TIME_DIGITIZED,
-            ExifInterface.TAG_SUBSEC_TIME_ORIGINAL,
-            ExifInterface.TAG_MAKE,
-            ExifInterface.TAG_MODEL,
-            ExifInterface.TAG_LENS_MAKE,
-            ExifInterface.TAG_LENS_MODEL,
-            ExifInterface.TAG_F_NUMBER,
-            ExifInterface.TAG_EXPOSURE_TIME,
-            ExifInterface.TAG_EXPOSURE_BIAS_VALUE,
-            ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY,
-            ExifInterface.TAG_FOCAL_LENGTH,
-            ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM,
-            ExifInterface.TAG_FLASH,
-            ExifInterface.TAG_WHITE_BALANCE,
-            ExifInterface.TAG_ARTIST,
-            ExifInterface.TAG_COPYRIGHT,
-            ExifInterface.TAG_IMAGE_DESCRIPTION,
-        )
     }
 }
