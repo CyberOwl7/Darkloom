@@ -155,6 +155,25 @@ class LensMatchTest {
         assertEquals(-0.035f, seen.x, 0.006f)
     }
 
+    /** On a real phone two lenses never draw fine detail alike: even lined up, half of all places differ by 0.9 stops. */
+    @Test fun aLensThatDrawsDetailDifferentlyIsStillMatched() {
+        fun rough(stops: FloatArray, move: Float) = picture(stops, moveY = move).also {
+            for (place in it.indices) {
+                val light = LookMath.toLinear(((it[place] shr 8) and 0xFF) / 255f) * 2f.pow(random.nextFloat() * 1.2f - 0.6f)
+                it[place] = (0xFF shl 24) or ((LookMath.toEncoded(light.coerceAtMost(1f)) * 255).roundToInt() * 0x10101)
+            }
+        }
+        for (isReported in listOf(true, false)) {
+            val match = LensMatch().apply { isNearChange = true }
+            val old = rough(none, 0f)
+            for (i in 0..30) match.see(old, i)
+            if (isReported) match.lensChanged(at(31))
+            val seen = match.see(rough(floatArrayOf(-0.4f, -0.4f, -0.4f), -0.024f), 31)
+            assertStops(floatArrayOf(0.4f, 0.4f, 0.4f), seen, 0.06f)
+            assertEquals(-0.024f, seen.y, 0.008f)
+        }
+    }
+
     @Test fun picturesThatCannotBeComparedAreLeftAlone() {
         val match = LensMatch()
         match.see(same, 0)

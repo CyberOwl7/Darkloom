@@ -8,19 +8,21 @@ import kotlin.math.log2
  * comparing the whole pictures would mistake a bright wall coming into view for a brighter lens.
  */
 class LensStep private constructor(
-    /** How much brighter red, green and blue became, in stops. */
+    /** How much brighter red, green and blue became, in stops. 0 if the parts of the picture disagree about it. */
     val stops: FloatArray,
     /** Where the view moved, as a share of the width and height. 0 where the picture has too little detail to tell. */
     val x: Float,
     val y: Float,
-    /** How far apart the middle half of all places is, in stops. Small if everything changed alike. */
+    /** How far apart the middle half of all places is, in stops. Another lens also draws fine detail differently. */
     private val spread: Float,
+    /** How much of the change is left in the parts of the picture when [stops] are taken away. 0 is none, 1 is all. */
+    private val left: Float,
 ) {
     /** A cut in light over the whole picture. Something moving through it changes only a part. */
-    val isSudden: Boolean get() = isSudden(stops) && spread < 0.1f + stops.maxOf { abs(it) } / 2
+    val isSudden: Boolean get() = isSudden(stops)
 
     override fun toString() =
-        "stops ${stops.joinToString { "%.3f".format(it) }}, moved %.4f %.4f, spread %.3f".format(x, y, spread)
+        "stops ${stops.joinToString { "%.3f".format(it) }}, moved %.4f %.4f, spread %.3f, left %.2f".format(x, y, spread, left)
 
     companion object {
         /** A quick look at two rough pictures, which may be wrong. [between] is certain but slower. */
@@ -40,18 +42,30 @@ class LensStep private constructor(
             val width = LensMatch.WIDTH
             val height = LensMatch.HEIGHT
             var spread = 0f
+            var changed = 0f
+            var left = 0f
             val stops = FloatArray(3) { colour ->
                 val changes = Changes(before.size / 2)
+                val parts = Array(PARTS * PARTS) { Changes(before.size / 2 / (PARTS * PARTS)) }
                 for (y in 0 until height) for (x in y % 2 until width step 2) {
                     val from = view.place(x, y, width, height)
-                    if (from >= 0) changes.add(before[y * width + x], now[from], 16 - 8 * colour)
+                    if (from < 0) continue
+                    changes.add(before[y * width + x], now[from], 16 - 8 * colour)
+                    parts[y * PARTS / height * PARTS + x * PARTS / width].add(before[y * width + x], now[from], 16 - 8 * colour)
                 }
                 val middle = changes.middle() ?: return null
                 spread = maxOf(spread, changes.spread())
+                for (part in parts.mapNotNull { it.middle() }) {
+                    changed += abs(part)
+                    left += abs(part - middle)
+                }
                 middle
             }
             if (spread > MOST_SPREAD) return null
-            return LensStep(stops, view.dx / width, view.dy / height, spread)
+            // A brighter lens is brighter everywhere. If the parts disagree, a correction could make things worse.
+            val share = if (changed > 0f) left / changed else 1f
+            val agreed = if (share < MOST_LEFT) stops else FloatArray(3)
+            return LensStep(agreed, view.dx / width, view.dy / height, spread, share)
         }
 
         private fun isSudden(stops: FloatArray): Boolean {
@@ -73,7 +87,7 @@ class LensStep private constructor(
             }.map { it to difference(oldQuarter, newQuarter, it, every = 1) }
             val (rough, least) = tried.minBy { it.second }
             // A plain wall, or a scene with much movement, fits everywhere about as well.
-            if (least > 0.7f * tried.map { it.second }.average()) return View(1f, 0f, 0f)
+            if (least > MOST_LIKE_ELSEWHERE * tried.map { it.second }.average()) return View(1f, 0f, 0f)
 
             val half = rough.twice().around(0.015f).minBy { difference(oldHalf, newHalf, it, every = 1) }
             val near = half.twice().around(0.0075f).associateWith { difference(old, new, it, every = 2) }
@@ -116,7 +130,12 @@ class LensStep private constructor(
         private val SCALES = floatArrayOf(1f, 0.97f, 1.03f, 0.94f, 1.06f)
         /** How far the view is searched, in 1/32 of the width. */
         private const val REACH = 3
-        private const val MOST_SPREAD = 0.5f
+        // From recordings with a real phone: lined up well, two lenses gave a spread of 0.9 and a fit of 0.7.
+        private const val MOST_SPREAD = 1.2f
+        private const val MOST_LIKE_ELSEWHERE = 0.8f
+        /** The picture is divided into this many parts each way, to see whether all changed alike. */
+        private const val PARTS = 4
+        private const val MOST_LEFT = 0.6f
     }
 
     /** A place in the old picture is found in the new one by scaling around the middle and then moving. In pixels. */

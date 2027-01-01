@@ -22,6 +22,7 @@ internal fun readVideo(context: Context, video: Uri, width: Int, height: Int, on
         codec.start()
         val info = MediaCodec.BufferInfo()
         var isRead = false
+        var isFullRange = false
         while (true) {
             val input = if (isRead) -1 else codec.dequeueInputBuffer(0)
             if (input >= 0) {
@@ -33,8 +34,11 @@ internal fun readVideo(context: Context, video: Uri, width: Int, height: Int, on
                 file.advance()
             }
             val output = codec.dequeueOutputBuffer(info, 5_000)
+            if (output == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                isFullRange = codec.outputFormat.getInteger(MediaFormat.KEY_COLOR_RANGE, 0) == MediaFormat.COLOR_RANGE_FULL
+            }
             if (output < 0) continue
-            if (info.size > 0) codec.getOutputImage(output)?.use { onPicture(it.small(width, height), info.presentationTimeUs) }
+            if (info.size > 0) codec.getOutputImage(output)?.use { onPicture(it.small(width, height, isFullRange), info.presentationTimeUs) }
             codec.releaseOutputBuffer(output, false)
             if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
         }
@@ -45,7 +49,7 @@ internal fun readVideo(context: Context, video: Uri, width: Int, height: Int, on
 }
 
 /** Each pixel is the average of a grid of places, so that fine detail does not flicker. */
-private fun Image.small(width: Int, height: Int): IntArray {
+private fun Image.small(width: Int, height: Int, isFullRange: Boolean): IntArray {
     val area = cropRect
     fun average(plane: Image.Plane, column: Int, row: Int, shrink: Int, grid: Int): Float {
         var sum = 0
@@ -57,9 +61,11 @@ private fun Image.small(width: Int, height: Int): IntArray {
         return sum / (grid * grid).toFloat()
     }
     return IntArray(width * height) {
-        val luma = (average(planes[0], it % width, it / width, 1, 4) - 16) * 255 / 219
-        val blue = (average(planes[1], it % width, it / width, 2, 2) - 128) * 255 / 224
-        val red = (average(planes[2], it % width, it / width, 2, 2) - 128) * 255 / 224
+        val stretch = if (isFullRange) 1f else 255f / 224
+        val brightness = average(planes[0], it % width, it / width, 1, 4)
+        val luma = if (isFullRange) brightness else (brightness - 16) * 255 / 219
+        val blue = (average(planes[1], it % width, it / width, 2, 2) - 128) * stretch
+        val red = (average(planes[2], it % width, it / width, 2, 2) - 128) * stretch
         fun level(value: Float) = value.toInt().coerceIn(0, 255)
         Color.rgb(level(luma + 1.5748f * red), level(luma - 0.1873f * blue - 0.4681f * red), level(luma + 1.8556f * blue))
     }
