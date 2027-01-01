@@ -41,6 +41,7 @@ class LivePreviewTest {
     private val context = instrumentation.targetContext
     private lateinit var activity: ComponentActivity
     private lateinit var model: CameraModel
+    private var hasUltraHdr = false
     @Volatile private var look = Look(exposure = -2f)
 
     @Before fun openCamera() {
@@ -48,10 +49,8 @@ class LivePreviewTest {
         val provider = runBlocking { ProcessCameraProvider.awaitInstance(context) }
         assumeTrue("No back camera", provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA))
         val back = provider.getCameraInfo(CameraSelector.DEFAULT_BACK_CAMERA)
-        assumeTrue(
-            "The back camera has no Ultra HDR",
-            ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR in ImageCapture.getImageCaptureCapabilities(back).supportedOutputFormats,
-        )
+        hasUltraHdr = ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR in
+            ImageCapture.getImageCaptureCapabilities(back).supportedOutputFormats
         val intent = Intent(context, ComponentActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         activity = instrumentation.startActivitySync(intent) as ComponentActivity
         onMain {
@@ -67,6 +66,7 @@ class LivePreviewTest {
     }
 
     @Test fun theLookIsOnTheScreenWhilePhotosStayUltraHdr() {
+        assumeTrue("The back camera has no Ultra HDR", hasUltraHdr)
         waitFor("Natural is not bright") { brightestOnScreen() > 240 }
         onMain { model.pickStyle(PhotoStyle.ENHANCED) }
         // Not black either, which would mean there is no picture at all.
