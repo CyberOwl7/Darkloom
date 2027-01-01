@@ -58,7 +58,8 @@ jobs:
           script: ./gradlew :camera:connectedDebugAndroidTest :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :search:connectedDebugAndroidTest
       - name: Show which tests ran and what the recording test measured
         if: always()
-        run: grep -rhoE '<testcase name="[^"]*"|<skipped|<failure|BackgroundRecordingTest: .*' --include='*.xml' --include='logcat*.txt' */build/outputs/androidTest-results || true
+        run: |
+          grep -rhoE '<testcase name="[^"]*"|<skipped|<failure|BackgroundRecordingTest: .*' --include='*.xml' --include='logcat*.txt' */build/outputs/androidTest-results || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
