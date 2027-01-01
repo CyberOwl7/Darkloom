@@ -191,8 +191,8 @@ def main():
     shot("15-viewer-video", back, lambda: tap("Video, .*"), lambda: time.sleep(2))
     shot("16-menu", lambda: start("gallery"), lambda: tap("More"))
     shot("17-editor-filters", lambda: start("editor"))
-    for i, tool in enumerate(("Light", "Colour", "Curves", "Crop", "Markup"), 18):
-        shot(f"{i}-editor-{tool.lower()}", lambda: tap(tool))
+    for i, name in enumerate(("Light", "Colour", "Curves", "Crop", "Markup"), 18):
+        shot(f"{i}-editor-{name.lower()}", lambda: tap(name))
     shot("22b-saved-copy", lambda: start("editor"), lambda: tap("Vivid"), lambda: tap("Save"), lambda: time.sleep(5))
     shot("13b-search-results", lambda: start("gallery"), lambda: tap("Search"),
          lambda: adb("shell", "input", "text", "december"), lambda: time.sleep(2))
