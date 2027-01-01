@@ -18,7 +18,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.border
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -273,7 +272,6 @@ private fun Chips(content: @Composable () -> Unit) {
 private fun PercentSlider(label: String, value: Float, onDone: () -> Unit, onChange: (Float) -> Unit) =
     LabelledSlider(label, value, 0f..1f, onDone, onChange)
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LabelledSlider(
     label: String,
@@ -282,13 +280,14 @@ private fun LabelledSlider(
     onDone: () -> Unit,
     onChange: (Float) -> Unit,
 ) {
+    val plain = MaterialTheme.colorScheme.secondaryContainer
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.width(80.dp), style = MaterialTheme.typography.labelLarge)
         Slider(
             value, onChange, Modifier.weight(1f).semantics { contentDescription = label },
             valueRange = range, onValueChangeFinished = onDone,
-            // A slider with its zero in the middle is filled from there.
-            track = { if (range.start < 0) SliderDefaults.CenteredTrack(it) else SliderDefaults.Track(it) },
+            // Filling a slider from the left would make a zero in the middle look like half.
+            colors = if (range.start < 0) SliderDefaults.colors(activeTrackColor = plain, inactiveTrackColor = plain) else SliderDefaults.colors(),
         )
         Text("${(value * 100).roundToInt()}", Modifier.width(48.dp).padding(start = 8.dp), style = MaterialTheme.typography.labelMedium)
     }
