@@ -152,8 +152,12 @@ internal class ObjectRemover(private val eraser: Eraser) {
     }
 }
 
-/** A copy that can be drawn on. Android leaves the gain map out of a copy, and HDR photos look dull without it. */
-internal fun Bitmap.drawableCopy(): Bitmap = copy(checkNotNull(config), true).also { it.gainmap = gainmap }
+/**
+ * A copy that can be drawn on. Android turns the gain map into colours along with the photo, and the grey one that
+ * phones save then counts as black, which makes the photo look dull. So the copy gets the original gain map.
+ */
+internal fun Bitmap.drawableCopy(config: Bitmap.Config = checkNotNull(this.config)): Bitmap =
+    copy(config, true).also { it.gainmap = gainmap }
 
 /** Halves each side until it is close, because one large step would skip pixels. */
 private fun Bitmap.shrink(newWidth: Int, newHeight: Int): Bitmap {

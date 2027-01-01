@@ -157,7 +157,7 @@ internal class EditorModel(context: Context, private val photo: Uri, eraser: Era
 
     private fun screenSized(source: Uri): Bitmap {
         val bitmap = files.decode(source, SCREEN_PIXELS)
-        return if (bitmap.config == Bitmap.Config.ARGB_8888) bitmap else bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        return if (bitmap.config == Bitmap.Config.ARGB_8888) bitmap else bitmap.drawableCopy(Bitmap.Config.ARGB_8888)
     }
 
     /** A small square from the middle, for the filter buttons. */
