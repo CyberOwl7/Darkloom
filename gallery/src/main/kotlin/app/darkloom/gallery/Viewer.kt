@@ -98,7 +98,7 @@ internal fun Viewer(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(BAR).navigationBarsPadding().padding(4.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
-                ItemActions(model, place, listOfNotNull(current), library, onDone = {}, onEdit = onEdit)
+                ItemActions(model, place, listOfNotNull(current), library, onEdit, onDone = {})
             }
         }
     }

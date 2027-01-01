@@ -27,6 +27,7 @@ import app.darkloom.camera.CameraScreen
 import app.darkloom.gallery.GalleryScreen
 import app.darkloom.gallery.PhotoSearch
 import app.darkloom.gallery.uri
+import app.darkloom.photoeditor.PhotoEditorScreen
 import app.darkloom.search.PhotoIndex
 import app.darkloom.updater.UpdateDialog
 import app.darkloom.updater.UpdateModel
@@ -46,7 +47,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { CAMERA, GALLERY, VIDEO_EDITOR, ENGINE_TEST }
+private enum class Screen { CAMERA, GALLERY, PHOTO_EDITOR, VIDEO_EDITOR, ENGINE_TEST }
 
 /** Joins the parts of the app, which do not know about each other. */
 @Composable
@@ -65,7 +66,7 @@ private fun Darkloom() {
                 onOpenCamera = { screen = Screen.CAMERA },
                 onEdit = {
                     editing = it.uri
-                    screen = Screen.VIDEO_EDITOR
+                    screen = if (it.isVideo) Screen.VIDEO_EDITOR else Screen.PHOTO_EDITOR
                 },
                 extraMenu = buildMap {
                     if (BuildConfig.UPDATE_URL.isNotEmpty()) {
@@ -80,8 +81,7 @@ private fun Darkloom() {
                 UpdateDialog(updates)
             }
         }
-        Screen.VIDEO_EDITOR -> editing?.let { VideoEditorScreen(it, onClose = { screen = Screen.GALLERY }) }
-        Screen.ENGINE_TEST -> {
+ba        Screen.ENGINE_TEST -> {
             BackHandler { screen = Screen.GALLERY }
             EngineLab()
         }

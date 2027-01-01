@@ -2,7 +2,8 @@ package app.darkloom.core
 
 import java.io.File
 
-/** Writes reference colours for `tools/check_shader.py`: the uniforms, then "input expected". */
+/** Writes reference colours for `tools/check_shader.py`: one line for each stage, an
+ * empty line, then "input expected". */
 fun main(args: Array<String>) {
     val u = Look.TEST.uniforms()
     val colours = TestChart.patches +
@@ -10,7 +11,13 @@ fun main(args: Array<String>) {
     val hex = { c: Int -> "%06x".format(c and 0xFFFFFF) }
     File(args[0]).writeText(
         buildString {
-            appendLine("${u.gainR} ${u.gainG} ${u.gainB} ${u.contrast} ${u.saturation} ${u.strength}")
+            for (s in u.stages) {
+                val values = listOf(
+                    s.gainR, s.gainG, s.gainB, s.contrast, s.saturation, s.strength, s.highlights, s.shadows, s.vibrance,
+                )
+                appendLine((values + s.curve.toList()).joinToString(" "))
+            }
+            appendLine()
             for (c in colours) appendLine("${hex(c)} ${hex(LookMath.apply(c, u))}")
         },
     )

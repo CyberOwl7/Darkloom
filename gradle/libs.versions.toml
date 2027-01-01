@@ -11,6 +11,7 @@ room3 = "3.0.3"
 sqlite = "2.7.1"
 coil = "3.7.0"
 serialization = "1.13.0"
+exifinterface = "1.4.2"
 mlkitLabels = "17.0.9"
 mlkitText = "16.0.1"
 junit = "4.13.2"
@@ -39,6 +40,7 @@ room3-compiler = { module = "androidx.room3:room3-compiler", version.ref = "room
 sqlite-framework = { module = "androidx.sqlite:sqlite-framework", version.ref = "sqlite" }
 coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
 serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
+exifinterface = { module = "androidx.exifinterface:exifinterface", version.ref = "exifinterface" }
 mlkit-labels = { module = "com.google.mlkit:image-labeling", version.ref = "mlkitLabels" }
 mlkit-text = { module = "com.google.mlkit:text-recognition", version.ref = "mlkitText" }
 junit = { module = "junit:junit", version.ref = "junit" }

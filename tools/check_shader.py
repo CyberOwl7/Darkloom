@@ -19,9 +19,9 @@ SHADERS = pathlib.Path(__file__).parent.parent / "core/src/main/resources/shader
 
 
 def main(path: str) -> int:
-    lines = pathlib.Path(path).read_text().split("\n")
-    values = [float(v) for v in lines[0].split()]
-    rows = [line.split() for line in lines[1:] if line]
+    header, _, body = pathlib.Path(path).read_text().partition("\n\n")
+    stages = [[float(v) for v in line.split()] for line in header.splitlines()]
+    rows = [line.split() for line in body.splitlines()]
     source = np.array([[int(h[i:i + 2], 16) for i in (0, 2, 4)] for h, _ in rows], np.uint8)
     expected = np.array([[int(h[i:i + 2], 16) for i in (0, 2, 4)] for _, h in rows], int)
 
@@ -38,8 +38,17 @@ def main(path: str) -> int:
     target.use()
     texture.use(0)
     program["uTexMatrix"].write(np.eye(4, dtype="f4").tobytes())
-    program["uGain"].value = tuple(values[0:3])
-    program["uContrast"].value, program["uSaturation"].value, program["uStrength"].value = values[3:6]
+    program["uStages"].value = len(stages)
+    stages += [[0.0] * len(stages[0])] * (2 - len(stages))
+    write = lambda name, start, end: program[name].write(np.array([s[start:end] for s in stages], "f4").tobytes())
+    write("uGain", 0, 3)
+    for i, name in enumerate(["uContrast", "uSaturation", "uStrength", "uHighlights", "uShadows", "uVibrance"]):
+        write(name, 3 + i, 4 + i)
+    curves = np.array([s[9:] for s in stages], "f4")
+    curve_texture = gl.texture((curves.shape[1] // 3, len(stages)), 3, curves.tobytes(), dtype="f4")
+    curve_texture.filter = (moderngl.NEAREST, moderngl.NEAREST)
+    curve_texture.use(1)
+    program["uCurve"].value = 1
     quad = gl.buffer(np.array([-1, -1, 1, -1, -1, 1, 1, 1], "f4").tobytes())
     gl.vertex_array(program, [(quad, "2f", "aPosition")]).render(moderngl.TRIANGLE_STRIP)
     actual = np.frombuffer(target.read(components=4), np.uint8).reshape(-1, 4)[:, :3].astype(int)

@@ -1,5 +1,6 @@
 package app.darkloom.core
 
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -17,7 +18,7 @@ class LookTest {
     }
 
     @Test fun zeroStrengthChangesNothing() {
-        val off = Look.TEST.copy(strength = 0f).uniforms()
+        val off = Look.TEST.copy(strength = 0f, filter = null).uniforms()
         for (colour in TestChart.patches) assertEquals(colour, LookMath.apply(colour, off))
     }
 
@@ -51,5 +52,47 @@ class LookTest {
             body(LookShader.fragment(LookShader.Input.TEXTURE_2D)),
             body(LookShader.fragment(LookShader.Input.EXTERNAL)),
         )
+    }
+
+    @Test fun shadowsAndHighlightsMoveTheirOwnEnd() {
+        val lifted = Look(shadows = 1f).uniforms()
+        val lowered = Look(highlights = -1f).uniforms()
+        assertTrue(LookMath.apply(grey(60), lifted).red() > 85)
+        assertTrue(LookMath.apply(grey(220), lifted).red() < 230)
+        assertTrue(LookMath.apply(grey(195), lowered).red() < 170)
+        assertTrue(LookMath.apply(grey(35), lowered).red() > 25)
+    }
+
+    @Test fun noToneSettingReversesBrightness() {
+        for (shadows in listOf(-1f, 0f, 1f)) for (highlights in listOf(-1f, 0f, 1f)) {
+            val u = Look(shadows = shadows, highlights = highlights).uniforms()
+            val out = (0..255).map { LookMath.apply(grey(it), u).red() }
+            assertEquals(out.sorted(), out)
+            assertEquals(0 to 255, out.first() to out.last())
+        }
+    }
+
+    @Test fun vibranceMovesDullColoursMost() {
+        val u = Look(vibrance = 1f).uniforms()
+        val spread = { c: Int -> c.red() - c.blue() }
+        val dull = 0xFF806E60.toInt()
+        val vivid = 0xFFC81E14.toInt()
+        val dullGain = spread(LookMath.apply(dull, u)).toFloat() / spread(dull)
+        val vividGain = spread(LookMath.apply(vivid, u)).toFloat() / spread(vivid)
+        assertTrue(dullGain > 1.3f && vividGain < 1.15f)
+    }
+
+    @Test fun filterRunsBeforeTheUsersSettings() {
+        val mono = Look(saturation = -1f)
+        val warm = Look(temperature = 1f, filter = mono)
+        val expected = LookMath.apply(LookMath.apply(0xFF2864C8.toInt(), mono.uniforms()), Look(temperature = 1f).uniforms())
+        assertTrue(TestChart.difference(expected, LookMath.apply(0xFF2864C8.toInt(), warm.uniforms())) <= 1)
+        assertEquals(0f, warm.uniforms().colourKept)
+        assertEquals(1f, Look.NEUTRAL.uniforms().colourKept)
+    }
+
+    @Test fun aLookSurvivesSavingAndOldFilesStillOpen() {
+        assertEquals(Look.TEST, Json.decodeFromString<Look>(Json.encodeToString(Look.TEST)))
+        assertEquals(Look(exposure = 1f), Json.decodeFromString<Look>("""{"exposure":1.0}"""))
     }
 }

@@ -15,10 +15,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 APK_FOLDER = ROOT / "app/build/outputs/apk"
-MODULES = ["engine", "camera", "gallery", "video-editor", "search", "updater", "app"]
+MODULES = ["engine", "camera", "gallery", "photo-editor", "video-editor", "search", "updater", "app"]
 CHECKS = [
     ":core:test",
-    *(f":{name}:testDebugUnitTest" for name in ("camera", "gallery", "video-editor", "search", "updater")),
+    *(f":{name}:testDebugUnitTest" for name in ("camera", "gallery", "photo-editor", "video-editor", "search", "updater")),
     *(f":{name}:lintDebug" for name in MODULES),
 ]
 
