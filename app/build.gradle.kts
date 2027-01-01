@@ -59,6 +59,7 @@ dependencies {
     implementation(project(":camera"))
     implementation(project(":gallery"))
     implementation(project(":search"))
+    implementation(project(":cutout"))
     implementation(project(":updater"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
