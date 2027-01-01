@@ -33,6 +33,7 @@ Put each new part in its own module (next: `photo-editor`, `video-editor`), depe
 - `EglSession` never terminates the EGL display, because Media3 shares it.
 - ML Kit's usage reports are cut off in `search`'s manifest. Check that before adding any other Google library.
 - RAW photos are saved as DNG beside a JPEG of the same name. That JPEG is not Ultra HDR, because CameraX cannot do both.
+  Android opens a DNG lying on its side, so open one through `RawPictures` in `engine`.
 - Versions live in `gradle/libs.versions.toml`. Stable releases only.
 - Media3's `CompositionPlayer` is experimental, so the video editor starts with one video track.
 
