@@ -36,5 +36,22 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <!-- A second icon, for people who only want to browse. MainActivity opens the gallery for it. -->
+        <activity-alias
+            android:name=".Gallery"
+            android:exported="true"
+            android:icon="@drawable/ic_gallery"
+            android:label="@string/gallery_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.APP_GALLERY" />
+            </intent-filter>
+        </activity-alias>
     </application>
 </manifest>

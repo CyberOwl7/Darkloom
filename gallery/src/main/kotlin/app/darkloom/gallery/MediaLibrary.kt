@@ -40,12 +40,34 @@ class MediaLibrary(private val resolver: ContentResolver) {
         awaitClose { resolver.unregisterContentObserver(observer) }
     }.conflate()
 
-    /** Every photo and video this app may see, newest first. Reads the whole list in one go. */
-    fun load(trashed: Boolean): List<MediaItem> {
+    /** Every folder with photos or videos that this app may see. Counts leave out the trash. */
+    fun folders(): List<PhoneFolder> {
+        val query = Bundle().apply {
+            putString(ContentResolver.QUERY_ARG_SQL_SELECTION, PHOTOS_AND_VIDEOS)
+            // A folder whose photos are all in the trash has to be known too, to find them there.
+            putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
+        }
+        val columns = arrayOf(
+            MediaColumns.BUCKET_ID, MediaColumns.BUCKET_DISPLAY_NAME, MediaColumns.RELATIVE_PATH, MediaColumns.IS_TRASHED,
+        )
+        val found = HashMap<Long, PhoneFolder>()
+        resolver.query(files, columns, query, null)?.use { row ->
+            while (row.moveToNext()) {
+                val id = row.getLong(0)
+                val folder = found[id] ?: PhoneFolder(id, row.getString(1) ?: PHONE_STORAGE, row.getString(2).orEmpty(), 0)
+                found[id] = if (row.getInt(3) == 1) folder else folder.copy(count = folder.count + 1)
+            }
+        }
+        return found.values.sortedBy { it.name.lowercase() }
+    }
+
+    /** The photos and videos directly in [folders], newest first. Reads the whole list in one go. */
+    fun load(trashed: Boolean, folders: Collection<Long>): List<MediaItem> {
+        if (folders.isEmpty()) return emptyList()
         val query = Bundle().apply {
             putString(
                 ContentResolver.QUERY_ARG_SQL_SELECTION,
-                "${FileColumns.MEDIA_TYPE} IN (${FileColumns.MEDIA_TYPE_IMAGE}, ${FileColumns.MEDIA_TYPE_VIDEO})",
+                "$PHOTOS_AND_VIDEOS AND ${MediaColumns.BUCKET_ID} IN (${folders.joinToString()})",
             )
             putInt(
                 MediaStore.QUERY_ARG_MATCH_TRASHED,
@@ -63,7 +85,7 @@ class MediaLibrary(private val resolver: ContentResolver) {
                     modifiedS = row.getLong(4),
                     durationMs = row.getLong(5),
                     folderId = row.getLong(6),
-                    folderName = row.getString(7) ?: "Phone storage",
+                    folderName = row.getString(7) ?: PHONE_STORAGE,
                     isFavourite = row.getInt(8) == 1,
                     mimeType = row.getString(9) ?: if (row.getInt(1) == FileColumns.MEDIA_TYPE_VIDEO) "video/*" else "image/*",
                 )
@@ -86,6 +108,9 @@ class MediaLibrary(private val resolver: ContentResolver) {
         MediaStore.createDeleteRequest(resolver, items.map { it.uri })
 
     private companion object {
+        const val PHONE_STORAGE = "Phone storage"
+        const val PHOTOS_AND_VIDEOS =
+            "${FileColumns.MEDIA_TYPE} IN (${FileColumns.MEDIA_TYPE_IMAGE}, ${FileColumns.MEDIA_TYPE_VIDEO})"
         val COLUMNS = arrayOf(
             MediaColumns._ID,
             FileColumns.MEDIA_TYPE,

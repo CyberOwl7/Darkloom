@@ -37,23 +37,53 @@ sealed interface Place {
     data object Trash : Place
     data class Folder(val id: Long) : Place
     data class UserAlbum(val id: Long) : Place
+
+    /** Where the user says which folders Darkloom shows. */
+    data object ChooseFolders : Place
+
+    // These can be opened only after unlocking.
+    data object Private : Place
+    data class PrivateFolder(val id: Long) : Place
+    data object PrivateTrash : Place
 }
 
-/** Everything the gallery shows. Both lists are newest first. */
+val Place.isPrivate get() = this == Place.Private || this is Place.PrivateFolder || this == Place.PrivateTrash
+val Place.isTrash get() = this == Place.Trash || this == Place.PrivateTrash
+
+/** Everything the gallery shows. All lists are newest first. Folders that are off or private are in none of them. */
 data class Library(
     val items: List<MediaItem> = emptyList(),
     val trash: List<MediaItem> = emptyList(),
     /** Photos in each of the user's albums, by album id. */
     val albumItems: Map<Long, Set<Long>> = emptyMap(),
     val albumNames: Map<Long, String> = emptyMap(),
+    /** Every folder on the phone, also those that are off or private. */
+    val onPhone: List<PhoneFolder> = emptyList(),
+    val settings: FolderSettings = FolderSettings(),
+    /** What is in private folders. Empty unless they are unlocked, and kept apart so that it never shows up elsewhere. */
+    val privateItems: List<MediaItem> = emptyList(),
+    val privateTrash: List<MediaItem> = emptyList(),
 ) {
+    /** The folders behind [items]. */
+    val shownFolders: Set<Long> = onPhone.filter(settings::isShown).mapTo(HashSet()) { it.id }
+
+    private val timeline: List<MediaItem> = onPhone.filter { settings.useOf(it) == FolderUse.TIMELINE }.mapTo(HashSet()) { it.id }
+        .let { inTimeline -> items.filter { it.folderId in inTimeline } }
+
+    val suggestions: List<PhoneFolder> = settings.suggestions(onPhone)
+
     fun itemsIn(place: Place): List<MediaItem> = when (place) {
-        Place.All -> items
+        Place.All -> timeline
         Place.Favourites -> items.filter { it.isFavourite }
         Place.Trash -> trash
         is Place.Folder -> items.filter { it.folderId == place.id }
         is Place.UserAlbum -> albumItems[place.id].orEmpty().let { ids -> items.filter { it.id in ids } }
+        is Place.PrivateFolder -> privateItems.filter { it.folderId == place.id }
+        Place.PrivateTrash -> privateTrash
+        Place.Private, Place.ChooseFolders -> emptyList()
     }
+
+    fun folderName(id: Long): String? = onPhone.find { it.id == id }?.name
 
     fun userAlbums(): List<Album> = albumNames.map { (id, name) ->
         val inside = itemsIn(Place.UserAlbum(id))
@@ -61,8 +91,17 @@ data class Library(
     }.sortedBy { it.name.lowercase() }
 
     /** Folders with the most recently used first. */
-    fun folders(): List<Album> = items.groupBy { it.folderId }.map { (id, inside) ->
+    fun folderAlbums(): List<Album> = items.groupBy { it.folderId }.map { (id, inside) ->
         Album(Place.Folder(id), inside.first().folderName, inside.first(), inside.size)
+    }
+
+    /** Also those with nothing left in them, so that each can be made ordinary again. */
+    fun privateAlbums(): List<Album> {
+        val inside = privateItems.groupBy { it.folderId }
+        return onPhone.filter { it.id in settings.private }.map {
+            val items = inside[it.id].orEmpty()
+            Album(Place.PrivateFolder(it.id), it.name, items.firstOrNull(), items.size)
+        }.sortedByDescending { it.cover?.takenMs ?: 0 }
     }
 }
 

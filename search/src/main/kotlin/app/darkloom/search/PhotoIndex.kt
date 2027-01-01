@@ -40,6 +40,11 @@ class PhotoIndex private constructor(private val context: Context) {
     private val mutableState = MutableStateFlow(IndexState(isOn = settings.getBoolean(ON, false)))
     val state: StateFlow<IndexState> = mutableState.asStateFlow()
 
+    /** The only folders it may look into. Null until the gallery has said which, and then nothing is read. */
+    @Volatile
+    private var folders: Set<Long>? =
+        settings.getStringSet(FOLDERS, null)?.mapNotNullTo(HashSet()) { it.toLongOrNull() }
+
     init {
         if (state.value.isOn) schedule()
     }
@@ -58,6 +63,23 @@ class PhotoIndex private constructor(private val context: Context) {
         reading.withLock { words.forgetEverything() }
     }
 
+    /** Leaves out photos outside [allowed], and forgets what it knows about them. */
+    suspend fun limitTo(allowed: Set<Long>) {
+        if (allowed == folders) return
+        folders = allowed
+        // Finishes even when the screen closes, because one of these folders may have just become private.
+        withContext(NonCancellable + Dispatchers.IO) {
+            if (state.value.isOn) {
+                reading.withLock { forgetAllBut(photosOnPhone(allowed), words.photos().map { it.id }) }
+            }
+            // Saved last. If this is cut short, the next start does it again.
+            settings.edit().putStringSet(FOLDERS, allowed.mapTo(HashSet()) { "$it" }).apply()
+        }
+    }
+
+    private suspend fun forgetAllBut(photos: List<Photo>, known: Collection<Long>) =
+        words.forget((known - photos.mapTo(HashSet()) { it.id }).toList())
+
     /** Photos with something that starts with [word]. */
     suspend fun find(word: String): Set<Long> {
         if (!state.value.isOn) return emptySet()
@@ -67,19 +89,27 @@ class PhotoIndex private constructor(private val context: Context) {
     /** Reads every new or changed photo, newest first, and forgets those that are gone. Can be cancelled. */
     suspend fun update() = withContext(Dispatchers.IO) {
         reading.withLock {
-            if (!state.value.isOn) return@withLock
-            val onPhone = photosOnPhone()
-            val known = words.photos().associateBy { it.id }
-            words.forget((known.keys - onPhone.mapTo(HashSet()) { it.id }).toList())
-            val left = toRead(onPhone, known)
-            show(onPhone.size - left.size, onPhone.size)
-            if (left.isEmpty()) return@withLock
-            PhotoReader(context).use { reader ->
-                for ((index, photo) in left.withIndex()) {
-                    if (!state.value.isOn) return@withLock
-                    read(reader, photo, known[photo.id])
-                    show(onPhone.size - left.size + index + 1, onPhone.size)
-                }
+            // Starts again when the folders change meanwhile.
+            do {
+                val allowed = folders ?: return@withLock
+                readAll(allowed)
+            } while (allowed != folders)
+        }
+    }
+
+    private suspend fun readAll(allowed: Set<Long>) {
+        if (!state.value.isOn) return
+        val onPhone = photosOnPhone(allowed)
+        val known = words.photos().associateBy { it.id }
+        forgetAllBut(onPhone, known.keys)
+        val left = toRead(onPhone, known)
+        show(onPhone.size - left.size, onPhone.size)
+        if (left.isEmpty()) return
+        PhotoReader(context).use { reader ->
+            for ((index, photo) in left.withIndex()) {
+                if (!state.value.isOn || allowed != folders) return
+                read(reader, photo, known[photo.id])
+                show(onPhone.size - left.size + index + 1, onPhone.size)
             }
         }
     }
@@ -112,11 +142,13 @@ class PhotoIndex private constructor(private val context: Context) {
         )
     }
 
-    private fun photosOnPhone(): List<Photo> {
+    private fun photosOnPhone(allowed: Set<Long>): List<Photo> {
+        if (allowed.isEmpty()) return emptyList()
         val query = Bundle().apply {
             putString(
                 ContentResolver.QUERY_ARG_SQL_SELECTION,
-                "${FileColumns.MEDIA_TYPE} IN (${FileColumns.MEDIA_TYPE_IMAGE}, ${FileColumns.MEDIA_TYPE_VIDEO})",
+                "${FileColumns.MEDIA_TYPE} IN (${FileColumns.MEDIA_TYPE_IMAGE}, ${FileColumns.MEDIA_TYPE_VIDEO})" +
+                    " AND ${MediaColumns.BUCKET_ID} IN (${allowed.joinToString()})",
             )
             putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, "${MediaColumns._ID} DESC")
         }
@@ -142,6 +174,7 @@ class PhotoIndex private constructor(private val context: Context) {
 
     companion object {
         private const val ON = "on"
+        private const val FOLDERS = "folders"
         internal const val JOB_ID = 4201
 
         @SuppressLint("StaticFieldLeak") // Holds the application context, which lives as long as the app.

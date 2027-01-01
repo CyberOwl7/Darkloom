@@ -3,7 +3,7 @@
     python tools/no_google_test.py
 
 Start an emulator with a plain Android ("AOSP") image first. This refuses to run on one with Google's services, and on
-a phone. It takes a photo and a video, opens both, searches inside photos and installs an update. It clears the app's
+a phone. It takes a photo and a video, opens both, searches inside photos, hides a folder and installs an update. It clears the app's
 data. What the search finds is checked by SearchTest, which the build runs on the same kind of emulator.
 """
 
@@ -166,6 +166,47 @@ def use_locked():
         adb("shell", "locksettings", "clear", "--old", PIN)
 
 
+def check_hidden(name):
+    if any(f'"{name}"' in node for node in nodes()):
+        fail(f"'{name}' is on the screen, although it is private.")
+
+
+def hide_folder():
+    """Adds a folder, makes it private and opens it with a PIN. Leaving the app has to lock it again."""
+    icon = ("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.Gallery")
+    adb("shell", "mkdir -p /sdcard/Pictures/Screenshots && cp /sdcard/DCIM/Darkloom/*.jpg /sdcard/Pictures/Screenshots/")
+    adb("shell", "content", "call", "--uri", "content://media", "--method", "scan_volume", "--arg", "external_primary")
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb(*icon)
+    tap("Folders", seconds=60)
+    check_hidden("Screenshots")
+    tap("See folders")
+    tap("Add Screenshots")
+    back()
+    tap("Screenshots")
+    # Once on the lock, once in the question.
+    tap("Make private")
+    tap("Make private")
+    wait_for("Private")
+    check_hidden("Screenshots")
+    adb("shell", "locksettings", "set-pin", "1234")
+    try:
+        tap("Private")
+        wait_for("Open private folders", package="com.android.systemui")
+        check_hidden("Screenshots")
+        adb("shell", "input", "text", "1234")
+        adb("shell", "input", "keyevent", "ENTER")
+        wait_for("Screenshots")
+        adb("shell", "input", "keyevent", "HOME")
+        time.sleep(2)
+        adb(*icon)
+        wait_for("Private")
+        check_hidden("Screenshots")
+    finally:
+        adb("shell", "locksettings", "clear", "--old", "1234")
+    print("Hid a folder", flush=True)
+
+
 def update():
     """Asks for the update that was put off before, and lets Android install it."""
     adb("shell", "am", "force-stop", PACKAGE)
@@ -202,7 +243,11 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         use_app()
+<<<<<<< HEAD
         use_locked()
+=======
+        hide_folder()
+>>>>>>> origin/main
         update()
         if f"Process: {PACKAGE}" in crashes():
             sys.exit(f"The app crashed.\n{crashes()}")

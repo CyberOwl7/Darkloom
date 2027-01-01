@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.darkloom.camera.CameraMode
 import app.darkloom.camera.CameraScreen
+import app.darkloom.camera.RecordingState
 import app.darkloom.cutout.CutOutScreen
 import app.darkloom.design.DarkloomTheme
 import app.darkloom.eraser.EraserModel
@@ -59,6 +60,7 @@ class MainActivity : ComponentActivity() {
         follow(intent)
     }
 
+<<<<<<< HEAD
     private fun follow(intent: Intent) {
         when (intent.action) {
             MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA -> {
@@ -71,6 +73,18 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val OPEN_GALLERY = "app.darkloom.OPEN_GALLERY"
+=======
+    /** Each of the app's two icons opens its own part. */
+    private fun follow(intent: Intent) {
+        when {
+            intent.component?.className == GALLERY_ICON -> wanted = Screen.GALLERY
+            intent.action == Intent.ACTION_MAIN -> wanted = Screen.CAMERA
+        }
+    }
+
+    private companion object {
+        const val GALLERY_ICON = "app.darkloom.Gallery"
+>>>>>>> origin/main
     }
 }
 
@@ -88,18 +102,35 @@ private fun Darkloom(wanted: Screen?, onShown: () -> Unit) {
     var editing by rememberSaveable { mutableStateOf<Uri?>(null) }
     var cutting by rememberSaveable { mutableStateOf<Uri?>(null) }
     var saved by rememberSaveable { mutableStateOf<Uri?>(null) }
+<<<<<<< HEAD
     LaunchedEffect(wanted) {
         if (wanted == null) return@LaunchedEffect
         // An editor stays open, because it may hold work that is not saved yet.
         if (screen == Screen.CAMERA || screen == Screen.GALLERY) screen = wanted
+=======
+    // Whether the user came to browse, and not by way of the camera.
+    var isBrowsing by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(wanted) {
+        if (wanted == null) return@LaunchedEffect
+        // An editor stays open, because it may hold work that is not saved yet, and so does a camera that is recording.
+        val isFree = screen == Screen.GALLERY || screen == Screen.CAMERA && camera.recordingState == RecordingState.IDLE
+        if (isFree) {
+            screen = wanted
+            isBrowsing = wanted == Screen.GALLERY
+        }
+>>>>>>> origin/main
         onShown()
     }
     when (screen) {
-        Screen.CAMERA -> CameraScreen(camera, onOpenGallery = { screen = Screen.GALLERY })
+        Screen.CAMERA -> CameraScreen(camera, onOpenGallery = {
+            isBrowsing = false
+            screen = Screen.GALLERY
+        })
         Screen.GALLERY -> {
             GalleryScreen(
                 search = search,
                 onOpenCamera = { screen = Screen.CAMERA },
+                isHome = isBrowsing,
                 onEdit = {
                     editing = it.uri
                     saved = null
@@ -148,6 +179,7 @@ private class InsidePhotos(private val index: PhotoIndex) : PhotoSearch {
     override val state = index.state.map { PhotoSearch.State(it.isOn, it.read, it.total) }
     override fun turnOn() = index.turnOn()
     override suspend fun turnOff() = index.turnOff()
+    override suspend fun limitTo(folders: Set<Long>) = index.limitTo(folders)
     override suspend fun update() = index.update()
     override suspend fun find(word: String) = index.find(word)
 }

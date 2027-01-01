@@ -63,11 +63,26 @@ class SearchTest {
             }
             checkNotNull(resolver.openOutputStream(uri)).use { picture.compress(Bitmap.CompressFormat.JPEG, 90, it) }
             val id = checkNotNull(uri.lastPathSegment).toLong()
+            val folder = checkNotNull(
+                resolver.query(uri, arrayOf(MediaStore.MediaColumns.BUCKET_ID), null, null)?.use {
+                    it.moveToFirst()
+                    it.getLong(0)
+                },
+            )
             index.turnOn()
+            index.limitTo(setOf(folder + 1))
+            index.update()
+            assertTrue("Read a photo in a folder that was not allowed", id !in index.find("lighthouse"))
+            index.limitTo(setOf(folder))
             index.update()
             assertTrue(id in index.find("lighthouse"))
             // Turning it on also starts the background job, which may be reading the photo again just now.
             withTimeout(30_000) { index.state.first { it.total > 0 && it.read == it.total } }
+            index.limitTo(emptySet())
+            assertTrue("Kept words from a folder that is no longer allowed", id !in index.find("lighthouse"))
+            index.limitTo(setOf(folder))
+            index.update()
+            assertTrue(id in index.find("lighthouse"))
             resolver.delete(uri, null, null)
             deleted = true
             index.update()
