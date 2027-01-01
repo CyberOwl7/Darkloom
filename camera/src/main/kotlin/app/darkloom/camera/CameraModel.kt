@@ -46,7 +46,9 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Observer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.text.SimpleDateFormat
@@ -72,6 +74,9 @@ data class CameraFeatures(
 class CameraModel(private val context: Context) {
     private val resolver = context.contentResolver
     private val mainExecutor = ContextCompat.getMainExecutor(context)
+    private val rawFiles = RawFiles(resolver)
+    /** Never cancelled, so leaving the app does not lose a RAW photo that is being saved. */
+    private val saving = MainScope()
 
     var mode by mutableStateOf(CameraMode.PHOTO)
         private set
@@ -212,6 +217,7 @@ class CameraModel(private val context: Context) {
                     .apply {
                         if (savesRaw) {
                             setOutputFormat(ImageCapture.OUTPUT_FORMAT_RAW_JPEG)
+                            rawFiles.listen(this)
                         } else if (ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR in formats) {
                             setOutputFormat(ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR)
                         }
@@ -336,30 +342,40 @@ class CameraModel(private val context: Context) {
     fun takePhoto() {
         val capture = imageCapture ?: return
         if (isBusy) return
+        if (savesRaw) {
+            takeRawPhoto(capture)
+            return
+        }
         takingPhoto = true
-        val name = newName()
         val images = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-        fun target(extension: String, mimeType: String) =
-            ImageCapture.OutputFileOptions.Builder(resolver, images, newFile(name, extension, mimeType)).build()
-        val saved = object : ImageCapture.OnImageSavedCallback {
-            // CameraX reports the RAW file and the JPEG one by one.
-            private var left = if (savesRaw) 2 else 1
-
+        val target = ImageCapture.OutputFileOptions.Builder(resolver, images, newFile(newName(), "jpg", "image/jpeg")).build()
+        capture.takePicture(target, mainExecutor, object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(results: ImageCapture.OutputFileResults) {
-                if (--left == 0) takingPhoto = false
+                takingPhoto = false
                 lastSaved = results.savedUri
             }
 
             override fun onError(exception: ImageCaptureException) {
                 takingPhoto = false
-                message = if (savesRaw && left == 1) "Only one of the two files was saved" else "The photo was not saved"
+                message = "The photo was not saved"
             }
-        }
-        val jpeg = target("jpg", "image/jpeg")
-        if (savesRaw) {
-            capture.takePicture(target("dng", RAW_TYPE), jpeg, mainExecutor, saved)
-        } else {
-            capture.takePicture(jpeg, mainExecutor, saved)
+        })
+    }
+
+    private fun takeRawPhoto(capture: ImageCapture) {
+        val info = camera?.cameraInfo ?: return
+        takingPhoto = true
+        val name = newName()
+        saving.launch {
+            val saved = withContext(Dispatchers.IO) {
+                rawFiles.take(capture, info) { extension, mimeType -> newFile(name, extension, mimeType) }
+            }
+            takingPhoto = false
+            saved.lastOrNull()?.let { lastSaved = it }
+            when (saved.size) {
+                0 -> message = "The photo was not saved"
+                1 -> message = "Only one of the two files was saved"
+            }
         }
     }
 
@@ -453,7 +469,6 @@ class CameraModel(private val context: Context) {
     }
 
     private companion object {
-        const val RAW_TYPE = "image/x-adobe-dng"
         val FOLDER = "${Environment.DIRECTORY_DCIM}/Darkloom"
         val KEPT = setOf(
             VideoRecordEvent.Finalize.ERROR_NONE,

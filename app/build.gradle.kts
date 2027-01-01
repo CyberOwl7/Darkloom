@@ -60,6 +60,7 @@ dependencies {
     implementation(project(":gallery"))
     implementation(project(":photo-editor"))
     implementation(project(":search"))
+    implementation(project(":cutout"))
     implementation(project(":eraser"))
     implementation(project(":updater"))
     implementation(platform(libs.compose.bom))

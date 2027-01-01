@@ -74,7 +74,7 @@ class PhotoIndex private constructor(private val context: Context) {
             val left = toRead(onPhone, known)
             show(onPhone.size - left.size, onPhone.size)
             if (left.isEmpty()) return@withLock
-            PhotoReader(context.contentResolver).use { reader ->
+            PhotoReader(context).use { reader ->
                 for ((index, photo) in left.withIndex()) {
                     if (!state.value.isOn) return@withLock
                     read(reader, photo, known[photo.id])
