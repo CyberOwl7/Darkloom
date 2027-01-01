@@ -184,7 +184,7 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
             if (recording) RecordingTime(model)
             RoundButton(R.drawable.camera_tune, "Camera controls") { showPanel = !showPanel }
         }
-        (model.problem ?: model.message)?.let { Notice(it) }
+        (model.problem ?: if (model.holdStill) "Hold still" else model.message)?.let { Notice(it) }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             if (countdown > 0) {
                 // The dark circle keeps the number readable over a bright scene.
@@ -198,6 +198,9 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
             ControlPanel(
                 model, timer, { timer = it }, showGrid, { showGrid = it }, enabled = !recording,
             )
+        }
+        model.sceneMode?.let { scene ->
+            SceneChip(scene, model.isAutomatic(scene), enabled = !model.takingPhoto) { model.setAutomatic(scene, it) }
         }
         ZoomButtons(model)
         if (model.mode == CameraMode.PHOTO) {
@@ -368,6 +371,16 @@ private fun RecordingTime(model: CameraModel) {
         color = Color.White,
     )
 }
+
+/** Appears when the camera sees a close-up or a dark scene. Tapping it turns that automatic mode off or on. */
+@Composable
+private fun SceneChip(scene: SceneMode, on: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    Box(Modifier.background(SHADE, RoundedCornerShape(12.dp)).padding(horizontal = 8.dp)) {
+        FilterChip(on, { onChange(!on) }, { Text(scene.label + if (on) "" else " off") }, enabled = enabled)
+    }
+}
+
+internal val SceneMode.label get() = if (this == SceneMode.NIGHT) "Night" else "Macro"
 
 @Composable
 private fun ZoomButtons(model: CameraModel) {
