@@ -69,19 +69,16 @@ class RawDeveloper(private val dng: Dng) {
     private class Patch(val x: Int, val y: Int, val width: Int, val height: Int, val planes: List<FloatArray>)
 
     private fun tile(settings: RawSettings, step: Int, x: Int, y: Int, width: Int, height: Int): Tile {
-        val warps = List(3) { plane -> dng.warp?.let { Bend(it, it.terms.getOrElse(plane) { _ -> it.terms[0] }, dng) } }
+        val grids = List(3) { plane -> Grid(step, dng.warp?.let { Bend(it, it.terms.getOrElse(plane) { _ -> it.terms[0] }, dng) }) }
         val isStraight = dng.warp == null && dng.cropX % step == 0 && dng.cropY % step == 0
-        // Where the middle of an output pixel lies on the grid that is read.
-        fun gridX(px: Int, py: Int, warp: Bend?) = placed(px, py, step).let { (warp?.x(it.first, it.second) ?: it.first) / step - 0.5 }
-        fun gridY(px: Int, py: Int, warp: Bend?) = placed(px, py, step).let { (warp?.y(it.first, it.second) ?: it.second) / step - 0.5 }
 
         var left = Double.MAX_VALUE
         var top = Double.MAX_VALUE
         var right = -Double.MAX_VALUE
         var bottom = -Double.MAX_VALUE
-        for (warp in warps.distinct()) for (py in (0 until height step 16) + (height - 1)) for (px in (0 until width step 16) + (width - 1)) {
-            val gx = gridX(x + px, y + py, warp)
-            val gy = gridY(x + px, y + py, warp)
+        for (grid in grids) for (py in (0 until height step 16) + (height - 1)) for (px in (0 until width step 16) + (width - 1)) {
+            val gx = grid.x(x + px, y + py)
+            val gy = grid.y(x + px, y + py)
             left = min(left, gx)
             right = max(right, gx)
             top = min(top, gy)
@@ -94,12 +91,13 @@ class RawDeveloper(private val dng: Dng) {
         val patch = patch(settings, step, x0, y0, ceil(right).toInt() + extra + 1 - x0, ceil(bottom).toInt() + extra + 1 - y0)
         val planes = patch.planes.mapIndexed { plane, from ->
             val to = FloatArray(width * height)
+            val grid = grids[plane]
             for (py in 0 until height) for (px in 0 until width) {
                 to[py * width + px] = if (isStraight) {
                     from[py * patch.width + px]
                 } else {
-                    val gx = gridX(x + px, y + py, warps[plane]) - patch.x
-                    val gy = gridY(x + px, y + py, warps[plane]) - patch.y
+                    val gx = grid.x(x + px, y + py) - patch.x
+                    val gy = grid.y(x + px, y + py) - patch.y
                     smooth(from, patch.width, patch.height, gx.toFloat(), gy.toFloat())
                 }
             }
@@ -108,7 +106,21 @@ class RawDeveloper(private val dng: Dng) {
         return Tile(x, y, width, height, step, planes[0], planes[1], planes[2])
     }
 
-    private fun placed(px: Int, py: Int, step: Int) = dng.cropX + (px + 0.5) * step to dng.cropY + (py + 0.5) * step
+    /**
+     * Where the middle of an output pixel lies on the grid that is read. This runs for every pixel and colour, so it
+     * returns plain numbers: a pair would be a new object each time, which is slow on a phone.
+     */
+    private inner class Grid(private val step: Int, private val bend: Bend?) {
+        fun x(px: Int, py: Int): Double {
+            val x = dng.cropX + (px + 0.5) * step
+            return (if (bend == null) x else bend.x(x, dng.cropY + (py + 0.5) * step)) / step - 0.5
+        }
+
+        fun y(px: Int, py: Int): Double {
+            val y = dng.cropY + (py + 0.5) * step
+            return (if (bend == null) y else bend.y(dng.cropX + (px + 0.5) * step, y)) / step - 0.5
+        }
+    }
 
     /** [LensWarp] for one colour. Takes a straight picture's place and gives the sensor's. */
     private class Bend(warp: LensWarp, private val t: DoubleArray, dng: Dng) {
@@ -266,8 +278,8 @@ class RawDeveloper(private val dng: Dng) {
                 val (scale, offset) = dng.noise[colour]
                 return (scale * max(light, 0f) / gain[colour] + offset) * gain[colour] * gain[colour]
             }
-            val lightNoise = { l: Float -> amount * (variance(0, l) + 4 * variance(1, l) + variance(2, l)) / 16 }
-            newLight = boxes.follow(light, light, reach / 3, lightNoise)
+            fun lightNoise(l: Float) = amount * (variance(0, l) + 4 * variance(1, l) + variance(2, l)) / 16
+            newLight = boxes.follow(light, light, reach / 3) { lightNoise(it) }
             val newRed = boxes.follow(redPart, light, reach) { 4 * lightNoise(it) }
             val newBlue = boxes.follow(bluePart, light, reach) { 4 * lightNoise(it) }
             // Zero noise reduction leaves the colours alone, and half already smooths them fully.
@@ -328,9 +340,10 @@ class RawDeveloper(private val dng: Dng) {
 
         /**
          * Smooths [values] except where they change together with [guide] by more than [noise] explains: the guided
-         * filter of He, Sun and Tang (2010), with the camera's own noise as its threshold.
+         * filter of He, Sun and Tang (2010), with the camera's own noise as its threshold. Inline, because [noise]
+         * would otherwise make two objects for every pixel.
          */
-        fun follow(values: FloatArray, guide: FloatArray, reach: Int, noise: (Float) -> Float): FloatArray {
+        inline fun follow(values: FloatArray, guide: FloatArray, reach: Int, noise: (Float) -> Float): FloatArray {
             val meanGuide = average(guide, reach)
             val meanValues = if (values === guide) meanGuide else average(values, reach)
             val both = average(FloatArray(values.size) { values[it] * guide[it] }, reach)
@@ -496,11 +509,18 @@ private fun smooth(from: FloatArray, width: Int, height: Int, x: Float, y: Float
     val y0 = floor(y).toInt()
     val fx = x - x0
     val fy = y - y0
+    val a = (x0 - 1).coerceIn(0, width - 1)
+    val b = x0.coerceIn(0, width - 1)
+    val c = (x0 + 1).coerceIn(0, width - 1)
+    val d = (x0 + 2).coerceIn(0, width - 1)
+    val weightA = weight(1 + fx)
+    val weightB = weight(fx)
+    val weightC = weight(1 - fx)
+    val weightD = weight(2 - fx)
     var sum = 0f
     for (j in -1..2) {
         val row = (y0 + j).coerceIn(0, height - 1) * width
-        var line = 0f
-        for (i in -1..2) line += from[row + (x0 + i).coerceIn(0, width - 1)] * weight(abs(i - fx))
+        val line = from[row + a] * weightA + from[row + b] * weightB + from[row + c] * weightC + from[row + d] * weightD
         sum += line * weight(abs(j - fy))
     }
     return min(sum, 1f)
