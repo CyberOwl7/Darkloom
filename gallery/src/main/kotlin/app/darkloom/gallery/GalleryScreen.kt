@@ -82,7 +82,7 @@ private fun access(context: Context): Access {
 }
 
 /**
- * [onEdit] opens an item in an editor. [onCutOut] cuts the subject out of one photo. [extraMenu] adds the
+ * [onEdit] opens the editor for one item and [onCutOut] cuts the subject out of one photo. [extraMenu] adds the
  * app's own entries to the menu, by name.
  */
 @Composable
@@ -392,9 +392,9 @@ internal fun ItemActions(
         BarButton(R.drawable.gallery_delete, "Delete for good", some) { model.deleteForGood(items, onDone) }
         return
     }
-    // Photos follow with their own editor.
-    items.singleOrNull()?.takeIf { it.isVideo && onEdit != null }?.let { item ->
-        BarButton(R.drawable.gallery_edit, "Edit") { onEdit?.invoke(item) }
+    val single = items.singleOrNull()
+    if (onEdit != null && single != null && single.canEdit) {
+        BarButton(R.drawable.gallery_edit, "Edit") { onEdit(single) }
     }
     val favourite = some && items.all { it.isFavourite }
     BarButton(
@@ -430,6 +430,9 @@ internal fun ItemActions(
         )
     }
 }
+
+/** Editing would keep only the first picture of an animation. */
+private val MediaItem.canEdit get() = mimeType != "image/gif"
 
 /** Android passes shared items in one message, which has a size limit. */
 private const val SHARE_LIMIT = 500

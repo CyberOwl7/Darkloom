@@ -3,7 +3,7 @@
 An Android camera, gallery and photo and video editor. Supports Android 14 and newer,
 with or without Google Play services.
 
-So far it has a camera, a gallery and one filter engine for photos, video and the live camera.
+So far it has a camera, a gallery, a photo editor and one filter engine for photos, video and the live camera.
 
 | Module | Holds |
 | --- | --- |
@@ -11,6 +11,7 @@ So far it has a camera, a gallery and one filter engine for photos, video and th
 | `engine` | The photo, video and camera paths that run the shader. |
 | `camera` | Photo and video capture with manual controls. |
 | `gallery` | Photo grid, viewer, albums, favourites and trash. |
+| `photo-editor` | Filters, light, colour, curves, crop, markup, undo and saved looks. |
 | `search` | Finds photos by what is in them, on the phone. |
 | `updater` | Finds and installs new versions. |
 | `app` | Joins the parts. Also holds the engine test screen. |
@@ -19,7 +20,7 @@ So far it has a camera, a gallery and one filter engine for photos, video and th
 
     python tools/build.py              # test and build
     python tools/build.py --install    # and put it on a connected phone
-    ./gradlew :camera:connectedDebugAndroidTest :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :search:connectedDebugAndroidTest   # needs a phone or emulator
+    ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :photo-editor:connectedDebugAndroidTest :video-editor:connectedDebugAndroidTest :camera:connectedDebugAndroidTest :search:connectedDebugAndroidTest :cutout:connectedDebugAndroidTest   # needs a phone or emulator
 
 The look is defined twice on purpose: `look.glsl` for the GPU and `LookMath.kt` for the CPU. Change
 both together, or the tests fail.

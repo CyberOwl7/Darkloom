@@ -10,30 +10,48 @@ import kotlin.math.roundToInt
 object LookMath {
 
     fun apply(argb: Int, u: LookUniforms): Int {
-        val source = floatArrayOf(
+        val colour = floatArrayOf(
             ((argb shr 16) and 0xFF) / 255f,
             ((argb shr 8) and 0xFF) / 255f,
             (argb and 0xFF) / 255f,
         )
-        var r = toLinear(source[0]) * u.gainR
-        var g = toLinear(source[1]) * u.gainG
-        var b = toLinear(source[2]) * u.gainB
-
-        val luma = Look.LUMA_R * r + Look.LUMA_G * g + Look.LUMA_B * b
-        r = luma + (r - luma) * u.saturation
-        g = luma + (g - luma) * u.saturation
-        b = luma + (b - luma) * u.saturation
-
-        val out = floatArrayOf(r, g, b)
-        for (i in 0..2) {
-            val encoded = toEncoded(out[i].coerceAtLeast(0f))
-            val contrasted = ((encoded - 0.5f) * u.contrast + 0.5f).coerceIn(0f, 1f)
-            out[i] = source[i] + (contrasted - source[i]) * u.strength
-        }
+        for (stage in u.stages) apply(colour, stage)
         return (argb and 0xFF000000.toInt()) or
-            ((out[0] * 255f).roundToInt() shl 16) or
-            ((out[1] * 255f).roundToInt() shl 8) or
-            (out[2] * 255f).roundToInt()
+            ((colour[0] * 255f).roundToInt() shl 16) or
+            ((colour[1] * 255f).roundToInt() shl 8) or
+            (colour[2] * 255f).roundToInt()
+    }
+
+    private fun apply(colour: FloatArray, s: LookStage) {
+        val r = toLinear(colour[0]) * s.gainR
+        val g = toLinear(colour[1]) * s.gainG
+        val b = toLinear(colour[2]) * s.gainB
+
+        val strongest = maxOf(r, g, b)
+        val vividness = ((strongest - minOf(r, g, b)) / maxOf(strongest, 0.0001f)).coerceIn(0f, 1f)
+        val saturation = s.saturation * (1f + s.vibrance * (1f - vividness))
+        val luma = Look.LUMA_R * r + Look.LUMA_G * g + Look.LUMA_B * b
+
+        val linear = floatArrayOf(r, g, b)
+        for (i in 0..2) {
+            val saturated = (luma + (linear[i] - luma) * saturation).coerceAtLeast(0f)
+            val toned = tone(toEncoded(saturated), s)
+            val curved = curve((toned - 0.5f) * s.contrast + 0.5f, s, channel = i)
+            colour[i] += (curved - colour[i]) * s.strength
+        }
+    }
+
+    private fun tone(v: Float, s: LookStage): Float {
+        val t = v.coerceIn(0f, 1f)
+        return v + t * (1f - t) * (s.shadows * (1f - t) + s.highlights * t)
+    }
+
+    private fun curve(v: Float, s: LookStage, channel: Int): Float {
+        val at = v.coerceIn(0f, 1f) * (Curves.STEPS - 1)
+        val low = minOf(at.toInt(), Curves.STEPS - 2)
+        val a = s.curve[low * 3 + channel]
+        val b = s.curve[(low + 1) * 3 + channel]
+        return a + (b - a) * (at - low)
     }
 
     fun toLinear(v: Float): Float =

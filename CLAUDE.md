@@ -6,12 +6,16 @@ Everything stays on the phone: no account, cloud or analytics.
 ## Modules
 
 - `core`: plain Kotlin, no Android. `Look` (settings), `look.glsl` (GPU), `LookMath` (CPU reference), `TestChart`.
-- `engine`: Android library that runs the look. `PhotoRenderer` (bitmaps, tiled), `LookVideoEffect`
+  Also `Filters` (built in), `Curves` and `Framing` (turn, straighten, crop).
+- `engine`: Android library that runs the look. `PhotoRenderer` (bitmaps, tiled), `PhotoPreview` (follows a slider),
+  `GainMaps` (Ultra HDR), `LookStore` (the user's saved looks), `LookVideoEffect`
   (Media3 playback and export), `LookCameraEffect` (CameraX preview), `PathCheck` (compares all three).
 - `camera`: `CameraModel` runs CameraX and holds the screen's state. Only `ManualControls` and `RawFiles` use Camera2.
   It has no looks yet, so preview and saved photo match.
 - `gallery`: `MediaLibrary` reads MediaStore, `GalleryViewModel` joins it with the user's albums (Room, ids only),
   `Place` says what a grid shows. Thumbnails come from Android's own cache.
+- `photo-editor`: `Edit` is everything done to one photo. `EditorModel` holds the screen's state and undo `History`.
+  `PhotoFiles` opens, saves and remembers the `Edit` behind each saved copy (`files/photo-edits`, by MediaStore id).
 - `video-editor`: `VideoEdit` is the whole edit and all its rules, in plain Kotlin. `toComposition` turns it into what Media3
   previews and exports. `CaptionPainter` draws captions for both. `VideoEditorModel` holds the player, undo and saving.
 - `search`: `PhotoIndex` reads labels and writing in photos with ML Kit's bundled models, into its own database. Off until
@@ -21,7 +25,7 @@ Everything stays on the phone: no account, cloud or analytics.
 - `updater`: `UpdateModel` checks GitHub Releases, downloads and installs. The only part that uses the internet.
 - `app`: `MainActivity` joins the parts. The stage 1 test screen is under Gallery > More > Engine test.
 
-Put each new part in its own module (next: `photo-editor`), depending on
+Put each new part in its own module, depending on
 `engine` and never on each other. `app` joins them.
 
 ## Rules
@@ -29,8 +33,15 @@ Put each new part in its own module (next: `photo-editor`), depending on
 - Filters and adjustments go in `core` and reach the screen through `engine`. Never write a second version for one path.
 - Change `look.glsl` and `LookMath.kt` together. New settings go in `Look`, and in `Look.TEST` so the tests cover them.
 - Edits are stored as settings, never as pixels. Never overwrite an original; save a copy.
+- In `look.glsl`, never read a uniform array at a place worked out per pixel. Some drivers mix up neighbouring
+  pixels' values. Use a small texture, as `uCurve` does.
 - SDR colour reaches the shader sRGB-encoded. Media3 supplies HDR as linear BT.2020 (`uLinearHdr`), which has no test yet.
-- A photo's Ultra HDR gain map must survive every edit. Today it is copied unchanged.
+- A photo's Ultra HDR gain map must survive every edit. Crops move it, drawings cover it (`drawOnGainmap`), and
+  looks that remove colour remove its colour. Other look settings leave it alone.
+  `Canvas(bitmap)` silently removes the bitmap's gain map, so put it back after drawing.
+- A look runs its `filter` first and then its own settings. New fields in `Look` and `Edit` need defaults, because
+  both are saved as JSON.
+- Marks are stored in places on the original photo, so they stay put when it is cropped later.
 - The activity handles its own configuration changes, so turning the phone never stops a recording.
 - A recording goes on while the app is hidden or the screen is off. `RecordingService` makes Android allow it, and
   `CameraLifecycle` keeps the camera open. Nothing may give the preview a new surface meanwhile: that restarts the camera.
@@ -54,7 +65,7 @@ Put each new part in its own module (next: `photo-editor`), depending on
 ## Build and test
 
     python tools/build.py    # unit tests, lint and debug app; --install puts it on a phone. CI runs this too
-    ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :video-editor:connectedDebugAndroidTest :camera:connectedDebugAndroidTest :search:connectedDebugAndroidTest :cutout:connectedDebugAndroidTest    # needs a phone or emulator
+    ./gradlew :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :photo-editor:connectedDebugAndroidTest :video-editor:connectedDebugAndroidTest :camera:connectedDebugAndroidTest :search:connectedDebugAndroidTest :cutout:connectedDebugAndroidTest    # needs a phone or emulator
 
 `tools/publish.py` signs a build and publishes it to GitHub Releases. Only run it without `--dry-run` when the user asks.
 The version is the release tag; it is not stored in the code. Only published builds know the update address.
