@@ -2,6 +2,7 @@ package app.darkloom.video
 
 import android.os.SystemClock
 import android.util.Log
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -55,27 +56,34 @@ class MusicPreviewTest {
                     music.set(media.music())
                     withTimeout(20_000) { while (music.player.playbackState != Player.STATE_READY) delay(20) }
                     var jumps = 0
+                    var speeds = 0
                     music.player.addListener(object : Player.Listener {
                         override fun onPositionDiscontinuity(
                             old: Player.PositionInfo, new: Player.PositionInfo, reason: Int,
                         ) {
                             if (reason == Player.DISCONTINUITY_REASON_SEEK) jumps++
                         }
+
+                        override fun onPlaybackParametersChanged(parameters: PlaybackParameters) {
+                            speeds++
+                        }
                     })
                     val start = SystemClock.elapsedRealtime()
-                    val apart = mutableListOf<Long>()
+                    val behinds = mutableListOf<Long>()
                     while (true) {
                         val video = SystemClock.elapsedRealtime() - start
                         if (video > 8_000) break
                         music.follow(videoPlays = true, video)
                         // The song lasts one second and repeats.
                         val behind = (video - music.player.currentPosition).mod(1_000L)
-                        if (video > 6_000) apart += minOf(behind, 1_000 - behind)
+                        if (video > 5_000) behinds += if (behind > 500) behind - 1_000 else behind
                         delay(16)
                     }
-                    Log.i("ExportTest", "music apart from the video: median ${apart.sorted()[apart.size / 2]} ms, most ${apart.max()} ms")
+                    // An emulator without sound reports the music's place in steps of 250 ms, so only the average counts.
+                    val average = behinds.average()
+                    Log.i("ExportTest", "music behind the video: $average ms, from ${behinds.min()} to ${behinds.max()}, $speeds speed changes")
                     assertEquals("only the start may jump", 1, jumps)
-                    assertTrue("median of $apart", apart.sorted()[apart.size / 2] < 60)
+                    assertEquals(0.0, average, 60.0)
                 } finally {
                     music.release()
                 }
