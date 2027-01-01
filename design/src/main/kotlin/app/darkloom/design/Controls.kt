@@ -28,6 +28,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -174,7 +175,7 @@ fun Choice(label: String, selected: Boolean, enabled: Boolean = true, onClick: (
     // The space around the pill is part of the button, so it is easy to hit.
     Box(
         Modifier.alpha(if (enabled) 1f else FADED).clip(CircleShape)
-            .selectable(selected, enabled, Role.RadioButton, onClick)
+            .selectable(selected, enabled, Role.RadioButton, onClick = onClick)
             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -201,13 +202,14 @@ fun SlimSlider(
     val empty = Color.White.copy(alpha = 0.2f)
     val filled = MaterialTheme.colorScheme.primary
     fun part(at: Float) = ((at - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
+    val state = remember(range) { SliderState(value, trackRange = range) }
+    state.value = value
     Slider(
-        value = value,
+        state = state,
         onValueChange = onChange,
         modifier = modifier.semantics { contentDescription = label },
         onValueChangeFinished = onDone,
         interactionSource = interactions,
-        valueRange = range,
         // Room around the handle, so that it can also be held by its outer side at both ends.
         thumb = {
             Box(Modifier.padding(horizontal = 6.dp).size(22.dp).pressable(interactions).background(Color.White, CircleShape))
