@@ -249,7 +249,10 @@ class ExportTest {
         channels(expected).zip(channels(actual)).all { (a, b) -> abs(a - b) <= 12 },
     )
 
-    /** Video blurs sharp edges, so this compares the average difference and not the worst. */
+    /**
+     * Video blurs sharp edges, so this compares the average difference and not the worst. Emulators measure up to
+     * 3.0 from encoding alone. A missing look or caption measures far more.
+     */
     private fun assertSimilar(name: String, expected: Bitmap, actual: Bitmap) {
         assertEquals(expected.width to expected.height, actual.width to actual.height)
         var sum = 0L
@@ -258,7 +261,7 @@ class ExportTest {
         }
         val average = sum / (3.0 * expected.width * expected.height)
         Log.i("ExportTest", "$name: average error $average/255")
-        assertTrue("$name: average error $average/255", average <= 3.0)
+        assertTrue("$name: average error $average/255", average <= 4.0)
     }
 
     private fun channels(colour: Int) = listOf(Color.red(colour), Color.green(colour), Color.blue(colour))
