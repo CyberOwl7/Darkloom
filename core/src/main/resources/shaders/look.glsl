@@ -15,7 +15,9 @@ uniform float uStrength[MAX_STAGES];
 uniform float uHighlights[MAX_STAGES];
 uniform float uShadows[MAX_STAGES];
 uniform float uVibrance[MAX_STAGES];
-uniform vec3 uCurve[MAX_STAGES * CURVE_STEPS];
+// One row per stage. A texture, because some drivers give neighbouring pixels each other's values
+// when a uniform array is read at a place worked out per pixel.
+uniform highp sampler2D uCurve;
 // 0: ordinary encoded SDR colour. 1: linear BT.2020 HDR colour, as Media3 supplies it.
 uniform int uLinearHdr;
 
@@ -39,7 +41,7 @@ vec3 tone(vec3 v, int stage) {
 }
 
 vec3 curveSample(int stage, int index) {
-    return uCurve[stage * CURVE_STEPS + index];
+    return texelFetch(uCurve, ivec2(index, stage), 0).rgb;
 }
 
 vec3 curve(vec3 v, int stage) {
