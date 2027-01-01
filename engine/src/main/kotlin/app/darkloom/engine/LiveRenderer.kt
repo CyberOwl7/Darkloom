@@ -57,7 +57,7 @@ internal class LiveRenderer(private val match: LensMatch? = null, private val lo
             texture.updateTexImage()
             texture.getTransformMatrix(inputMatrix)
             val plain = look().uniforms()
-            val uniforms = match?.let { plain.withGain(it.gainFor(sample(), texture.timestamp)) } ?: plain
+            val uniforms = match?.let { plain.withGain(it.gainFor(sampleNow(), texture.timestamp)) } ?: plain
             val lost = mutableListOf<Any>()
             for ((key, output) in outputs) {
                 output.transform(outputMatrix, inputMatrix)
@@ -77,6 +77,12 @@ internal class LiveRenderer(private val match: LensMatch? = null, private val lo
             egl.makeOffscreenCurrent()
             val ready = sampler ?: Sampler().also { sampler = it }
             return ready.read(textureId, inputMatrix)
+        }
+
+        /** Waits for the copy, because a change of lens has to be hidden in its first frame. */
+        private fun sampleNow(): IntArray {
+            val ready = sampler ?: Sampler().also { sampler = it }
+            return ready.readNow(textureId, inputMatrix)
         }
 
         fun release() {
@@ -141,6 +147,13 @@ internal class LiveRenderer(private val match: LensMatch? = null, private val lo
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
             checkGl("sample frame")
             return last
+        }
+
+        fun readNow(textureId: Int, matrix: FloatArray): IntArray {
+            isAsked = false
+            read(textureId, matrix)
+            isAsked = false
+            return fetch()
         }
 
         private fun fetch(): IntArray {
