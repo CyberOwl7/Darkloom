@@ -73,7 +73,7 @@ jobs:
                   for failure in test.iter("failure"):
                       print(test.get("classname"), test.get("name"), (failure.text or "")[:1500], sep="\n", end="\n\n")
           PY
-          grep -rhE " (ExportTest|PathCheck) *:" --include="logcat*" */build/outputs/androidTest-results/ | sort -u | head -50 || true
+          grep -rhE " (BackgroundRecordingTest|ExportTest|PathCheck) *:" --include="logcat*" */build/outputs/androidTest-results/ | sort -u | head -50 || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
