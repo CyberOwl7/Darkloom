@@ -31,7 +31,8 @@ Put each new part in its own module (next: `photo-editor`, `video-editor`), depe
 - Favourites and trash are Android's own, so other apps see them. Android asks the user unless they allow "manage media".
 - Checking for updates sends nothing about the user or phone. Nothing else in the app may use the internet.
 - `EglSession` never terminates the EGL display, because Media3 shares it.
-- ML Kit's usage reports are cut off in `search`'s manifest. Check that before adding any other Google library.
+- ML Kit's usage reports are cut off in `search`'s manifest and in `OnPhoneContext`, which keeps it away from
+  Play services. Start ML Kit only through that, and check for reports before adding any other Google library.
 - RAW photos are saved as DNG beside a JPEG of the same name. That JPEG is not Ultra HDR, because CameraX cannot do both.
   `RawFiles` writes them, because CameraX 1.7.0 gives every DNG the settings of the first photo taken.
   Android opens a DNG lying on its side, so open one through `RawPictures` in `engine`.
