@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,6 +25,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -42,30 +44,34 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import app.darkloom.design.pressable
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
-import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 private val MONTH = DateTimeFormatter.ofPattern("LLLL yyyy")
-private val DAY = DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG)
+internal val DAY = DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG)
 
 @Composable
 internal fun MediaGrid(
     items: List<MediaItem>,
     pictures: ImageLoader,
     selection: Set<Long>,
+    bottom: Dp,
     onOpen: (MediaItem) -> Unit,
     onToggle: (MediaItem) -> Unit,
 ) {
@@ -76,6 +82,7 @@ internal fun MediaGrid(
             columns = GridCells.Adaptive(88.dp),
             state = state,
             modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = bottom),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
@@ -93,7 +100,7 @@ internal fun MediaGrid(
                 when (val entry = entries[it]) {
                     is GridEntry.Month -> Text(
                         MONTH.format(entry.month),
-                        Modifier.padding(start = 12.dp, top = 20.dp, bottom = 8.dp),
+                        Modifier.padding(start = 16.dp, top = 24.dp, bottom = 12.dp),
                         style = MaterialTheme.typography.titleMedium,
                     )
                     is GridEntry.Photo -> Cell(
@@ -105,7 +112,7 @@ internal fun MediaGrid(
                 }
             }
         }
-        if (entries.size > 150) FastScroller(state, entries, Modifier.align(Alignment.CenterEnd))
+        if (entries.size > 150) FastScroller(state, entries, Modifier.align(Alignment.TopEnd).padding(bottom = bottom))
     }
 }
 
@@ -135,7 +142,7 @@ private fun Cell(
             model = item.thumbnail,
             contentDescription = null,
             imageLoader = pictures,
-            modifier = Modifier.fillMaxSize().padding(if (isSelected) 10.dp else 0.dp),
+            modifier = if (isSelected) Modifier.fillMaxSize().padding(10.dp).clip(RoundedCornerShape(12.dp)) else Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop,
         )
         val note = if (item.isVideo) length(item.durationMs) else if (item.isRaw) "RAW" else null
@@ -143,7 +150,7 @@ private fun Cell(
             Text(
                 note,
                 Modifier.align(Alignment.BottomEnd).padding(4.dp)
-                    .background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp),
+                    .background(Color.Black.copy(alpha = 0.55f), CircleShape).padding(horizontal = 6.dp, vertical = 1.dp),
                 color = Color.White,
                 style = MaterialTheme.typography.labelSmall,
             )
@@ -157,7 +164,9 @@ private fun Cell(
         if (isSelected) {
             Icon(
                 painterResource(R.drawable.gallery_check), null,
-                Modifier.align(Alignment.TopStart).padding(4.dp), tint = MaterialTheme.colorScheme.primary,
+                Modifier.align(Alignment.TopStart).padding(4.dp).size(24.dp)
+                    .background(MaterialTheme.colorScheme.primary, CircleShape).padding(4.dp),
+                tint = MaterialTheme.colorScheme.onPrimary,
             )
         }
     }
@@ -229,7 +238,7 @@ private fun FastScroller(state: LazyGridState, entries: List<GridEntry>, modifie
 }
 
 @Composable
-internal fun AlbumGrid(library: Library, pictures: ImageLoader, onOpen: (Place) -> Unit) {
+internal fun AlbumGrid(library: Library, pictures: ImageLoader, bottom: Dp, onOpen: (Place) -> Unit) {
     val own = remember(library) {
         val favourites = library.itemsIn(Place.Favourites)
         listOf(
@@ -241,9 +250,9 @@ internal fun AlbumGrid(library: Library, pictures: ImageLoader, onOpen: (Place) 
     LazyVerticalGrid(
         columns = GridCells.Adaptive(150.dp),
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(12.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottom),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         items(own, key = { it.place.toString() }) { AlbumCard(it, pictures, onOpen) }
         if (folders.isNotEmpty()) {
@@ -257,10 +266,14 @@ internal fun AlbumGrid(library: Library, pictures: ImageLoader, onOpen: (Place) 
 
 @Composable
 private fun AlbumCard(album: Album, pictures: ImageLoader, onOpen: (Place) -> Unit) {
-    Column(Modifier.fillMaxWidth().clickable { onOpen(album.place) }) {
+    val interactions = remember { MutableInteractionSource() }
+    Column(
+        Modifier.fillMaxWidth().pressable(interactions)
+            .clickable(interactions, null, role = Role.Button) { onOpen(album.place) },
+    ) {
         Box(
-            Modifier.aspectRatio(1.4f).clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
+            Modifier.fillMaxWidth().aspectRatio(1.2f).clip(MaterialTheme.shapes.large)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             contentAlignment = Alignment.Center,
         ) {
             if (album.cover != null) {
@@ -271,18 +284,18 @@ private fun AlbumCard(album: Album, pictures: ImageLoader, onOpen: (Place) -> Un
                 val icon = when (album.place) {
                     Place.Trash -> R.drawable.gallery_delete
                     Place.Favourites -> R.drawable.gallery_favourite
-                    else -> R.drawable.gallery_add
+                    else -> R.drawable.gallery_album
                 }
-                Icon(painterResource(icon), null)
+                Icon(painterResource(icon), null, Modifier.size(32.dp), MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Text(
             album.name,
-            Modifier.padding(top = 6.dp),
+            Modifier.padding(top = 8.dp),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.bodyLarge,
+            style = MaterialTheme.typography.titleSmall,
         )
-        Text("${album.count}", style = MaterialTheme.typography.bodySmall)
+        Text("%,d".format(album.count), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     }
 }
