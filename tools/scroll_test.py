@@ -10,7 +10,7 @@ it and prints Android's own frame statistics. Needs Python 3 with Pillow, and ad
     python tools/scroll_test.py --any-library    # use the photos already on a phone and add none
 
 It uses a running emulator, even when a phone is connected too. Add --phone to use the phone instead.
-Only files in DCIM/ScrollTest are added or removed.
+Only files in DCIM/100SCROL are added or removed.
 """
 
 import argparse
@@ -25,7 +25,8 @@ import time
 from pathlib import Path
 
 PACKAGE = "app.darkloom"
-FOLDER = "/sdcard/DCIM/ScrollTest"
+# Named as cameras name their folders, because the timeline shows only those.
+FOLDER = "/sdcard/DCIM/100SCROL"
 COUNT = 10_000
 
 
@@ -66,7 +67,7 @@ def count():
     rows = adb(
         "shell",
         "content query --uri content://media/external/images/media --projection _id "
-        "--where \"relative_path='DCIM/ScrollTest/'\"",
+        "--where \"relative_path='DCIM/100SCROL/'\"",
     )
     return rows.count("Row:")
 

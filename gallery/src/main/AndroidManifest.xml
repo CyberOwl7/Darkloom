@@ -4,6 +4,8 @@
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <!-- Opens private folders. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- Off until the user turns it on. It skips Android's question before each favourite or trash. -->
     <uses-permission
         android:name="android.permission.MANAGE_MEDIA"

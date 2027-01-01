@@ -67,6 +67,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
@@ -171,6 +172,8 @@ fun PillSwitch(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     colour: Color = Shade,
+    /** Room on each side of a word. Less lets more choices fit beside each other in large text. */
+    gap: Dp = 18.dp,
     onSelect: (Int) -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -197,7 +200,7 @@ fun PillSwitch(
                         if (i != selected) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
                         onSelect(i)
                     }
-                    .defaultMinSize(minHeight = 40.dp).padding(horizontal = 18.dp),
+                    .defaultMinSize(minHeight = 40.dp).padding(horizontal = gap),
                 contentAlignment = Alignment.Center,
             ) { Text(option, color = words, maxLines = 1, style = MaterialTheme.typography.labelLarge) }
         }

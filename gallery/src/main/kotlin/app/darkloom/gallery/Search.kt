@@ -47,6 +47,8 @@ interface PhotoSearch {
     val state: Flow<State>
     fun turnOn()
     suspend fun turnOff()
+    /** Leaves out photos outside these folders, and forgets what it knows about them. */
+    suspend fun limitTo(folders: Set<Long>)
     /** Looks at photos it has not seen yet. Runs until it is done or cancelled. */
     suspend fun update()
     suspend fun find(word: String): Set<Long>

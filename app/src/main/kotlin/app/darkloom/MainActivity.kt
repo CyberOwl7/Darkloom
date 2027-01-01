@@ -1,5 +1,6 @@
 package app.darkloom
 
+import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
@@ -22,6 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.darkloom.camera.CameraModel
 import app.darkloom.camera.CameraScreen
+import app.darkloom.camera.RecordingState
 import app.darkloom.cutout.CutOutScreen
 import app.darkloom.design.DarkloomTheme
 import app.darkloom.eraser.EraserModel
@@ -37,15 +39,34 @@ import app.darkloom.video.VideoEditorScreen
 import kotlinx.coroutines.flow.map
 
 class MainActivity : ComponentActivity() {
+    /** The screen that whoever opened the app asked for. */
+    private var wanted by mutableStateOf<Screen?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // The app is always dark, so the clock and icons must be light even when the phone uses the light theme.
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
+        if (savedInstanceState == null) follow(intent)
         setContent {
             DarkloomTheme {
-                Surface(Modifier.fillMaxSize()) { Darkloom() }
+                Surface(Modifier.fillMaxSize()) { Darkloom(wanted, onShown = { wanted = null }) }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        follow(intent)
+    }
+
+    /** Each of the app's two icons opens its own part. */
+    private fun follow(intent: Intent) {
+        if (intent.action != Intent.ACTION_MAIN) return
+        wanted = if (intent.component?.className == GALLERY_ICON) Screen.GALLERY else Screen.CAMERA
+    }
+
+    private companion object {
+        const val GALLERY_ICON = "app.darkloom.Gallery"
     }
 }
 
@@ -53,7 +74,7 @@ private enum class Screen { CAMERA, GALLERY, PHOTO_EDITOR, VIDEO_EDITOR, CUT_OUT
 
 /** Joins the parts of the app, which do not know about each other. */
 @Composable
-private fun Darkloom() {
+private fun Darkloom(wanted: Screen?, onShown: () -> Unit) {
     val context = LocalContext.current
     val camera = remember { CameraModel(context.applicationContext) }
     val search = remember { InsidePhotos(PhotoIndex.get(context)) }
@@ -63,12 +84,28 @@ private fun Darkloom() {
     var editing by rememberSaveable { mutableStateOf<Uri?>(null) }
     var cutting by rememberSaveable { mutableStateOf<Uri?>(null) }
     var saved by rememberSaveable { mutableStateOf<Uri?>(null) }
+    // Whether the user came to browse, and not by way of the camera.
+    var isBrowsing by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(wanted) {
+        if (wanted == null) return@LaunchedEffect
+        // An editor stays open, because it may hold work that is not saved yet, and so does a camera that is recording.
+        val isFree = screen == Screen.GALLERY || screen == Screen.CAMERA && camera.recordingState == RecordingState.IDLE
+        if (isFree) {
+            screen = wanted
+            isBrowsing = wanted == Screen.GALLERY
+        }
+        onShown()
+    }
     when (screen) {
-        Screen.CAMERA -> CameraScreen(camera, onOpenGallery = { screen = Screen.GALLERY })
+        Screen.CAMERA -> CameraScreen(camera, onOpenGallery = {
+            isBrowsing = false
+            screen = Screen.GALLERY
+        })
         Screen.GALLERY -> {
             GalleryScreen(
                 search = search,
                 onOpenCamera = { screen = Screen.CAMERA },
+                isHome = isBrowsing,
                 onEdit = {
                     editing = it.uri
                     saved = null
@@ -117,6 +154,7 @@ private class InsidePhotos(private val index: PhotoIndex) : PhotoSearch {
     override val state = index.state.map { PhotoSearch.State(it.isOn, it.read, it.total) }
     override fun turnOn() = index.turnOn()
     override suspend fun turnOff() = index.turnOff()
+    override suspend fun limitTo(folders: Set<Long>) = index.limitTo(folders)
     override suspend fun update() = index.update()
     override suspend fun find(word: String) = index.find(word)
 }
