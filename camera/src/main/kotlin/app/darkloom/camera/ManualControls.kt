@@ -1,7 +1,10 @@
 package app.darkloom.camera
 
+import android.content.Context
+import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
@@ -86,7 +89,7 @@ internal fun standardCurve(): FloatArray {
  * Replaces everything set before, so an empty [ManualSettings] is fully automatic. [plain] is null
  * when the phone may process the picture its own way.
  */
-internal fun CameraControl.applySettings(manual: ManualSettings, plain: PlainProcessing?, watcher: ExposureWatcher) {
+internal fun CameraControl.applySettings(manual: ManualSettings, plain: PlainProcessing?, watcher: FrameWatcher) {
     applyCamera2InteropAsync {
         // Without this, CameraX adds to the earlier options and nothing could return to automatic.
         clearAllCaptureRequestOptions()
@@ -119,8 +122,55 @@ internal fun CameraControl.applySettings(manual: ManualSettings, plain: PlainPro
     }
 }
 
-/** The exposure the camera last used, so manual exposure can start from what is on screen. */
-internal class ExposureWatcher : CameraCaptureSession.CaptureCallback() {
+/**
+ * Every lens behind this camera. Android combines them into one camera and picks the lens itself, by
+ * zoom, light and distance. A phone that keeps a lens as a separate camera does not list it here.
+ */
+internal fun readLenses(context: Context, info: CameraInfo): List<Lens> {
+    val manager = context.getSystemService(CameraManager::class.java)
+    val camera = info.cameraCharacteristics
+    val standard = sensor("", camera) ?: return emptyList()
+    val sensors = camera.physicalCameraIds.mapNotNull { id ->
+        try {
+            sensor(id, manager.getCameraCharacteristics(id))
+        } catch (_: CameraAccessException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+    return lensesOf(sensors.ifEmpty { listOf(standard) }, standard)
+}
+
+private fun sensor(id: String, camera: CameraCharacteristics): Sensor? {
+    val size = camera.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE) ?: return null
+    val pixels = camera.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE_MAXIMUM_RESOLUTION)
+        ?: camera.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE) ?: return null
+    val steadying = camera.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
+    return Sensor(
+        id = id,
+        focalMm = camera.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull() ?: return null,
+        aperture = camera.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)?.firstOrNull() ?: return null,
+        widthMm = size.width,
+        heightMm = size.height,
+        pixels = pixels.width.toLong() * pixels.height,
+        closestFocus = camera.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f,
+        isSteadied = steadying?.contains(CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON) == true,
+    )
+}
+
+/** What the camera did for one picture. */
+internal data class FrameReport(
+    val timestampNs: Long,
+    /** The camera that took it, or null on a phone that does not say. */
+    val cameraId: String?,
+    val exposure: ManualSettings.Exposure?,
+    val zoom: Float?,
+)
+
+/** Hears about every picture, on a camera thread. */
+internal class FrameWatcher(private val onFrame: (FrameReport) -> Unit) : CameraCaptureSession.CaptureCallback() {
+    /** The exposure the camera last used, so manual exposure can start from what is on screen. */
     @Volatile
     var latest: ManualSettings.Exposure? = null
         private set
@@ -130,8 +180,17 @@ internal class ExposureWatcher : CameraCaptureSession.CaptureCallback() {
         request: CaptureRequest,
         result: TotalCaptureResult,
     ) {
-        val iso = result.get(CaptureResult.SENSOR_SENSITIVITY) ?: return
-        val shutter = result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: return
-        latest = ManualSettings.Exposure(iso, shutter)
+        val iso = result.get(CaptureResult.SENSOR_SENSITIVITY)
+        val shutter = result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+        val exposure = if (iso != null && shutter != null) ManualSettings.Exposure(iso, shutter) else null
+        if (exposure != null) latest = exposure
+        onFrame(
+            FrameReport(
+                timestampNs = result.get(CaptureResult.SENSOR_TIMESTAMP) ?: 0,
+                cameraId = result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID),
+                exposure = exposure,
+                zoom = result.get(CaptureResult.CONTROL_ZOOM_RATIO),
+            ),
+        )
     }
 }

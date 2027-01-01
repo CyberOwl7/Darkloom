@@ -5,6 +5,7 @@ import androidx.camera.core.CameraEffect
 import androidx.camera.core.SurfaceOutput
 import androidx.camera.core.SurfaceProcessor
 import androidx.camera.core.SurfaceRequest
+import app.darkloom.core.LensMatch
 import app.darkloom.core.Look
 import java.util.concurrent.Executor
 
@@ -25,39 +26,60 @@ class LookCameraEffect private constructor(
     ) : this(Processor(look, onFrameStats), onError)
 
     override fun close() = processor.close()
+}
 
-    private class Processor(look: () -> Look, onFrameStats: (FrameStats) -> Unit) : SurfaceProcessor {
-        private val frames = LiveFrames(look, onFrameStats, onSample = null)
-        val executor = Executor { frames.execute(it) }
+/**
+ * Hides changes of lens in the live picture and the recording alike. Call [close] once the camera has been
+ * unbound for good.
+ */
+class LensMatchEffect private constructor(
+    private val processor: Processor,
+    onError: (Throwable) -> Unit,
+) : CameraEffect(PREVIEW or VIDEO_CAPTURE, processor.executor, processor, onError), AutoCloseable {
 
-        // Used only on the thread of [frames].
-        private val outputs = mutableSetOf<SurfaceOutput>()
+    constructor(
+        match: LensMatch,
+        onError: (Throwable) -> Unit = { Log.e("LensMatchEffect", "Lens matching failed", it) },
+    ) : this(Processor({ Look.NEUTRAL }, match = match), onError)
 
-        override fun onInputSurface(request: SurfaceRequest) = frames.addInput(request)
+    override fun close() = processor.close()
+}
 
-        override fun onOutputSurface(output: SurfaceOutput) {
-            if (frames.closed) {
-                output.close()
-                return
-            }
-            outputs += output
-            val surface = output.getSurface(executor) {
-                frames.renderer.removeOutput(output)
-                outputs -= output
-                output.close()
-            }
-            frames.renderer.addOutput(
-                output, surface, output.size.width, output.size.height, output::updateTransformMatrix,
-            )
+private class Processor(
+    look: () -> Look,
+    onFrameStats: (FrameStats) -> Unit = {},
+    match: LensMatch? = null,
+) : SurfaceProcessor {
+    private val frames = LiveFrames(look, onFrameStats, onSample = null, match)
+    val executor = Executor { frames.execute(it) }
+
+    // Used only on the thread of [frames].
+    private val outputs = mutableSetOf<SurfaceOutput>()
+
+    override fun onInputSurface(request: SurfaceRequest) = frames.addInput(request)
+
+    override fun onOutputSurface(output: SurfaceOutput) {
+        if (frames.closed) {
+            output.close()
+            return
         }
-
-        fun close() = frames.close {
-            outputs.forEach {
-                frames.renderer.removeOutput(it)
-                it.close()
-            }
-            outputs.clear()
+        outputs += output
+        val surface = output.getSurface(executor) {
+            frames.renderer.removeOutput(output)
+            outputs -= output
+            output.close()
         }
+        frames.renderer.addOutput(
+            output, surface, output.size.width, output.size.height, output::updateTransformMatrix,
+        )
+    }
+
+    fun close() = frames.close {
+        outputs.forEach {
+            frames.renderer.removeOutput(it)
+            it.close()
+        }
+        outputs.clear()
     }
 }
 

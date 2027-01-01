@@ -6,15 +6,17 @@ import android.opengl.EGLSurface
 import android.opengl.GLES11Ext
 import android.opengl.GLES30
 import android.view.Surface
+import app.darkloom.core.LensMatch
 import app.darkloom.core.Look
 import app.darkloom.core.LookShader
 import java.nio.ByteBuffer
 
 /**
  * Draws live frames through the look, from input surfaces to any number of output surfaces. It
- * knows nothing about CameraX, so tests can feed it a known picture. Use it on one thread only.
+ * knows nothing about CameraX, so tests can feed it a known picture. Use it on one thread only. [match]
+ * evens out the light of each frame before the look.
  */
-internal class LiveRenderer(private val look: () -> Look) : AutoCloseable {
+internal class LiveRenderer(private val look: () -> Look, private val match: LensMatch? = null) : AutoCloseable {
     private val egl = EglSession()
     private val program = LookProgram(LookShader.Input.EXTERNAL)
     private val outputs = mutableMapOf<Any, Output>()
@@ -54,7 +56,8 @@ internal class LiveRenderer(private val look: () -> Look) : AutoCloseable {
             egl.makeOffscreenCurrent()
             texture.updateTexImage()
             texture.getTransformMatrix(inputMatrix)
-            val uniforms = look().uniforms()
+            val plain = look().uniforms()
+            val uniforms = match?.let { plain.withGain(it.gainFor(sample(), texture.timestamp)) } ?: plain
             val lost = mutableListOf<Any>()
             for ((key, output) in outputs) {
                 output.transform(outputMatrix, inputMatrix)

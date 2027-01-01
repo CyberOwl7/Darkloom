@@ -76,6 +76,10 @@ internal fun ControlPanel(
             }
         }
 
+        model.lens?.let { lens ->
+            Choices("Lens") { Text(lens.label, color = Color.White, style = MaterialTheme.typography.bodyMedium) }
+        }
+
         val exposure = manual.exposure
         val steps = features.exposureSteps
         if (exposure == null && steps.first < steps.last) {
@@ -104,7 +108,8 @@ internal fun ControlPanel(
                 ) { model.change(manual.copy(exposure = exposure.copy(shutterNs = shutterAt(it, shutter)))) }
             }
         }
-        limits.closestFocus?.let { closest ->
+        // Each lens has its own closest distance.
+        limits.closestFocus?.let { widest -> model.lens?.closestFocus?.takeIf { it > 0f } ?: widest }?.let { closest ->
             Choices("Focus") {
                 Choice("Auto", manual.focus == null) { model.change(manual.copy(focus = null)) }
                 Choice("Manual", manual.focus != null) {

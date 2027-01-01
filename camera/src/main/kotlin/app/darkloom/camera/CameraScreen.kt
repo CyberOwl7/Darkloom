@@ -285,12 +285,13 @@ private fun Viewfinder(model: CameraModel, showGrid: Boolean) {
         if (live == null) {
             CameraXViewfinder(
                 surfaceRequest = request,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().pinchToZoom(model),
                 alignment = Alignment.Center,
                 contentScale = ContentScale.Fit,
                 isTapToFocusEnabled = model.manual.focus == null,
                 onTapToFocus = { offset, _ -> tap = offset },
-                isPinchToZoomEnabled = true,
+                // The model smooths the zoom. CameraX would set it directly.
+                isPinchToZoomEnabled = false,
             )
         } else {
             LiveViewfinder(model, live, onTapToFocus = { tap = it })
@@ -363,7 +364,10 @@ private fun RecordingTime(model: CameraModel) {
 @Composable
 private fun ZoomButtons(model: CameraModel) {
     val zoom = model.zoom ?: return
-    val steps = remember(zoom.minZoomRatio, zoom.maxZoomRatio) { zoomSteps(zoom.minZoomRatio, zoom.maxZoomRatio) }
+    val lenses = model.features.lenses
+    val steps = remember(zoom.minZoomRatio, zoom.maxZoomRatio, lenses) {
+        zoomSteps(zoom.minZoomRatio, zoom.maxZoomRatio, lenses)
+    }
     val active = steps.lastOrNull { it <= zoom.zoomRatio + 0.01f } ?: steps.first()
     Row(
         Modifier.padding(4.dp).background(SHADE, CircleShape),
