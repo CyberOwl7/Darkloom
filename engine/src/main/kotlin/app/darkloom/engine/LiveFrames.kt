@@ -40,7 +40,7 @@ internal class LiveFrames(
             if (!closed) {
                 val start = SystemClock.elapsedRealtimeNanos()
                 input.drawFrame()
-                if (onSample != null && frame++ % FRAMES_PER_SAMPLE == 0) onSample(input.sample())
+                if (onSample != null && frame++ % FRAMES_PER_SAMPLE == 0) input.sample()?.let(onSample)
                 meter.add(start, SystemClock.elapsedRealtimeNanos())?.let(onFrameStats)
             }
         }, handler)

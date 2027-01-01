@@ -50,7 +50,10 @@ class PathCheck(private val context: Context) {
     internal fun cameraSample(): IntArray {
         var sample = IntArray(0)
         // A strong look on screen must not reach the sample.
-        camera(Look.TEST) { sample = it.sample() }
+        camera(Look.TEST) {
+            it.sample()
+            sample = checkNotNull(it.sample())
+        }
         return sample
     }
 

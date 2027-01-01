@@ -13,7 +13,8 @@ Everything stays on the phone: no account, cloud or analytics.
   screen; CameraX refuses effects beside Ultra HDR and RAW photos), `PathCheck` (compares the paths).
 - `design`: the look of every screen. `DarkloomTheme` (colours, type, corners), `Controls` (buttons, switches, sliders, empty screens).
 - `camera`: `CameraModel` runs CameraX and holds the screen's state. Only `ManualControls` and `RawFiles` use Camera2.
-  `PhotoStyle.NATURAL` asks the phone for the standard sRGB curve and no sharpening. `ENHANCED` keeps the phone's
+  `PhotoStyle.NATURAL` asks the phone for the standard sRGB curve and no sharpening. `LightMeter` brightens that
+  curve, because phones such as the Pixel expose low and count on their own curve to make up for it. `ENHANCED` keeps the phone's
   processing and adds `AutoLook`: live through `LookPreview` and `LiveViewfinder`, and on the saved photo through `PhotoDeveloper`,
   which measures the photo itself because it can differ from the preview (flash, HDR). RAW + JPEG always uses NATURAL. Video has no look yet.
 - `gallery`: `MediaLibrary` reads MediaStore, `GalleryViewModel` joins it with the user's albums (Room, ids only),

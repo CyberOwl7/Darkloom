@@ -499,7 +499,7 @@ internal fun RowScope.ItemActions(
     }
 }
 
-/** Editing would keep only the first picture of an animation. There is no video editor yet. */
+/** Editing would keep only the first picture of an animation. */
 private val MediaItem.canEdit get() = mimeType != "image/gif"
 
 /** Android passes shared items in one message, which has a size limit. */
