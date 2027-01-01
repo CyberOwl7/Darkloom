@@ -15,6 +15,7 @@ import androidx.camera.camera2.interop.cameraCharacteristics
 import androidx.camera.core.CameraControl
 import androidx.camera.core.CameraInfo
 import app.darkloom.core.LookMath
+import kotlin.math.pow
 
 /** Reaches past CameraX to Camera2, for controls CameraX does not have. */
 
@@ -63,22 +64,30 @@ internal fun plainProcessing(info: CameraInfo): PlainProcessing {
     val edges = camera.get(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES)?.toSet().orEmpty()
     return PlainProcessing(
         curve = when {
-            CameraMetadata.TONEMAP_MODE_PRESET_CURVE in curves -> PlainProcessing.Curve.PRESET
+            // Only a curve of our own can also brighten the picture.
             CameraMetadata.TONEMAP_MODE_CONTRAST_CURVE in curves -> PlainProcessing.Curve.POINTS
+            CameraMetadata.TONEMAP_MODE_PRESET_CURVE in curves -> PlainProcessing.Curve.PRESET
             else -> null
         },
         canSkipSharpening = CameraMetadata.EDGE_MODE_OFF in edges,
     )
 }
 
-/** The sRGB curve as in and out pairs. Dark tones bend most, so the points sit closer together there. */
-internal fun standardCurve(): FloatArray {
+/**
+ * The sRGB curve as in and out pairs, after making the light [brightening] stops stronger. Dark tones bend most, so
+ * the points sit closer together there.
+ */
+internal fun standardCurve(brightening: Float = 0f): FloatArray {
     val points = 32 // Every phone that takes a curve takes at least 64.
+    val gain = 2f.pow(brightening)
+    // A brightened curve reaches white early and needs one more point to stay there.
+    val last = if (gain > 1f) points - 2 else points - 1
     return FloatArray(points * 2) { i ->
-        val position = (i / 2) / (points - 1f)
+        val position = (i / 2) / last.toFloat()
         val linear = position * position
         when {
-            i % 2 == 0 -> linear
+            i / 2 > last -> 1f
+            i % 2 == 0 -> linear / gain
             linear == 1f -> 1f // Rounding would leave white just below 1.
             else -> LookMath.toEncoded(linear)
         }
@@ -87,9 +96,9 @@ internal fun standardCurve(): FloatArray {
 
 /**
  * Replaces everything set before, so an empty [ManualSettings] is fully automatic. [plain] is null
- * when the phone may process the picture its own way.
+ * when the phone may process the picture its own way, and then [brightening] does nothing.
  */
-internal fun CameraControl.applySettings(manual: ManualSettings, plain: PlainProcessing?, watcher: FrameWatcher) {
+internal fun CameraControl.applySettings(manual: ManualSettings, plain: PlainProcessing?, brightening: Float, watcher: FrameWatcher) {
     applyCamera2InteropAsync {
         // Without this, CameraX adds to the earlier options and nothing could return to automatic.
         clearAllCaptureRequestOptions()
@@ -100,7 +109,7 @@ internal fun CameraControl.applySettings(manual: ManualSettings, plain: PlainPro
                 setCaptureRequestOption(CaptureRequest.TONEMAP_PRESET_CURVE, CameraMetadata.TONEMAP_PRESET_CURVE_SRGB)
             }
             PlainProcessing.Curve.POINTS -> {
-                val curve = standardCurve()
+                val curve = standardCurve(brightening)
                 setCaptureRequestOption(CaptureRequest.TONEMAP_MODE, CameraMetadata.TONEMAP_MODE_CONTRAST_CURVE)
                 setCaptureRequestOption(CaptureRequest.TONEMAP_CURVE, TonemapCurve(curve, curve, curve))
             }
@@ -159,6 +168,9 @@ private fun sensor(id: String, camera: CameraCharacteristics): Sensor? {
     )
 }
 
+/** What one lens did. Without [lensId], or if the phone leaves it out, what the whole camera did. */
+internal fun TotalCaptureResult.of(lensId: String?): TotalCaptureResult = physicalCameraTotalResults[lensId] ?: this
+
 /** What the camera did for one picture. */
 internal data class FrameReport(
     val timestampNs: Long,
@@ -168,8 +180,11 @@ internal data class FrameReport(
     val zoom: Float?,
 )
 
-/** Hears about every picture, on a camera thread. */
-internal class FrameWatcher(private val onFrame: (FrameReport) -> Unit) : CameraCaptureSession.CaptureCallback() {
+/** Hears about every picture, on a camera thread. [lensId] is set when one lens was opened by itself. */
+internal class FrameWatcher(
+    private val lensId: String? = null,
+    private val onFrame: (FrameReport) -> Unit,
+) : CameraCaptureSession.CaptureCallback() {
     /** The exposure the camera last used, so manual exposure can start from what is on screen. */
     @Volatile
     var latest: ManualSettings.Exposure? = null
@@ -180,14 +195,15 @@ internal class FrameWatcher(private val onFrame: (FrameReport) -> Unit) : Camera
         request: CaptureRequest,
         result: TotalCaptureResult,
     ) {
-        val iso = result.get(CaptureResult.SENSOR_SENSITIVITY)
-        val shutter = result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+        val own = result.of(lensId)
+        val iso = own.get(CaptureResult.SENSOR_SENSITIVITY)
+        val shutter = own.get(CaptureResult.SENSOR_EXPOSURE_TIME)
         val exposure = if (iso != null && shutter != null) ManualSettings.Exposure(iso, shutter) else null
         if (exposure != null) latest = exposure
         onFrame(
             FrameReport(
                 timestampNs = result.get(CaptureResult.SENSOR_TIMESTAMP) ?: 0,
-                cameraId = result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID),
+                cameraId = lensId ?: result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID),
                 exposure = exposure,
                 zoom = result.get(CaptureResult.CONTROL_ZOOM_RATIO),
             ),

@@ -56,7 +56,7 @@ class LivePreviewTest {
         val intent = Intent(context, ComponentActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         activity = instrumentation.startActivitySync(intent) as ComponentActivity
         onMain {
-            model = CameraModel(context) { _, _, _ -> look }
+            model = CameraModel(context) { _, _, _, _ -> look }
             model.pickStyle(PhotoStyle.NATURAL)
             activity.setContent { content() }
         }

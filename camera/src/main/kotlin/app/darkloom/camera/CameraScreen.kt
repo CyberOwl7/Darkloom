@@ -138,7 +138,7 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
     var countdownJob by remember { mutableStateOf<Job?>(null) }
     val recording = model.recordingState != RecordingState.IDLE
 
-    LaunchedEffect(owner, model.mode, model.style, model.facing, model.quality, model.raw) { model.run(owner) }
+    LaunchedEffect(owner, model.mode, model.style, model.facing, model.quality, model.raw, model.rawZoom) { model.run(owner) }
     LaunchedEffect(model.lastSaved) { model.loadLastCapture() }
     LaunchedEffect(model.message) {
         if (model.message != null) {
@@ -363,12 +363,9 @@ private fun RecordingTime(model: CameraModel) {
 
 @Composable
 private fun ZoomButtons(model: CameraModel) {
-    val zoom = model.zoom ?: return
-    val lenses = model.features.lenses
-    val steps = remember(zoom.minZoomRatio, zoom.maxZoomRatio, lenses) {
-        zoomSteps(zoom.minZoomRatio, zoom.maxZoomRatio, lenses)
-    }
-    val active = steps.lastOrNull { it <= zoom.zoomRatio + 0.01f } ?: steps.first()
+    val steps = model.zoomSteps.ifEmpty { return }
+    val zoom = model.shownZoom
+    val active = steps.lastOrNull { it <= zoom + 0.01f } ?: steps.first()
     Row(
         Modifier.padding(4.dp).background(SHADE, CircleShape),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -376,7 +373,7 @@ private fun ZoomButtons(model: CameraModel) {
         for (step in steps) {
             TextButton(onClick = { model.zoomTo(step) }) {
                 Text(
-                    zoomLabel(if (step == active) zoom.zoomRatio else step),
+                    zoomLabel(if (step == active) zoom else step),
                     color = if (step == active) MaterialTheme.colorScheme.primary else Color.White,
                 )
             }

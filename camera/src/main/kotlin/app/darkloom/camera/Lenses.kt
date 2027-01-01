@@ -25,6 +25,8 @@ data class Sensor(
 data class Lens(
     /** Every camera that looks through this glass. */
     val ids: Set<String>,
+    /** The one of them that shows the whole view. */
+    val mainId: String,
     /** The zoom at which this lens shows its whole view. 1 is the phone's standard view. */
     val zoom: Float,
     val equivalentMm: Int,
@@ -48,6 +50,7 @@ fun lensesOf(sensors: List<Sensor>, standard: Sensor): List<Lens> =
         val whole = same.minBy { it.equivalentMm }
         Lens(
             ids = same.map { it.id }.toSet(),
+            mainId = whole.id,
             zoom = whole.equivalentMm / standard.equivalentMm,
             equivalentMm = whole.equivalentMm.roundToInt(),
             aperture = whole.aperture,
@@ -71,5 +74,8 @@ fun zoomSteps(min: Float, max: Float, lenses: List<Lens> = emptyList()): List<Fl
         addAll((telephoto + between).distinct().sorted().filter { it <= max })
     }
 }
+
+/** The lens to open for a RAW photo at this zoom. It has to show at least that view, because RAW cannot be enlarged. */
+fun lensAt(zoom: Float, lenses: List<Lens>): Lens? = lenses.lastOrNull { it.zoom <= zoom * 1.02f } ?: lenses.firstOrNull()
 
 private const val FILM_DIAGONAL_MM = 43.27f

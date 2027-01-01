@@ -1,11 +1,15 @@
 package app.darkloom.camera
 
 import android.Manifest
+import android.content.ContentUris
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.ImageDecoder
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.SystemClock
+import android.provider.MediaStore
+import android.provider.MediaStore.MediaColumns
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -16,7 +20,9 @@ import androidx.camera.video.Quality
 import androidx.compose.runtime.key
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.exifinterface.media.ExifInterface
 import app.darkloom.core.LookMath
+import app.darkloom.engine.RawPictures
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -28,6 +34,7 @@ import org.junit.runner.RunWith
 import kotlin.math.abs
 import kotlin.math.log2
 import kotlin.math.pow
+import kotlin.math.sqrt
 
 /** Records with the real camera while zooming. Every video it makes is deleted again. */
 @RunWith(AndroidJUnit4::class)
@@ -90,6 +97,86 @@ class LensSwitchTest {
             }
         }
         assertTrue(jumps.joinToString("; "), jumps.isEmpty())
+    }
+
+    /**
+     * Needs the same phone and scene. Each RAW photo has to come from the lens that was picked and show what the
+     * JPEG beside it shows.
+     */
+    @Test fun eachLensTakesItsOwnRaw() {
+        open(CameraMode.PHOTO)
+        val lenses = model.features.lenses
+        assumeTrue("One lens", lenses.size > 1)
+        assumeTrue("No RAW", model.features.hasRaw)
+        onMain { model.saveRaw(true) }
+        val wrong = mutableListOf<String>()
+        for (lens in lenses) {
+            onMain { model.zoomTo(lens.zoom) }
+            // The camera opens again for each lens.
+            SystemClock.sleep(1_000)
+            waitFor("${lens.name} did not open: ${model.message}") {
+                model.surface != null && abs(model.shownZoom / lens.zoom - 1) < 0.05f
+            }
+            SystemClock.sleep(2_000)
+            onMain { model.takePhoto() }
+            waitFor("No photo through ${lens.name}") { !model.takingPhoto }
+            val files = ownPhotos()
+            try {
+                val raw = files.entries.find { it.value == RAW_TYPE }?.key
+                val jpeg = files.entries.find { it.value == "image/jpeg" }?.key
+                if (raw == null || jpeg == null) {
+                    wrong += "${lens.name}: saved only ${files.values}"
+                    continue
+                }
+                val (rawFocal, jpegFocal) = listOf(raw, jpeg).map(::focalLength)
+                val rawPicture = small(RawPictures.open(context.contentResolver, raw, 640))
+                val jpegPicture = small(ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, jpeg)) { decoder, _, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                })
+                val likeness = likeness(rawPicture, jpegPicture)
+                val colour = listOf(16, 8, 0).map { shift -> step(jpegPicture, rawPicture, shift) }
+                Log.i(TAG, "RAW ${lens.label}: focal length $rawFocal mm, JPEG $jpegFocal mm, likeness $likeness, " +
+                    "RAW brighter by $colour stops")
+                if (abs(rawFocal / jpegFocal - 1) > 0.02 || likeness < 0.8) wrong += "${lens.name}: $rawFocal and $jpegFocal mm, likeness $likeness"
+            } finally {
+                files.keys.forEach { context.contentResolver.delete(it, null, null) }
+            }
+        }
+        assertTrue(wrong.joinToString("; "), wrong.isEmpty())
+    }
+
+    /** The photos this test made, with their types. */
+    private fun ownPhotos(): Map<Uri, String> {
+        val images = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val columns = arrayOf(MediaColumns._ID, MediaColumns.MIME_TYPE)
+        return context.contentResolver.query(
+            images, columns, "${MediaColumns.OWNER_PACKAGE_NAME} = ?", arrayOf(context.packageName), null,
+        )?.use { rows ->
+            buildMap { while (rows.moveToNext()) put(ContentUris.withAppendedId(images, rows.getLong(0)), rows.getString(1)) }
+        }.orEmpty()
+    }
+
+    private fun focalLength(uri: Uri): Double = context.contentResolver.openInputStream(uri)!!.use {
+        ExifInterface(it).getAttributeDouble(ExifInterface.TAG_FOCAL_LENGTH, 0.0)
+    }
+
+    private fun small(picture: Bitmap): IntArray {
+        // Upright photos are tall, and the numbers only need the same shape on both sides.
+        val pixels = IntArray(WIDTH * HEIGHT)
+        Bitmap.createScaledBitmap(picture, WIDTH, HEIGHT, true).getPixels(pixels, 0, WIDTH, 0, 0, WIDTH, HEIGHT)
+        return pixels
+    }
+
+    /** 1 for the same picture, around 0 for two that have nothing in common. Brightness and contrast do not count. */
+    private fun likeness(one: IntArray, other: IntArray): Double {
+        fun tones(pixels: IntArray): List<Double> {
+            val greens = pixels.map { ((it shr 8) and 0xFF).toDouble() }
+            val middle = greens.average()
+            return greens.map { it - middle }
+        }
+        val a = tones(one)
+        val b = tones(other)
+        return a.indices.sumOf { a[it] * b[it] } / sqrt(a.sumOf { it * it } * b.sumOf { it * it })
     }
 
     /** The biggest step in brightness or colour between two pictures, or null if the lens never changed. */
@@ -164,11 +251,13 @@ class LensSwitchTest {
         }
     }
 
-    private fun openVideo(matching: Boolean) {
+    private fun openVideo(matching: Boolean) = open(CameraMode.VIDEO, matching)
+
+    private fun open(mode: CameraMode, matching: Boolean? = null) {
         onMain {
             model = CameraModel(context)
             model.matchLenses = matching
-            model.switchMode(CameraMode.VIDEO)
+            model.switchMode(mode)
             val shown = model
             activity.setContent { key(shown) { CameraScreen(shown, onOpenGallery = {}) } }
         }

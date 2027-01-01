@@ -43,7 +43,10 @@ internal const val RAW_TYPE = "image/x-adobe-dng"
  * Takes a RAW photo (DNG) and its JPEG. CameraX can save both itself, but gives every DNG the time, exposure and
  * white balance of the first one, because it makes one [DngCreator] and keeps it.
  */
-internal class RawFiles(private val resolver: ContentResolver) {
+internal class RawFiles(
+    private val resolver: ContentResolver,
+    private val lensCharacteristics: (String) -> CameraCharacteristics,
+) {
     private val results = StillResults()
 
     /** Call this while setting up the camera: a DNG needs what the camera reports about its photo. */
@@ -51,18 +54,22 @@ internal class RawFiles(private val resolver: ContentResolver) {
         builder.camera2Interop { stillCaptureCallback = results }
     }
 
-    /** Returns the files it could save, at most two. [newFile] describes one from its extension and type. */
+    /**
+     * Returns the files it could save, at most two. [lensId] is the lens that was opened by itself, if any: its
+     * DNG needs its own colours and noise. [newFile] describes a file from its extension and type.
+     */
     suspend fun take(
         capture: ImageCapture,
         camera: CameraInfo,
+        lensId: String?,
         newFile: (extension: String, mimeType: String) -> ContentValues,
     ): List<Uri> {
         val saved = mutableListOf<Uri>()
-        val characteristics = camera.cameraCharacteristics
+        val characteristics = if (lensId == null) camera.cameraCharacteristics else lensCharacteristics(lensId)
         capture.takeBoth().flowOn(Dispatchers.Main).collect { photo ->
             val uri = when (photo) {
                 is Taken.Jpeg -> save(newFile("jpg", "image/jpeg"), photo.orientation) { it.write(photo.bytes) }
-                is Taken.Raw -> results.at(photo.timestamp)?.let { result ->
+                is Taken.Raw -> results.at(photo.timestamp, lensId)?.let { result ->
                     save(newFile("dng", RAW_TYPE)) { photo.writeDng(it, characteristics, result) }
                 }
             }
@@ -183,7 +190,11 @@ private class StillResults : CameraCaptureSession.CaptureCallback() {
         latest.update { (it + result).takeLast(4) }
     }
 
-    suspend fun at(timestamp: Long): TotalCaptureResult? = withTimeoutOrNull(2_000) {
-        latest.mapNotNull { all -> all.find { it.get(CaptureResult.SENSOR_TIMESTAMP) == timestamp } }.first()
+    suspend fun at(timestamp: Long, lensId: String?): TotalCaptureResult? = withTimeoutOrNull(2_000) {
+        latest.mapNotNull { all ->
+            // Two lenses can report slightly different times for one photo.
+            all.find { it.of(lensId).get(CaptureResult.SENSOR_TIMESTAMP) == timestamp }
+                ?: all.find { it.get(CaptureResult.SENSOR_TIMESTAMP) == timestamp }
+        }.first().of(lensId)
     }
 }

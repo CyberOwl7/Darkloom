@@ -43,6 +43,12 @@ class LensesTest {
         assertEquals(5333, limits.sameLight(exposure.copy(iso = 4000), main, telephoto).iso)
     }
 
+    @Test fun rawUsesALensThatShowsAtLeastTheWantedView() {
+        val lenses = lensesOf(pixel, main)
+        fun idAt(zoom: Float) = lensAt(zoom, lenses)?.mainId
+        assertEquals(listOf("3", "3", "2", "2", "4", "4"), listOf(0.5f, 0.9f, 1f, 4.3f, lenses[2].zoom, 20f).map(::idAt))
+    }
+
     @Test fun zoomButtonsFollowTheLenses() {
         assertEquals(listOf(0.5f, 1f, 2f, 5f, 10f), zoomSteps(0.5f, 30f, lensesOf(pixel, main)))
         val threeTimes = lensesOf(listOf(main, sensor("4", 20.7f, 2f, 9.792f, 7.373f, 12)), main)
