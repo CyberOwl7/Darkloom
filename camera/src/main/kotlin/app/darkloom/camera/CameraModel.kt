@@ -165,6 +165,9 @@ class CameraModel internal constructor(
     /** A night photo is being taken, which can last several seconds. */
     var holdStill by mutableStateOf(false)
         private set
+    /** The phone has all it needs for the night photo and is putting it together, so it may move again. */
+    var canMove by mutableStateOf(false)
+        private set
 
     var surface by mutableStateOf<SurfaceRequest?>(null)
         private set
@@ -458,6 +461,7 @@ class CameraModel internal constructor(
 
     private fun endNightPhoto() {
         holdStill = false
+        canMove = false
         takingPhoto = false
     }
 
@@ -1036,6 +1040,14 @@ class CameraModel internal constructor(
                 saving.launch {
                     val developed = developer.develop(enhanced) { chooseLook(it, keepExposure, keepWhite, iso) }
                     if (developed != null) lastSaved = developed else message = "The photo was not saved"
+                }
+            }
+
+            // Only a night photo reports this, and not on every phone.
+            override fun onCaptureProcessProgressed(progress: Int) {
+                if (holdStill && !canMove) {
+                    canMove = true
+                    Log.i(TAG, "The phone may move, $progress% done")
                 }
             }
 

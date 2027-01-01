@@ -184,7 +184,11 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
             if (recording) RecordingTime(model)
             RoundButton(R.drawable.camera_tune, "Camera controls") { showPanel = !showPanel }
         }
-        (model.problem ?: if (model.holdStill) "Hold still" else model.message)?.let { Notice(it) }
+        (model.problem ?: when {
+            model.canMove -> "Saving the photo"
+            model.holdStill -> "Hold still"
+            else -> model.message
+        })?.let { Notice(it) }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             if (countdown > 0) {
                 // The dark circle keeps the number readable over a bright scene.
