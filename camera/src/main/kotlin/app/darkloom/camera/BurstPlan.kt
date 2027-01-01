@@ -22,7 +22,7 @@ internal data class BurstPlan(val exposure: ManualSettings.Exposure, val picture
             val isos = limits.iso ?: return null
             val shutters = limits.shutterNs ?: return null
             // Zooming in enlarges the shaking too.
-            val steady = (LONGEST_NS / maxOf(zoom, 1f)).toLong()
+            val steady = (LONGEST_NS / maxOf(zoom, 1f).toDouble()).toLong()
             val atLowestIso = (light / isos.first * 1e9).toLong()
             val shutter = minOf(steady, atLowestIso).coerceIn(shutters)
             val iso = (light / (shutter / 1e9)).roundToInt().coerceIn(isos)
