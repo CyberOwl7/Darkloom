@@ -171,9 +171,10 @@ internal val SIDE = 20.dp
 /** Enough for four sliders. */
 private val PANEL = 208.dp
 
+/** Narrow enough that most phones show half of a seventh tool, so that people see there are more. */
 @Composable
 private fun Tool(icon: Int, label: String, enabled: Boolean = true, on: Boolean = false, onClick: () -> Unit) =
-    ToolButton(icon, label, Modifier.padding(horizontal = 4.dp).widthIn(min = 56.dp), enabled = enabled, isOn = on, onClick = onClick)
+    ToolButton(icon, label, Modifier.padding(horizontal = 4.dp).widthIn(min = 54.dp), enabled = enabled, isOn = on, onClick = onClick)
 
 @Composable
 private fun SpeedPanel(clip: Clip, onPick: (Float) -> Unit) {
