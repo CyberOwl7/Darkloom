@@ -53,8 +53,11 @@ class LensSwitchTest {
         openVideo(matching = true)
         record({
             SystemClock.sleep(500)
-            onMain { model.zoomTo(2f) }
-            waitFor("The zoom did not arrive") { model.zoom?.zoomRatio == 2f }
+            // Some emulator cameras cannot zoom at all.
+            val target = minOf(2f, checkNotNull(model.zoom).maxZoomRatio)
+            onMain { model.zoomTo(target) }
+            waitFor("The zoom did not reach $target") { abs((model.zoom?.zoomRatio ?: 0f) - target) < 0.01f }
+            SystemClock.sleep(500)
         }) { video ->
             val width = video.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toInt()
             val height = video.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toInt()
