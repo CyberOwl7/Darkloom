@@ -8,6 +8,7 @@ import android.graphics.ImageDecoder
 import android.hardware.camera2.CaptureResult
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
@@ -453,10 +454,14 @@ class LensSwitchTest {
         const val WIDTH = 160
         const val HEIGHT = 90
         const val REACH = 8
-        val LENS_KEYS = listOf(
+        val LENS_KEYS = listOfNotNull(
             CaptureResult.LENS_OPTICAL_STABILIZATION_MODE, CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE, CaptureResult.LENS_STATE,
             CaptureResult.LENS_FOCUS_DISTANCE, CaptureResult.CONTROL_AF_STATE, CaptureResult.SCALER_CROP_REGION,
-            CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_SENSOR_CROP_REGION,
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_SENSOR_CROP_REGION
+            } else {
+                null
+            },
         )
     }
 }
