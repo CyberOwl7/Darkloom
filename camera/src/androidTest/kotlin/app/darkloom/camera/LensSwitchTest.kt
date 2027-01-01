@@ -285,8 +285,8 @@ class LensSwitchTest {
                 val (old, new) = pair
                 Log.i(TAG, "$title: picture ${i + 1} at ${new.zoom}x, camera ${old.cameraId} to ${new.cameraId}, " +
                     "${old.exposure} to ${new.exposure}, six later ${reports.getOrNull(i + 7)?.exposure}")
-                // Whether the lens's own steadying holds it to one side.
-                for (at in listOf(i, i + 1, i + 7, i + 31)) {
+                // Whether the lens's own steadying holds it to one side, or the phone uses another part of the sensor.
+                for (at in listOf(i - 30, i, i + 1, i + 7, i + 31)) {
                     val result = reports.getOrNull(at)?.result ?: continue
                     Log.i(TAG, "$title: picture $at, " + LENS_KEYS.joinToString { "${it.name.substringAfter('.')} ${result.get(it)}" } +
                         ", moved by steadying " + result.get(CaptureResult.STATISTICS_OIS_SAMPLES)?.firstOrNull())
@@ -367,7 +367,7 @@ class LensSwitchTest {
         val far = (-width * 2 / 5..width * 2 / 5).flatMap { x -> (-height * 2 / 5..height * 2 / 5).map { y -> x to y } }
             .filter { (x, y) -> abs(x) > width / 10 || abs(y) > height / 10 }
             .minBy { (x, y) -> difference(x, y) }
-        return if (difference(far.first, far.second) < 0.6f * close) far.first * 4 to far.second * 4 else null
+        return if (difference(far.first, far.second) < 0.8f * close) far.first * 4 to far.second * 4 else null
     }
 
     /** The share of the picture that is darker than each place, so that brightness does not count. */
@@ -456,6 +456,7 @@ class LensSwitchTest {
         val LENS_KEYS = listOf(
             CaptureResult.LENS_OPTICAL_STABILIZATION_MODE, CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE, CaptureResult.LENS_STATE,
             CaptureResult.LENS_FOCUS_DISTANCE, CaptureResult.CONTROL_AF_STATE, CaptureResult.SCALER_CROP_REGION,
+            CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_SENSOR_CROP_REGION,
         )
     }
 }
