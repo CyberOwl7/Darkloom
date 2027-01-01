@@ -2,6 +2,7 @@ package app.darkloom.photoeditor
 
 import app.darkloom.core.Framing
 import app.darkloom.core.Look
+import app.darkloom.core.RawSettings
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -88,5 +89,24 @@ class EditTest {
         val line = Stroke(-1, 0.01f, listOf(0f, 0.5f, 1f, 0.5f))
         assertEquals(20f, place.distance(line, 50f, 70f), 0.01f)
         assertEquals(10f, place.distance(line.copy(points = listOf(0.5f, 0.5f)), 60f, 50f), 0.01f)
+    }
+
+    @Test fun editsSavedBeforeRawExistedStillOpen() {
+        val edit = Json.decodeFromString<Edit>("""{"look":{"exposure":0.5},"marks":[]}""")
+        assertEquals(Edit(Look(exposure = 0.5f)), edit)
+        val raw = Edit(raw = RawSettings(exposure = -1f, kelvin = 4000f))
+        assertEquals(raw, Json.decodeFromString<Edit>(Json.encodeToString(raw)))
+    }
+
+    @Test fun theModelSeesWhatIsCoveredAndItsSurroundings() {
+        fun around(x: Float, y: Float, size: Float, width: Int = 4000, height: Int = 3000) =
+            Surroundings.of(Removal(listOf(Stroke(0, size, listOf(x, y)))), width, height)
+        // 400 pixels covered in the middle, so 800 are seen.
+        assertEquals(Surroundings(1600, 1100, 800, 800), around(0.5f, 0.5f, 0.1f))
+        // Small things still get the model's full resolution, and the corner stays inside the photo.
+        assertEquals(Surroundings(0, 0, 512, 512), around(0f, 0f, 0.01f))
+        assertEquals(Surroundings(0, 0, 4000, 3000), around(0.5f, 0.5f, 0.9f))
+        assertEquals(Surroundings(0, 0, 300, 200), around(0.5f, 0.5f, 0.1f, 300, 200))
+        assertNull(around(1.5f, 0.5f, 0.1f))
     }
 }

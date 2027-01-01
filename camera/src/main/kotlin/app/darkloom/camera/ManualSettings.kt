@@ -32,6 +32,15 @@ data class ManualLimits(
         iso = iso?.let { exposure.iso.coerceIn(it) } ?: exposure.iso,
         shutterNs = shutterNs?.let { exposure.shutterNs.coerceIn(it) } ?: exposure.shutterNs,
     )
+
+    /**
+     * The exposure that makes the picture as bright through another lens. Only ISO changes, because shutter
+     * time also decides how movement looks. ISO may reach its limit before the light is the same.
+     */
+    fun sameLight(exposure: ManualSettings.Exposure, from: Lens, to: Lens): ManualSettings.Exposure {
+        val darker = to.aperture / from.aperture
+        return clamp(exposure.copy(iso = (exposure.iso * darker * darker).roundToInt()))
+    }
 }
 
 /** Longer exposures would freeze the preview for as long as they last. */
@@ -59,13 +68,6 @@ fun isoAt(position: Float, range: IntRange): Int =
 fun shutterLabel(ns: Long): String {
     val seconds = ns / 1e9
     return if (seconds >= 0.3) "%.1fs".format(seconds) else "1/${(1 / seconds).roundToInt()}"
-}
-
-/** Zoom steps to offer as buttons: the widest view, 1x, then round steps the camera can reach. */
-fun zoomSteps(min: Float, max: Float): List<Float> = buildList {
-    if (min < 0.95f) add(min)
-    add(1f)
-    for (step in listOf(2f, 5f, 10f)) if (step <= max) add(step)
 }
 
 fun zoomLabel(zoom: Float): String =

@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
@@ -41,8 +43,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -50,20 +54,21 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import app.darkloom.design.RoundButton
 import app.darkloom.design.TextDialog
 import app.darkloom.design.ToolButton
+import app.darkloom.design.scrollSideways
 import kotlinx.coroutines.launch
 
 private enum class Tool(val title: String, val icon: Int) {
-    FILTERS("Filters", R.drawable.photo_filters), LIGHT("Light", R.drawable.photo_light),
-    COLOUR("Colour", R.drawable.photo_colour), CURVES("Curves", R.drawable.photo_curves),
-    CROP("Crop", R.drawable.photo_crop), MARKUP("Markup", R.drawable.photo_markup),
+    RAW("RAW", R.drawable.photo_raw), FILTERS("Filters", R.drawable.photo_filters), LIGHT("Light", R.drawable.photo_light),
+    COLOUR("Colour", R.drawable.photo_colour), CURVES("Curves", R.drawable.photo_curves), CROP("Crop", R.drawable.photo_crop),
+    REMOVE("Remove", R.drawable.photo_remove), MARKUP("Markup", R.drawable.photo_markup),
 }
 
 /** Edits one photo. The original is never changed: saving makes a copy, which can be opened and adjusted again. */
 @Composable
-fun PhotoEditorScreen(photo: Uri, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
+fun PhotoEditorScreen(photo: Uri, eraser: Eraser?, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val model = remember(photo) { EditorModel(context.applicationContext, photo) }
+    val model = remember(photo) { EditorModel(context.applicationContext, photo, eraser) }
     // Still set after Android closed the app in the background, when the unsaved work is in a draft.
     var wasOpen by rememberSaveable(photo.toString()) { mutableStateOf(false) }
     LaunchedEffect(model) {
@@ -91,6 +96,7 @@ fun PhotoEditorScreen(photo: Uri, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
     var tool by rememberSaveable { mutableStateOf(Tool.FILTERS) }
     var aspect by remember(model) { mutableStateOf<Float?>(null) }
     val markup = remember(model) { MarkupState(model) }
+    val removing = remember(model) { RemoveState(model) }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -102,33 +108,48 @@ fun PhotoEditorScreen(photo: Uri, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
                         when {
                             model.original == null -> if (model.message == null) CircularProgressIndicator()
                             tool == Tool.CROP -> CropView(model, aspect, Modifier.fillMaxSize())
+                            tool == Tool.REMOVE -> removing.View(Modifier.fillMaxSize())
                             tool == Tool.MARKUP -> markup.View(Modifier.fillMaxSize())
                             else -> PictureView(model, Modifier.fillMaxSize())
                         }
                     }
                 }
                 val controls = @Composable { modifier: Modifier ->
+                    val tools = Tool.entries.filter {
+                        (it != Tool.RAW || model.raw != null) && (it != Tool.REMOVE || model.canRemove)
+                    }
                     Column(modifier) {
                         if (model.original != null) {
                             Box(
                                 // Tools share one height, so that the photo stays still when the tool changes.
-                                Modifier.weight(1f, fill = wide).heightIn(min = PANEL).fillMaxWidth()
+                                Modifier.weight(1f, fill = wide).heightIn(min = if (model.raw == null) PANEL else RAW_PANEL).fillMaxWidth()
                                     .verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 when (tool) {
+                                    Tool.RAW -> model.raw?.let { RawPanel(model, it) }
                                     Tool.FILTERS -> FilterPanel(model)
                                     Tool.LIGHT -> LightPanel(model)
                                     Tool.COLOUR -> ColourPanel(model)
                                     Tool.CURVES -> CurvePanel(model)
                                     Tool.CROP -> CropPanel(model, aspect) { aspect = it }
+                                    Tool.REMOVE -> removing.Panel()
                                     Tool.MARKUP -> markup.Panel()
                                 }
                             }
                         }
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).selectableGroup()) {
-                            for (t in Tool.entries) {
-                                ToolButton(t.icon, t.title, Modifier.weight(1f), isOn = tool == t) { tool = t }
+                        // Seven fit side by side on most phones. An eighth would squeeze their names.
+                        val fits = tools.size <= 7
+                        Row((if (fits) Modifier.fillMaxWidth() else Modifier.scrollSideways()).padding(horizontal = 8.dp).selectableGroup()) {
+                            for (t in tools) {
+                                val place = remember { BringIntoViewRequester() }
+                                // With some room beside it, because the row fades out where it goes on.
+                                val whole = with(LocalDensity.current) { Rect(-32.dp.toPx(), 0f, 92.dp.toPx(), 1f) }
+                                if (!fits && tool == t) LaunchedEffect(whole) { place.bringIntoView(whole) }
+                                ToolButton(
+                                    t.icon, t.title, if (fits) Modifier.weight(1f) else Modifier.bringIntoViewRequester(place).width(60.dp),
+                                    isOn = tool == t,
+                                ) { tool = t }
                             }
                         }
                     }
@@ -167,6 +188,9 @@ fun PhotoEditorScreen(photo: Uri, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
 
 /** Enough for four sliders. */
 private val PANEL = 208.dp
+
+/** Enough for the five of a RAW photo. */
+private val RAW_PANEL = 256.dp
 
 @Composable
 private fun TopBar(model: EditorModel, onClose: () -> Unit, onSave: (updateCopy: Boolean) -> Unit) {

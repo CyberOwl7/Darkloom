@@ -103,6 +103,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import app.darkloom.design.Choice
 import app.darkloom.design.EmptyState
 import app.darkloom.design.PillSwitch
 import app.darkloom.design.RecordRed
@@ -175,7 +176,7 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
     var countdownJob by remember { mutableStateOf<Job?>(null) }
     val recording = model.recordingState != RecordingState.IDLE
 
-    LaunchedEffect(owner, model.mode, model.style, model.facing, model.quality, model.raw) { model.run(owner) }
+    LaunchedEffect(owner, model.mode, model.style, model.facing, model.quality, model.raw, model.rawZoom) { model.run(owner) }
     LaunchedEffect(model.lastSaved) { model.loadLastCapture() }
     LaunchedEffect(model.message) {
         if (model.message != null) {
@@ -232,7 +233,11 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
                 colour = Shade, tint = if (showPanel) MaterialTheme.colorScheme.primary else Color.White,
             ) { showPanel = !showPanel }
         }
-        (model.problem ?: model.message)?.let { Notice(it) }
+        (model.problem ?: when {
+            model.canMove -> "Saving the photo"
+            model.holdStill -> "Hold still"
+            else -> model.message
+        })?.let { Notice(it) }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             if (countdown > 0) {
                 // The dark circle keeps the number readable over a bright scene.
@@ -250,6 +255,9 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit) {
             ControlPanel(
                 model, timer, { timer = it }, showGrid, { showGrid = it }, enabled = !recording,
             )
+        }
+        model.sceneMode?.let { scene ->
+            SceneChip(scene, model.isAutomatic(scene), enabled = !model.takingPhoto) { model.setAutomatic(scene, it) }
         }
         ZoomButtons(model)
         Row(
@@ -373,7 +381,7 @@ internal fun Viewfinder(model: CameraModel, showGrid: Boolean, modifier: Modifie
         if (live == null) {
             CameraXViewfinder(
                 surfaceRequest = request,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().pinchToZoom(model),
                 // The embedded kind keeps its surface while the app is hidden, so a recording goes on undisturbed. The other
                 // kind may lose it, and setting up the camera for a new one could leave a gap.
                 implementationMode = if (model.mode == CameraMode.VIDEO) ImplementationMode.EMBEDDED else ImplementationMode.EXTERNAL,
@@ -381,7 +389,8 @@ internal fun Viewfinder(model: CameraModel, showGrid: Boolean, modifier: Modifie
                 contentScale = ContentScale.Fit,
                 isTapToFocusEnabled = model.manual.focus == null,
                 onTapToFocus = { offset, _ -> tap = offset },
-                isPinchToZoomEnabled = true,
+                // The model smooths the zoom. CameraX would set it directly.
+                isPinchToZoomEnabled = false,
             )
         } else {
             LiveViewfinder(model, live, onTapToFocus = { tap = it })
@@ -466,13 +475,21 @@ private fun RecordingTime(model: CameraModel, modifier: Modifier) {
     )
 }
 
+/** Appears when the camera sees a close-up or a dark scene. Tapping it turns that automatic mode off or on. */
+@Composable
+private fun SceneChip(scene: SceneMode, on: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    Choice(scene.label + if (on) "" else " off", on, enabled) { onChange(!on) }
+}
+
+internal val SceneMode.label get() = if (this == SceneMode.NIGHT) "Night" else "Macro"
+
 @Composable
 private fun ZoomButtons(model: CameraModel) {
-    val zoom = model.zoom ?: return
-    val steps = remember(zoom.minZoomRatio, zoom.maxZoomRatio) { zoomSteps(zoom.minZoomRatio, zoom.maxZoomRatio) }
+    val steps = model.zoomSteps.ifEmpty { return }
+    val zoom = model.shownZoom
     // A camera with one lens has nothing to choose, but a pinch should still show how far it went.
-    if (steps.size == 1 && abs(zoom.zoomRatio - steps.first()) < 0.05f) return
-    val active = steps.lastOrNull { it <= zoom.zoomRatio + 0.01f } ?: steps.first()
+    if (steps.size == 1 && abs(zoom - steps.first()) < 0.05f) return
+    val active = steps.lastOrNull { it <= zoom + 0.01f } ?: steps.first()
     val haptics = LocalHapticFeedback.current
     Row(Modifier.padding(4.dp).background(Shade, CircleShape)) {
         for (step in steps) {
@@ -489,7 +506,7 @@ private fun ZoomButtons(model: CameraModel) {
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    zoomLabel(if (isActive) zoom.zoomRatio else step),
+                    zoomLabel(if (isActive) zoom else step),
                     color = if (isActive) MaterialTheme.colorScheme.primary else Color.White,
                     maxLines = 1,
                     style = MaterialTheme.typography.labelMedium,

@@ -7,11 +7,15 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.hardware.camera2.CameraManager
 import android.media.MediaFormat
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
+import android.os.SystemClock
+import android.system.Os
+import android.util.Log
 import android.util.Size
 import android.view.Display
 import android.view.Surface
@@ -24,12 +28,17 @@ import androidx.camera.core.DynamicRange
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.NightModeIndicator
 import androidx.camera.core.Preview
 import androidx.camera.core.SurfaceRequest
 import androidx.camera.core.UseCase
+import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.ZoomState
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.extensions.ExtensionMode
+import androidx.camera.extensions.ExtensionSessionConfig
+import androidx.camera.extensions.ExtensionsManager
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.lifecycle.awaitInstance
 import androidx.camera.video.FallbackStrategy
@@ -45,22 +54,34 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Observer
 import app.darkloom.core.AutoLook
+import app.darkloom.core.LensMatch
 import app.darkloom.core.Look
 import app.darkloom.core.Scene
+import app.darkloom.engine.LensMatchEffect
 import app.darkloom.engine.LookPreview
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
-import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.FileInputStream
 import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ExecutionException
+import kotlin.coroutines.resume
+import kotlin.math.abs
+import kotlin.math.log2
 
 enum class CameraMode { PHOTO, VIDEO }
 
@@ -84,10 +105,14 @@ data class CameraFeatures(
     val manual: ManualLimits = ManualLimits(),
     val qualities: List<Quality> = emptyList(),
     val hasRaw: Boolean = false,
+    val lenses: List<Lens> = emptyList(),
 )
 
 /** The live picture with a look on it. The size is for the phone's natural position. */
 internal class LiveView(val look: LookPreview, val width: Int, val height: Int)
+
+/** What a night photo takes over from the open camera. [shownZoom] differs from [zoom] in a close-up. */
+private class NightShot(val zoom: Float, val shownZoom: Float, val exposureStep: Int)
 
 /** Runs CameraX and holds the camera screen's state. Use it on the main thread. */
 class CameraModel internal constructor(
@@ -99,7 +124,9 @@ class CameraModel internal constructor(
     private val resolver = context.contentResolver
     private val settings = context.getSharedPreferences("camera", Context.MODE_PRIVATE)
     private val mainExecutor = ContextCompat.getMainExecutor(context)
-    private val rawFiles = RawFiles(resolver)
+    private val rawFiles = RawFiles(resolver) {
+        context.getSystemService(CameraManager::class.java).getCameraCharacteristics(it)
+    }
     /** Never cancelled, so leaving the app does not lose a photo that is being saved. */
     private val saving = MainScope()
 
@@ -123,6 +150,25 @@ class CameraModel internal constructor(
     var exposureStep by mutableStateOf(0)
         private set
 
+    /** Whether the camera may use night mode for dark photos and another lens up close, by itself. */
+    var autoNight by mutableStateOf(settings.getBoolean(AUTO_NIGHT, true))
+        private set
+    var autoMacro by mutableStateOf(settings.getBoolean(AUTO_MACRO, true))
+        private set
+    /** Apart from photos, because brightening a dark video costs most of its pictures: about 10 a second are left. */
+    var brightVideo by mutableStateOf(settings.getBoolean(BRIGHT_VIDEO, false))
+        private set
+    private var isDark by mutableStateOf(false)
+    private var isClose by mutableStateOf(false)
+    /** Whether the closer focusing lens has taken over, at a zoom the user did not choose. */
+    private var macroIsOn by mutableStateOf(false)
+    /** A night photo is being taken, which can last several seconds. */
+    var holdStill by mutableStateOf(false)
+        private set
+    /** The phone has all it needs for the night photo and is putting it together, so it may move again. */
+    var canMove by mutableStateOf(false)
+        private set
+
     var surface by mutableStateOf<SurfaceRequest?>(null)
         private set
     /** Set when [surface] is already taken and the screen has to show this instead. */
@@ -131,6 +177,9 @@ class CameraModel internal constructor(
     var features by mutableStateOf(CameraFeatures())
         private set
     var zoom by mutableStateOf<ZoomState?>(null)
+        private set
+    /** The lens that is taking the picture now. Android may pick another than the zoom suggests, such as up close. */
+    var lens by mutableStateOf<Lens?>(null)
         private set
     var takingPhoto by mutableStateOf(false)
         private set
@@ -161,12 +210,51 @@ class CameraModel internal constructor(
     private var lifecycle: CameraLifecycle? = null
     /** Whether the open camera is set up for RAW, which it may lack even if [raw] is on. */
     private var savesRaw by mutableStateOf(false)
+    /** The zoom whose lens takes RAW photos. Changing it opens another lens. */
+    var rawZoom by mutableStateOf(1f)
+        private set
+    /** The lens that was opened by itself, for RAW. Otherwise Android picks the lens. */
+    private var ownLens by mutableStateOf<Lens?>(null)
+    /** Turns false on a phone that refuses to open one lens by itself. */
+    private var canOpenLens by mutableStateOf(true)
     private var look: LookPreview? = null
     private var failedToStart = false
     /** Whether the camera is open and, for a Natural photo, knows how bright to make it. */
     private var isReady = false
     private var deviceRotation = Surface.ROTATION_0
-    private var exposureWatcher = ExposureWatcher()
+    private var frameWatcher = FrameWatcher { }
+    /** Lets a test follow every picture. Called on a camera thread. */
+    internal var onFrame: ((FrameReport) -> Unit)? = null
+    /** Tells a test what the matching did. Called on the matching's own thread. */
+    internal var onHidden: ((String) -> Unit)? = null
+    /** Lets a test turn the matching on or off. Otherwise it is on for a camera with several lenses. */
+    internal var matchLenses: Boolean? = null
+    private var match: LensMatch? = null
+    private var matchEffect: LensMatchEffect? = null
+    private var glide: ZoomGlide? = null
+    private val zooming = MainScope()
+    private var gliding: Job? = null
+    private var zoomTarget = 1f
+    /** What the user set by hand and the lens it was meant for. Another lens gets an ISO to match. */
+    private var chosenExposure: ManualSettings.Exposure? = null
+    private var chosenLens: Lens? = null
+    private var extensions: ExtensionsManager? = null
+    /** Whether the phone's own night mode can take photos with the open camera. */
+    private var hasNightPhotos by mutableStateOf(false)
+    private var nightFailed = false
+    /** Whether the open camera can brighten videos in the dark. */
+    private var canBoost by mutableStateOf(false)
+    private var isBoosting = false
+    private var nightAdvice = NightModeIndicator.UNKNOWN
+    private var nightPress: CompletableDeferred<NightShot>? = null
+    private val darkness = SteadyAnswer(onMs = 800, offMs = 1_500)
+    private val closeness = SteadyAnswer(onMs = 600, offMs = 1_000)
+    private var closeUp by mutableStateOf<CloseUp?>(null)
+    private var macroSinceMs = 0L
+    private var macroNotBeforeMs = 0L
+    /** Lets a test turn the light off. */
+    internal var pretendDark: Boolean? = null
+    private var zoomPace = ZoomGlide.BUTTON
     private var plain: PlainProcessing? = null
     private val lightMeter = LightMeter(
         mainExecutor,
@@ -177,51 +265,80 @@ class CameraModel internal constructor(
     )
     private val developer = PhotoDeveloper(context, FOLDER)
 
-    /** Keeps the camera open until cancelled. Start it again when mode, style, lens, quality or raw changes. */
+    /** Keeps the camera open until cancelled. Start it again when mode, style, lens, quality, raw or rawZoom changes. */
     suspend fun run(owner: LifecycleOwner) {
         saving.launch { developer.saveLeftovers()?.let { lastSaved = it } }
         failedToStart = false
         try {
-            keepOpen(owner)
+            var last: NightShot? = null
+            while (true) {
+                last = keepOpen(owner, last) ?: break
+                takeNightPhoto(owner, last)
+            }
             failedToStart = true
         } finally {
             shutterWaiting = false
+            if (holdStill) endNightPhoto()
         }
     }
 
-    /** Returns only if the camera could not start. */
-    private suspend fun keepOpen(owner: LifecycleOwner) {
+    /**
+     * Returns null if the camera could not start, or the photo to take in night mode, which needs the camera for
+     * itself. Call it again afterwards with that photo, to go on with the same zoom and brightness.
+     */
+    private suspend fun keepOpen(owner: LifecycleOwner, after: NightShot?): NightShot? {
         val provider = try {
             ProcessCameraProvider.awaitInstance(context)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             message = "The camera could not start"
-            return
+            return null
         }
         val zoomObserver = Observer<ZoomState> { zoom = it }
+        val nightObserver = Observer<Int> { nightAdvice = it }
         val stateObserver = Observer<CameraState> {
-            val before = problem
-            problem = it.error?.let(::explain)
-            if (problem != before) updateNotification()
+            if (it.error?.code == CameraState.ERROR_STREAM_CONFIG && ownLens != null) {
+                keepToMainLens()
+            } else {
+                val before = problem
+                problem = it.error?.let(::explain)
+                if (problem != before) updateNotification()
+            }
         }
         val lifecycle = CameraLifecycle(owner.lifecycle)
         this.lifecycle = lifecycle
         try {
             open(provider, lifecycle)
+            if (after != null) {
+                darkness.reset(to = true)
+                isDark = true
+                if (after.exposureStep != 0) setExposure(after.exposureStep)
+                camera?.cameraControl?.setZoomRatio(after.shownZoom)
+            }
+            camera?.cameraInfo?.takeIf { it.isNightModeIndicatorSupported }?.nightModeIndicator?.observe(lifecycle, nightObserver)
             camera?.cameraInfo?.zoomState?.observe(lifecycle, zoomObserver)
             camera?.cameraInfo?.cameraState?.observe(lifecycle, stateObserver)
             lightMeter.awaitFirst()
+            val press = CompletableDeferred<NightShot>()
+            nightPress = press
+            // After the first time the answer is quick, and a press made meanwhile should get a night photo too.
+            if (extensions != null) hasNightPhotos = offersNightPhotos(provider)
             isReady = true
             if (shutterWaiting) {
                 shutterWaiting = false
                 if (mode == CameraMode.PHOTO) takePhoto() else startRecording()
             }
-            awaitCancellation()
+            if (extensions == null) hasNightPhotos = offersNightPhotos(provider)
+            return press.await()
         } catch (e: CancellationException) {
             // Switching mode or lens ends up here. It is an IllegalStateException too, but not a failure.
             throw e
         } catch (e: IllegalArgumentException) {
+            if (ownLens != null) {
+                keepToMainLens()
+                return null
+            }
             // Some phones offer RAW but cannot run it beside the preview. Turning it off opens the camera again.
             message = if (savesRaw) "This camera cannot save RAW" else "This camera cannot be used"
             if (savesRaw) raw = false
@@ -230,9 +347,21 @@ class CameraModel internal constructor(
         } finally {
             camera?.cameraInfo?.zoomState?.removeObserver(zoomObserver)
             camera?.cameraInfo?.cameraState?.removeObserver(stateObserver)
+            camera?.cameraInfo?.nightModeIndicator?.removeObserver(nightObserver)
+            nightAdvice = NightModeIndicator.UNKNOWN
+            nightPress = null
+            hasNightPhotos = false
+            canBoost = false
+            forgetScene()
             problem = null
             recording?.stop()
             provider.unbindAll()
+            gliding?.cancel()
+            glide = null
+            lens = null
+            matchEffect?.close()
+            matchEffect = null
+            match = null
             look?.close()
             look = null
             lifecycle.close()
@@ -242,12 +371,108 @@ class CameraModel internal constructor(
             imageCapture = null
             videoCapture = null
             savesRaw = false
+            ownLens = null
             isReady = false
             lightMeter.stop()
             surface = null
             live = null
             zoom = null
         }
+        return null
+    }
+
+    /** Asked only once the camera is running, because the answer can take a moment. */
+    private suspend fun offersNightPhotos(provider: ProcessCameraProvider): Boolean = try {
+        if (mode != CameraMode.PHOTO || savesRaw || nightFailed) return false
+        val manager = extensions ?: ExtensionsManager.getInstance(context, provider).also { extensions = it }
+        manager.isExtensionAvailable(CameraSelector.Builder().requireLensFacing(facing).build(), ExtensionMode.NIGHT)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "No night mode", e)
+        false
+    }
+
+    /**
+     * Takes one photo with the phone's own night mode, which merges several pictures. The camera has to be closed.
+     * If it does not work, an ordinary photo is taken as soon as the camera is open again.
+     */
+    private suspend fun takeNightPhoto(owner: LifecycleOwner, shot: NightShot) {
+        val lifecycle = CameraLifecycle(owner.lifecycle)
+        var provider: ProcessCameraProvider? = null
+        var saved = false
+        try {
+            provider = ProcessCameraProvider.awaitInstance(context)
+            val preview = Preview.Builder().setResolutionSelector(photoShape()).build()
+            preview.setSurfaceProvider { surface = it }
+            this.preview = preview
+            val start = SystemClock.uptimeMillis()
+            val selector = CameraSelector.Builder().requireLensFacing(facing).build()
+            val manager = checkNotNull(extensions)
+            fun session(capture: ImageCapture) = ExtensionSessionConfig(ExtensionMode.NIGHT, manager, preview, capture)
+            val plain = nightCapture(ultraHdr = false)
+            // The night mode has formats and sizes of its own, which can differ from the ordinary camera's.
+            val formats = ImageCapture.getImageCaptureCapabilities(provider.getCameraInfo(selector, session(plain))).supportedOutputFormats
+            val capture = if (ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR in formats) nightCapture(ultraHdr = true) else plain
+            val camera = provider.bindToLifecycle(lifecycle, selector, session(capture))
+            val zooms = camera.cameraInfo.zoomState.value
+            if (zooms != null) camera.cameraControl.setZoomRatio(shot.zoom.coerceIn(zooms.minZoomRatio, zooms.maxZoomRatio))
+            if (shot.exposureStep != 0) camera.cameraControl.setExposureCompensationIndex(shot.exposureStep)
+            val opened = SystemClock.uptimeMillis()
+            // Exposure, colour and focus start again in the new session.
+            delay(NIGHT_SETTLE_MS)
+            val asked = SystemClock.uptimeMillis()
+            saved = withTimeoutOrNull(NIGHT_LONGEST_MS) {
+                suspendCancellableCoroutine { waiting -> shoot(capture) { if (waiting.isActive) waiting.resume(it) } }
+            } == true
+            Log.i(
+                TAG,
+                "Night photo ${capture.resolutionInfo?.resolution}, formats $formats, saved $saved: " +
+                    "opened in ${opened - start} ms, settled in ${asked - opened}, taken in ${SystemClock.uptimeMillis() - asked}",
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Phone makers write the night mode, so it can fail in ways of its own.
+            Log.w(TAG, "Night mode failed", e)
+        } finally {
+            provider?.unbindAll()
+            lifecycle.close()
+            preview = null
+            surface = null
+            endNightPhoto()
+        }
+        if (saved) return
+        if (owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            nightFailed = true
+            shutterWaiting = true
+        } else {
+            message = "The photo was not saved"
+        }
+    }
+
+    private fun nightCapture(ultraHdr: Boolean) = ImageCapture.Builder()
+        .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+        .setResolutionSelector(photoShape())
+        .setFlashMode(ImageCapture.FLASH_MODE_OFF)
+        .setTargetRotation(deviceRotation)
+        .apply { if (ultraHdr) setOutputFormat(ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR) }
+        .build()
+
+    private fun endNightPhoto() {
+        holdStill = false
+        canMove = false
+        takingPhoto = false
+    }
+
+    private fun photoShape() =
+        ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY).build()
+
+    /** Opens the camera again, because [rawZoom] changes. */
+    private fun keepToMainLens() {
+        canOpenLens = false
+        rawZoom = 1f
+        message = "This phone saves RAW at 1x only"
     }
 
     private fun explain(error: CameraState.StateError): String = when (error.code) {
@@ -272,17 +497,18 @@ class CameraModel internal constructor(
         val hasRaw = ImageCapture.OUTPUT_FORMAT_RAW_JPEG in formats
         savesRaw = raw && hasRaw && mode == CameraMode.PHOTO
 
-        exposureWatcher = ExposureWatcher()
+        val lenses = readLenses(context, info)
+        // RAW comes from one sensor, and a phone's combined camera always uses its main one.
+        ownLens = if (savesRaw && canOpenLens && lenses.size > 1) lensAt(rawZoom, lenses)?.takeIf { it.zoom !in MAIN_VIEW } else null
+        frameWatcher = watchLens(lenses)
         plain = if (mode == CameraMode.PHOTO && usedStyle == PhotoStyle.NATURAL) plainProcessing(info) else null
         val look = if (mode == CameraMode.PHOTO && usedStyle == PhotoStyle.ENHANCED) liveLook() else null
         this.look = look
-        val shape = ResolutionSelector.Builder().setAspectRatioStrategy(
-            if (mode == CameraMode.PHOTO) {
-                AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
-            } else {
-                AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
-            },
-        ).build()
+        val shape = if (mode == CameraMode.PHOTO) {
+            photoShape()
+        } else {
+            ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY).build()
+        }
         val preview = Preview.Builder()
             .setResolutionSelector(shape)
             .build()
@@ -308,7 +534,7 @@ class CameraModel internal constructor(
                     .apply {
                         if (savesRaw) {
                             setOutputFormat(ImageCapture.OUTPUT_FORMAT_RAW_JPEG)
-                            rawFiles.listen(this)
+                            rawFiles.listen(this, ownLens?.mainId)
                         } else if (plain?.curve == null && ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR in formats) {
                             // The standard curve describes an ordinary photo. What it does to an HDR one is up to the phone.
                             setOutputFormat(ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR)
@@ -329,15 +555,33 @@ class CameraModel internal constructor(
                         QualitySelector.from(quality, FallbackStrategy.lowerQualityOrHigherThan(quality)),
                     )
                     .build()
-                VideoCapture.withOutput(recorder)
+                VideoCapture.Builder(recorder)
+                    // Steadying also evens out the small shift in view between two lenses.
+                    .apply { if (videoCapabilities.isStabilizationSupported) setVideoStabilizationEnabled(true) }
+                    .build()
                     .apply { targetRotation = deviceRotation }
                     .also { videoCapture = it }
             }
         }
 
         this.preview = preview
-        val camera = bindWithLightMeter(provider, owner, selector, preview, capture)
-            ?: provider.bindToLifecycle(owner, selector, preview, capture)
+        // Screen and recording then share one picture, so a change of lens is hidden in both alike.
+        val effect = if (mode == CameraMode.VIDEO && (matchLenses ?: (lenses.sumOf { it.ids.size } > 1))) {
+            val match = LensMatch(onHidden = { onHidden?.invoke(it) }) { SystemClock.elapsedRealtimeNanos() - System.nanoTime() }
+            this.match = match
+            LensMatchEffect(match).also { matchEffect = it }
+        } else {
+            null
+        }
+        val lensSelector = ownLens?.let {
+            CameraSelector.Builder().requireLensFacing(facing).setPhysicalCameraId(it.mainId).build()
+        }
+        val use = lensSelector ?: selector
+        val uses = UseCaseGroup.Builder().addUseCase(preview).addUseCase(capture)
+            .apply { if (effect != null) addEffect(effect) }
+            .build()
+        val camera = bindWithLightMeter(provider, owner, use, preview, capture)
+            ?: provider.bindToLifecycle(owner, use, uses)
         this.camera = camera
         val exposure = camera.cameraInfo.exposureState
         features = CameraFeatures(
@@ -352,11 +596,16 @@ class CameraModel internal constructor(
             manual = manualLimits(camera.cameraInfo),
             qualities = qualities,
             hasRaw = hasRaw,
+            lenses = lenses,
         )
+        closeUp = if (savesRaw) null else CloseUp.of(lenses)
+        isBoosting = false
+        canBoost = mode == CameraMode.VIDEO && camera.cameraInfo.isLowLightBoostSupported
         // A new camera starts automatic: another lens has other limits.
         change(ManualSettings())
         exposureStep = 0
         torch = false
+        updateBoost()
     }
 
     /** Returns null if the picture needs no brightening, or the camera cannot measure it beside everything else. */
@@ -388,7 +637,7 @@ class CameraModel internal constructor(
 
     /** Brightness and white balance set by hand are left as the user set them. */
     private fun lookFor(scene: Scene) =
-        chooseLook(scene, manual.exposure != null || exposureStep != 0, manual.whiteBalance != null, exposureWatcher.latest?.iso)
+        chooseLook(scene, manual.exposure != null || exposureStep != 0, manual.whiteBalance != null, frameWatcher.latest?.iso)
 
     /** RAW is for editing later, so the JPEG beside it is as plain as the phone can make it. */
     val usedStyle get() = if (savesRaw) PhotoStyle.NATURAL else style
@@ -411,6 +660,7 @@ class CameraModel internal constructor(
 
     fun switchLens() {
         if (isBusy) return
+        rawZoom = 1f
         facing = if (facing == CameraSelector.LENS_FACING_BACK) {
             CameraSelector.LENS_FACING_FRONT
         } else {
@@ -423,7 +673,10 @@ class CameraModel internal constructor(
     }
 
     fun saveRaw(value: Boolean) {
-        if (!isBusy) raw = value
+        if (isBusy) return
+        // Stay near the view on the screen.
+        rawZoom = if (value && canOpenLens) zoom?.zoomRatio ?: 1f else 1f
+        raw = value
     }
 
     fun nextFlash() {
@@ -442,11 +695,238 @@ class CameraModel internal constructor(
 
     fun toggleTorch() {
         torch = !torch
-        camera?.cameraControl?.enableTorch(torch)
+        // Android has either the light or the brightening on, so the first must be off before the other starts.
+        if (torch) updateBoost { camera?.cameraControl?.enableTorch(torch) }
+        else camera?.cameraControl?.enableTorch(false)?.addListener({ updateBoost() }, mainExecutor)
     }
 
-    fun zoomTo(ratio: Float) {
-        camera?.cameraControl?.setZoomRatio(ratio)
+    /**
+     * Lets the phone brighten videos in the dark, which it does by taking fewer pictures a second. In good
+     * light it changes nothing. [then] runs once it has changed.
+     */
+    private fun updateBoost(then: () -> Unit = {}) {
+        val wanted = canBoost && brightVideo && !torch && manual.exposure == null
+        val control = camera?.cameraControl
+        if (control == null || wanted == isBoosting) return then()
+        isBoosting = wanted
+        val change = control.enableLowLightBoostAsync(wanted)
+        change.addListener({
+            try {
+                change.get()
+            } catch (e: ExecutionException) {
+                Log.w(TAG, "No brighter video", e)
+                if (wanted && camera?.cameraControl === control && isBoosting) {
+                    isBoosting = false
+                    // Another change, such as the light, can cancel it. Only a refusal is final.
+                    if (e.cause is IllegalStateException) canBoost = false
+                }
+            }
+            then()
+        }, mainExecutor)
+    }
+
+    private val canTakeNightPhoto get() =
+        hasNightPhotos && manual == ManualSettings() && flash != ImageCapture.FLASH_MODE_ON
+
+    /** What the scene calls for now, if the camera can do it. It is in use if [isAutomatic] says so. */
+    val sceneMode: SceneMode? get() = when {
+        mode == CameraMode.PHOTO && isDark && canTakeNightPhoto -> SceneMode.NIGHT
+        mode == CameraMode.VIDEO && isDark && canBoost && !torch && manual.exposure == null -> SceneMode.NIGHT
+        isClose && closeUp != null && manual.focus == null -> SceneMode.MACRO
+        else -> null
+    }
+
+    /** What the open camera can do by itself, whatever the scene. */
+    val sceneModes: List<SceneMode> get() = buildList {
+        if (hasNightPhotos || canBoost) add(SceneMode.NIGHT)
+        if (closeUp != null) add(SceneMode.MACRO)
+    }
+
+    fun isAutomatic(scene: SceneMode) = when {
+        scene == SceneMode.MACRO -> autoMacro
+        mode == CameraMode.VIDEO -> brightVideo
+        else -> autoNight
+    }
+
+    fun setAutomatic(scene: SceneMode, on: Boolean) {
+        if (takingPhoto) return
+        when (scene) {
+            SceneMode.NIGHT -> if (mode == CameraMode.VIDEO) {
+                brightVideo = on
+                settings.edit().putBoolean(BRIGHT_VIDEO, on).apply()
+                updateBoost()
+            } else {
+                autoNight = on
+                settings.edit().putBoolean(AUTO_NIGHT, on).apply()
+            }
+            SceneMode.MACRO -> {
+                autoMacro = on
+                settings.edit().putBoolean(AUTO_MACRO, on).apply()
+                macroNotBeforeMs = 0
+                followMacro()
+            }
+        }
+    }
+
+    /** Called a few times a second with what the camera just did. */
+    private fun watchScene(frame: FrameReport) {
+        val camera = camera ?: return
+        val now = SystemClock.uptimeMillis()
+        val dark = when {
+            // Set by hand, the exposure says nothing about the scene.
+            manual.exposure != null -> null
+            nightAdvice == NightModeIndicator.UNKNOWN -> {
+                val aperture = lens?.aperture
+                if (frame.exposure != null && aperture != null) looksDark(sceneLight(frame.exposure, aperture)) else null
+            }
+            else -> nightAdvice == NightModeIndicator.RECOMMENDED
+        }
+        isDark = pretendDark ?: darkness.update(dark, now)
+        val zoomRatio = camera.cameraInfo.zoomState.value?.zoomRatio ?: 1f
+        isClose = closeness.update(closeUp?.isClose(lens, frame.focus, zoomRatio, macroIsOn), now)
+        followMacro()
+    }
+
+    /** Hands close-ups to the lens that can focus on them, and takes them back. */
+    private fun followMacro() {
+        val closeUp = closeUp ?: return
+        // So near, two lenses see things from visibly different places, so the lens stays during a recording.
+        if (isBusy) return
+        val now = SystemClock.uptimeMillis()
+        if (macroIsOn) {
+            val isStuck = lens != closeUp.to && now - macroSinceMs > LENS_CHANGE_MS
+            if (isClose && autoMacro && manual.focus == null && !isStuck) return
+            macroIsOn = false
+            // A close-up that ends at once was probably a mistake, such as a blank wall. Do not keep trying.
+            macroNotBeforeMs = now + if (now - macroSinceMs < 3_000) 10_000 else 1_000
+            if (isStuck) this.closeUp = null
+            glideTo(closeUp.from.zoom, ZoomGlide.BUTTON)
+        } else if (isClose && autoMacro && !isDark && manual.focus == null && now >= macroNotBeforeMs && gliding?.isActive != true) {
+            macroIsOn = true
+            macroSinceMs = now
+            glideTo(closeUp.zoom, ZoomGlide.BUTTON)
+        }
+    }
+
+    private fun forgetScene() {
+        darkness.reset()
+        closeness.reset()
+        isDark = false
+        isClose = false
+        macroIsOn = false
+        macroNotBeforeMs = 0
+        closeUp = null
+    }
+
+    /** Zoom steps to offer as buttons. RAW has one for each lens, because its photos cannot be enlarged. */
+    val zoomSteps: List<Float> get() {
+        val range = zoom ?: return emptyList()
+        return when {
+            !savesRaw -> zoomSteps(range.minZoomRatio, range.maxZoomRatio, features.lenses)
+            canOpenLens && features.lenses.size > 1 -> features.lenses.map { it.zoom }
+            else -> listOf(1f)
+        }
+    }
+
+    /** The zoom to show, where 1 is the phone's standard view. A lens opened by itself calls its own view 1. */
+    val shownZoom: Float get() {
+        val closeUp = closeUp
+        if (macroIsOn && closeUp != null) return closeUp.from.zoom
+        return ownLens?.zoom ?: zoom?.zoomRatio ?: 1f
+    }
+
+    /** Zooms there smoothly, so that the picture does not jump when another lens takes over. */
+    fun zoomTo(ratio: Float) =
+        userZooms(ratio, if (recordingState == RecordingState.IDLE) ZoomGlide.BUTTON else ZoomGlide.BUTTON_RECORDING)
+
+    /** Keeps up with two fingers. */
+    fun pinchTo(ratio: Float) =
+        userZooms(ratio, if (recordingState == RecordingState.IDLE) ZoomGlide.PINCH else ZoomGlide.PINCH_RECORDING)
+
+    private fun userZooms(ratio: Float, pace: Float) {
+        if (macroIsOn) {
+            // That is the view already on the screen.
+            if (closeUp?.zooms?.contains(ratio) == true) return
+            macroIsOn = false
+            macroNotBeforeMs = SystemClock.uptimeMillis() + 1_000
+        }
+        glideTo(ratio, pace)
+    }
+
+    private fun glideTo(ratio: Float, pace: Float) {
+        // The camera may still be opening for RAW.
+        if (raw && mode == CameraMode.PHOTO && features.hasRaw) {
+            if (pace == ZoomGlide.BUTTON && !isBusy) rawZoom = ratio
+            return
+        }
+        val range = zoom ?: return
+        zoomTarget = ratio.coerceIn(range.minZoomRatio, range.maxZoomRatio)
+        zoomPace = pace
+        lens?.let { match?.isNearChange = mayChangeLens(range.zoomRatio, zoomTarget, it, features.lenses) }
+        if (gliding?.isActive == true) return
+        val glide = glide ?: ZoomGlide(range.zoomRatio).also { glide = it }
+        gliding = zooming.launch {
+            var last = SystemClock.uptimeMillis()
+            do {
+                // More often than the camera takes pictures, so that each one gets a zoom of its own.
+                delay(12)
+                val now = SystemClock.uptimeMillis()
+                val isMoving = glide.move(zoomTarget, zoomPace, (now - last) / 1000f)
+                last = now
+                match?.zoomSpeed = glide.speed
+                camera?.cameraControl?.setZoomRatio(glide.ratio.coerceIn(range.minZoomRatio, range.maxZoomRatio))
+            } while (isMoving)
+            match?.isNearChange = false
+            match?.zoomSpeed = 0f
+        }
+    }
+
+    private fun watchLens(lenses: List<Lens>): FrameWatcher {
+        lens = ownLens ?: lenses.singleOrNull()
+        var lastId = ownLens?.mainId
+        var newestId = ownLens?.mainId
+        var newestNs = 0L
+        var watchedNs = 0L
+        val onLens = { id: String, timestampNs: Long ->
+            // Early news of one picture can come before the full report of the one before.
+            if (timestampNs > newestNs) {
+                newestNs = timestampNs
+                if (newestId != null && id != newestId) {
+                    val old = lenses.find { newestId in it.ids }
+                    val new = lenses.find { id in it.ids }
+                    // Exposure set by hand stays as it is for the first pictures, so only the lens makes a difference.
+                    val stops = if (manual.exposure != null && old != null && new != null) 2 * log2(old.aperture / new.aperture) else null
+                    match?.lensChanged(timestampNs, stops)
+                }
+                newestId = id
+            }
+        }
+        return FrameWatcher(ownLens?.mainId, onLens) { frame ->
+            onFrame?.invoke(frame)
+            if (frame.timestampNs - watchedNs >= SCENE_EVERY_NS) {
+                watchedNs = frame.timestampNs
+                mainExecutor.execute { watchScene(frame) }
+            }
+            if (frame.cameraId != null && frame.cameraId != lastId) {
+                lastId = frame.cameraId
+                mainExecutor.execute {
+                    lens = lenses.find { frame.cameraId in it.ids } ?: lens
+                    keepManualLight(frame)
+                }
+            }
+        }
+    }
+
+    /** Lenses let in different amounts of light, so the same exposure by hand would turn darker or brighter. */
+    private fun keepManualLight(frame: FrameReport) {
+        val chosen = chosenExposure ?: return
+        val from = chosenLens ?: return
+        val to = lens ?: return
+        val wanted = features.manual.sameLight(chosen, from, to)
+        val used = frame.exposure ?: return
+        // Some phones may adjust it themselves, and a difference this small cannot be seen.
+        if (abs(log2(wanted.iso / used.iso.toFloat())) < 0.1f) return
+        send(manual.copy(exposure = wanted))
     }
 
     /** The place is in pixels of the picture on [display], which is [width] by [height]. */
@@ -464,21 +944,30 @@ class CameraModel internal constructor(
     }
 
     fun change(settings: ManualSettings) {
+        if (settings.exposure != manual.exposure) {
+            chosenExposure = settings.exposure
+            chosenLens = lens
+        }
+        send(settings)
+    }
+
+    private fun send(settings: ManualSettings) {
         // An earlier tap to focus would otherwise keep hold of the lens.
         if (settings.focus != null && manual.focus == null) camera?.cameraControl?.cancelFocusAndMetering()
         if (settings.exposure == null && manual.exposure != null) lightMeter.exposureChanges()
         manual = settings
         updateFlash()
+        updateBoost()
         sendSettings()
     }
 
     private fun sendSettings() {
-        camera?.cameraControl?.applySettings(manual, plain, lightMeter.brightening, exposureWatcher)
+        camera?.cameraControl?.applySettings(manual, plain, lightMeter.brightening, frameWatcher)
     }
 
     /** Freezes what automatic exposure is doing now, ready to adjust by hand. */
     fun startManualExposure() {
-        val start = exposureWatcher.latest ?: ManualSettings.Exposure(iso = 200, shutterNs = 16_666_667)
+        val start = frameWatcher.latest ?: ManualSettings.Exposure(iso = 200, shutterNs = 16_666_667)
         change(manual.copy(exposure = features.manual.clamp(start)))
     }
 
@@ -511,11 +1000,30 @@ class CameraModel internal constructor(
             return
         }
         takingPhoto = true
+        val press = nightPress
+        Log.i(
+            TAG,
+            "Photo: night mode on $autoNight, offered $hasNightPhotos, dark $isDark, phone's advice $nightAdvice, " +
+                "flash $flash, by hand ${manual != ManualSettings()}, exposure ${frameWatcher.latest}",
+        )
+        if (autoNight && isDark && canTakeNightPhoto && press != null) {
+            holdStill = true
+            press.complete(NightShot(zoom?.zoomRatio ?: 1f, shownZoom, exposureStep))
+            return
+        }
+        shoot(capture) { saved ->
+            takingPhoto = false
+            if (!saved) message = "The photo was not saved"
+        }
+    }
+
+    /** Takes one photo in the chosen style. [onEnd] hears whether the camera delivered it. */
+    private fun shoot(capture: ImageCapture, onEnd: (Boolean) -> Unit) {
         val name = newName()
         val enhanced = if (usedStyle == PhotoStyle.ENHANCED) developer.newFile(name) else null
         val keepExposure = manual.exposure != null || exposureStep != 0
         val keepWhite = manual.whiteBalance != null
-        val iso = exposureWatcher.latest?.iso
+        val iso = frameWatcher.latest?.iso
         val images = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
         val target = if (enhanced != null) {
             ImageCapture.OutputFileOptions.Builder(enhanced).build()
@@ -524,9 +1032,13 @@ class CameraModel internal constructor(
         }
         capture.takePicture(target, mainExecutor, object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(results: ImageCapture.OutputFileResults) {
-                takingPhoto = false
+                onEnd(true)
                 if (enhanced == null) {
-                    lastSaved = results.savedUri
+                    val uri = results.savedUri
+                    saving.launch {
+                        if (uri != null) withContext(Dispatchers.IO) { trim(uri) }
+                        lastSaved = uri
+                    }
                     return
                 }
                 // The next photo can be taken meanwhile.
@@ -536,20 +1048,41 @@ class CameraModel internal constructor(
                 }
             }
 
+            // Only a night photo reports this, and not on every phone.
+            override fun onCaptureProcessProgressed(progress: Int) {
+                if (holdStill && !canMove) {
+                    canMove = true
+                    Log.i(TAG, "The phone may move, $progress% done")
+                }
+            }
+
             override fun onError(exception: ImageCaptureException) {
-                takingPhoto = false
-                message = "The photo was not saved"
+                Log.w(TAG, "No photo", exception)
+                onEnd(false)
             }
         })
     }
 
+    /** A photo that cannot be trimmed is still a good photo. */
+    private fun trim(photo: Uri) {
+        try {
+            resolver.openFileDescriptor(photo, "rw")?.use { file ->
+                // Not closed here, because that would close the file before it is cut.
+                endOfPaddedJpeg(FileInputStream(file.fileDescriptor).channel)?.let { Os.ftruncate(file.fileDescriptor, it) }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "The photo keeps its empty space", e)
+        }
+    }
+
     private fun takeRawPhoto(capture: ImageCapture) {
         val info = camera?.cameraInfo ?: return
+        val lensId = ownLens?.mainId
         takingPhoto = true
         val name = newName()
         saving.launch {
             val saved = withContext(Dispatchers.IO) {
-                rawFiles.take(capture, info) { extension, mimeType -> newFile(name, extension, mimeType) }
+                rawFiles.take(capture, info, lensId) { extension, mimeType -> newFile(name, extension, mimeType) }
             }
             takingPhoto = false
             saved.lastOrNull()?.let { lastSaved = it }
@@ -598,9 +1131,6 @@ class CameraModel internal constructor(
             }
             is VideoRecordEvent.Finalize -> {
                 recording = null
-                recordingState = RecordingState.IDLE
-                lifecycle?.keepOpen = false
-                RecordingService.end(context)
                 // Closing the app or filling the storage ends a recording early but still saves it.
                 val saved = event.outputResults.outputUri.takeIf { it != Uri.EMPTY && event.error in KEPT }
                 if (saved != null) lastSaved = saved
@@ -610,6 +1140,9 @@ class CameraModel internal constructor(
                         "Recording stopped because storage is full"
                     else -> message
                 }
+                recordingState = RecordingState.IDLE
+                lifecycle?.keepOpen = false
+                RecordingService.end(context)
             }
         }
     }
@@ -668,7 +1201,17 @@ class CameraModel internal constructor(
     }
 
     private companion object {
+        const val TAG = "CameraModel"
         const val STYLE = "style"
+        const val AUTO_NIGHT = "autoNight"
+        const val AUTO_MACRO = "autoMacro"
+        const val BRIGHT_VIDEO = "brightVideo"
+        const val SCENE_EVERY_NS = 150_000_000L
+        const val LENS_CHANGE_MS = 1_500L
+        const val NIGHT_SETTLE_MS = 700L
+        const val NIGHT_LONGEST_MS = 20_000L
+        /** What the camera shows without opening a lens by itself. */
+        val MAIN_VIEW = 0.95f..1.05f
         val FOLDER = "${Environment.DIRECTORY_DCIM}/Darkloom"
         const val STEREO = 2
         const val SOUND_BITS_PER_SECOND = 192_000

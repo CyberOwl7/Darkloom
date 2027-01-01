@@ -48,7 +48,7 @@ internal class Fitted(photo: Bitmap, framing: Framing, screen: Size) {
     val visiblePart = maxOf(size.first, size.second).toFloat() / maxOf(photo.width, photo.height)
 }
 
-private fun DrawScope.drawPhoto(fitted: Fitted, photo: Bitmap, marks: List<Mark>) {
+internal fun DrawScope.drawPhoto(fitted: Fitted, photo: Bitmap, marks: List<Mark>) {
     val box = fitted.box
     clipRect(box.left, box.top, box.right, box.bottom) {
         translate(box.left, box.top) {

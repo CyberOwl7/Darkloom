@@ -39,10 +39,10 @@ class PhotoFilesTest {
     @After fun cleanUp() = made.forEach { resolver.delete(it, null, null) }
 
     /** A 400 by 300 Ultra HDR photo with a date, as a camera would save it. */
-    private fun ultraHdrPhoto(): Uri {
+    private fun ultraHdrPhoto(gainmapConfig: Bitmap.Config = Bitmap.Config.ARGB_8888): Uri {
         val photo = Bitmap.createBitmap(400, 300, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(90, 120, 160)) }
         photo.gainmap = Gainmap(
-            Bitmap.createBitmap(100, 75, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(200, 200, 200)) },
+            Bitmap.createBitmap(100, 75, gainmapConfig).apply { eraseColor(Color.argb(if (gainmapConfig == Bitmap.Config.ALPHA_8) 200 else 255, 200, 200, 200)) },
         ).apply {
             setRatioMax(4f, 4f, 4f)
             displayRatioForFullHdr = 4f
@@ -152,5 +152,52 @@ class PhotoFilesTest {
 
     private companion object {
         const val DATE = "2025:06:01 12:30:00"
+    }
+
+    @Test fun removalsAreFilledOnceAndStayInsideWhatWasCovered() {
+        var runs = 0
+        val red = Color.rgb(200, 0, 0)
+        val remover = ObjectRemover { picture, hole ->
+            runs++
+            IntArray(picture.size) { if (hole[it]) red else picture[it] }
+        }
+        val photo = ultraHdrPhoto()
+        val first = Removal(listOf(Stroke(0, 0.1f, listOf(0.2f, 0.5f, 0.3f, 0.5f))))
+        val second = Removal(listOf(Stroke(0, 0.1f, listOf(0.8f, 0.5f))))
+        val one = Edit(removals = listOf(first))
+        val both = Edit(removals = listOf(first, second))
+        val withRemover = PhotoFiles(context, remover)
+
+        val result = withRemover.render(photo, both)
+        assertEquals(red, result.getPixel(100, 150))
+        assertEquals(red, result.getPixel(320, 150))
+        assertEquals(files.decode(photo).getPixel(200, 150), result.getPixel(200, 150))
+        assertNotNull(result.gainmap)
+        assertNotNull("The editor shows the removal on a copy", files.decode(photo).drawableCopy().gainmap)
+        withRemover.render(photo, both)
+        assertEquals("Each removal needs the model once", 2, runs)
+
+        assertEquals(files.decode(photo).getPixel(320, 150), withRemover.render(photo, one).getPixel(320, 150))
+        assertEquals(red, withRemover.render(photo, both).getPixel(320, 150))
+        assertEquals("Undoing and redoing need no work", 2, runs)
+        withRemover.render(photo, Edit(removals = listOf(second, first)))
+        assertEquals("What follows a change is made again", 4, runs)
+    }
+
+    /** Phones save a grey gain map, which Android keeps in another form than a coloured one. */
+    @Test fun aGreyGainMapSurvivesARemoval() {
+        fun glow(photo: Bitmap) = checkNotNull(photo.gainmap).gainmapContents.let {
+            assertEquals(Bitmap.Config.ALPHA_8, it.config)
+            Color.alpha(it.getPixel(it.width / 2, it.height / 10))
+        }
+        val photo = ultraHdrPhoto(Bitmap.Config.ALPHA_8)
+        val opened = files.decode(photo)
+        assertEquals(200f, glow(opened).toFloat(), 3f)
+        assertEquals("The editor shows the removal on a copy", glow(opened), glow(opened.drawableCopy()))
+
+        val removal = Removal(listOf(Stroke(0, 0.1f, listOf(0.2f, 0.5f, 0.3f, 0.5f))))
+        val edit = Edit(marks = listOf(Stroke(Color.RED, 0.1f, listOf(0.8f, 0.8f))), removals = listOf(removal))
+        val saved = PhotoFiles(context, ObjectRemover { picture, _ -> picture }).save(photo, edit, null).also { made += it }
+        assertEquals(200f, glow(files.decode(saved)).toFloat(), 3f)
     }
 }

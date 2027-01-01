@@ -67,6 +67,14 @@ internal fun ControlPanel(
             Choice("Off", !grid) { onGrid(false) }
             Choice("On", grid) { onGrid(true) }
         }
+        if (model.sceneModes.isNotEmpty()) {
+            Choices("Automatic") {
+                for (scene in model.sceneModes) {
+                    val on = model.isAutomatic(scene)
+                    Choice(scene.label, on, enabled && !model.takingPhoto) { model.setAutomatic(scene, !on) }
+                }
+            }
+        }
         if (model.mode == CameraMode.PHOTO && features.hasRaw) {
             Choices("Save as") {
                 Choice("JPEG", !model.raw, enabled && !model.takingPhoto) { model.saveRaw(false) }
@@ -86,6 +94,10 @@ internal fun ControlPanel(
                     }
                 }
             }
+        }
+
+        model.lens?.let { lens ->
+            Choices("Lens") { Text(lens.label, color = Color.White, style = MaterialTheme.typography.bodyMedium) }
         }
 
         val exposure = manual.exposure
@@ -143,7 +155,8 @@ private fun ManualPanel(model: CameraModel) {
             ) { model.change(manual.copy(exposure = exposure.copy(shutterNs = shutterAt(it, shutter)))) }
         }
     }
-    limits.closestFocus?.let { closest ->
+    // Each lens has its own closest distance.
+    limits.closestFocus?.let { widest -> model.lens?.closestFocus?.takeIf { it > 0f } ?: widest }?.let { closest ->
         Choices("Focus") {
             Choice("Auto", manual.focus == null) { model.change(manual.copy(focus = null)) }
             Choice("Manual", manual.focus != null) {

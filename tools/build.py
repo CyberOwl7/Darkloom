@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 APK_FOLDER = ROOT / "app/build/outputs/apk"
-MODULES = ["design", "engine", "camera", "gallery", "photo-editor", "video-editor", "search", "cutout", "updater", "app"]
+MODULES = ["design", "engine", "camera", "gallery", "photo-editor", "video-editor", "search", "cutout", "eraser", "updater", "app"]
 CHECKS = [
     ":core:test",
     *(f":{name}:testDebugUnitTest" for name in ("camera", "gallery", "photo-editor", "video-editor", "search", "cutout", "updater")),

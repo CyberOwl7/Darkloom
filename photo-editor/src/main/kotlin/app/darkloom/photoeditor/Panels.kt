@@ -58,7 +58,7 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /** Space at the sides of a panel. Rows that scroll go past it, to the edge of the screen. */
-private val SIDE = 20.dp
+internal val SIDE = 20.dp
 
 /** One setting. Tapping its number puts it back to the middle. */
 @Composable

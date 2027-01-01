@@ -61,7 +61,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back virtualscene
           script: |
             python3 tools/no_google_test.py
-            ./gradlew --continue :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :camera:connectedDebugAndroidTest :photo-editor:connectedDebugAndroidTest :video-editor:connectedDebugAndroidTest :search:connectedDebugAndroidTest :cutout:connectedDebugAndroidTest
+            ./gradlew --continue :engine:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest :camera:connectedDebugAndroidTest :photo-editor:connectedDebugAndroidTest :video-editor:connectedDebugAndroidTest :search:connectedDebugAndroidTest :cutout:connectedDebugAndroidTest :eraser:connectedDebugAndroidTest
       - name: Show failed tests and measurements
         if: always()
         run: |
@@ -88,3 +88,9 @@ jobs:
           path: |
             */build/outputs/androidTest-results/
             build/no-google-failure.png
+      # Runs on its own on a real phone, for the tests that need several lenses.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: camera-test-apk
+          path: camera/build/outputs/apk/androidTest/debug/*.apk

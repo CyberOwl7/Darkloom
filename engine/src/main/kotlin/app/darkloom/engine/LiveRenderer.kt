@@ -1,26 +1,31 @@
 package app.darkloom.engine
 
-import android.graphics.Color
 import android.graphics.SurfaceTexture
 import android.opengl.EGLSurface
 import android.opengl.GLES11Ext
 import android.opengl.GLES30
+import android.opengl.Matrix
 import android.view.Surface
+import app.darkloom.core.LensMatch
 import app.darkloom.core.Look
 import app.darkloom.core.LookShader
+import app.darkloom.core.LookUniforms
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /**
  * Draws live frames through the look, from input surfaces to any number of output surfaces. It
- * knows nothing about CameraX, so tests can feed it a known picture. Use it on one thread only.
+ * knows nothing about CameraX, so tests can feed it a known picture. Use it on one thread only. [match]
+ * evens out the light of each frame before the look.
  */
-internal class LiveRenderer(private val look: () -> Look) : AutoCloseable {
+internal class LiveRenderer(private val match: LensMatch? = null, private val look: () -> Look) : AutoCloseable {
     private val egl = EglSession()
     private val program = LookProgram(LookShader.Input.EXTERNAL)
     private val outputs = mutableMapOf<Any, Output>()
     private val inputMatrix = FloatArray(16)
     private val outputMatrix = FloatArray(16)
     private var sampler: Sampler? = null
+    private var matchPictures: MatchPictures? = null
 
     class Output(
         val surface: EGLSurface,
@@ -54,7 +59,13 @@ internal class LiveRenderer(private val look: () -> Look) : AutoCloseable {
             egl.makeOffscreenCurrent()
             texture.updateTexImage()
             texture.getTransformMatrix(inputMatrix)
-            val uniforms = look().uniforms()
+            val correction = match?.let {
+                val pictures = matchPictures ?: MatchPictures().also { made -> matchPictures = made }
+                pictures.take(textureId, inputMatrix)
+                it.next(pictures, texture.timestamp)
+            }
+            val uniforms = correction?.let { LookUniforms.ofCurve(it.curve) } ?: look().uniforms()
+            if (correction != null) moveView(correction)
             val lost = mutableListOf<Any>()
             for ((key, output) in outputs) {
                 output.transform(outputMatrix, inputMatrix)
@@ -72,8 +83,18 @@ internal class LiveRenderer(private val look: () -> Look) : AutoCloseable {
          */
         fun sample(): IntArray? {
             egl.makeOffscreenCurrent()
-            val ready = sampler ?: Sampler().also { sampler = it }
+            val ready = sampler ?: Sampler(SAMPLE_WIDTH, SAMPLE_HEIGHT).also { sampler = it }
             return ready.read(textureId, inputMatrix)
+        }
+
+        private fun moveView(to: LensMatch.Correction) {
+            val size = 1 / to.zoom
+            val view = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
+            view[0] = size
+            view[5] = size
+            view[12] = (1 - size) / 2 + to.x
+            view[13] = (1 - size) / 2 + to.y
+            Matrix.multiplyMM(inputMatrix, 0, inputMatrix.copyOf(), 0, view, 0)
         }
 
         fun release() {
@@ -102,36 +123,24 @@ internal class LiveRenderer(private val look: () -> Look) : AutoCloseable {
         outputs.remove(key)?.let { egl.destroy(it.surface) }
     }
 
-    private inner class Sampler {
-        private val target = IntArray(1)
-        private val framebuffer = IntArray(1)
+    private inner class Sampler(private val width: Int, private val height: Int) {
+        private val picture = SmallPicture(width, height, levels = 1)
         private val buffer = IntArray(1)
         private var isAsked = false
-        private val unchanged = Look.NEUTRAL.uniforms()
 
         init {
-            GLES30.glGenTextures(1, target, 0)
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, target[0])
-            GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D, 1, GLES30.GL_RGBA8, SAMPLE_WIDTH, SAMPLE_HEIGHT)
-            GLES30.glGenFramebuffers(1, framebuffer, 0)
-            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffer[0])
-            GLES30.glFramebufferTexture2D(
-                GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, target[0], 0,
-            )
-            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
             GLES30.glGenBuffers(1, buffer, 0)
             GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, buffer[0])
-            GLES30.glBufferData(GLES30.GL_PIXEL_PACK_BUFFER, SAMPLE_BYTES, null, GLES30.GL_STREAM_READ)
+            GLES30.glBufferData(GLES30.GL_PIXEL_PACK_BUFFER, width * height * 4, null, GLES30.GL_STREAM_READ)
             GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
         }
 
         fun read(textureId: Int, matrix: FloatArray): IntArray? {
             val last = if (isAsked) fetch() else null
-            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffer[0])
-            GLES30.glViewport(0, 0, SAMPLE_WIDTH, SAMPLE_HEIGHT)
-            program.draw(textureId, matrix, unchanged)
+            picture.draw(textureId, matrix)
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, picture.framebuffers[0])
             GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, buffer[0])
-            GLES30.glReadPixels(0, 0, SAMPLE_WIDTH, SAMPLE_HEIGHT, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, 0)
+            GLES30.glReadPixels(0, 0, width, height, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, 0)
             GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
             isAsked = true
             // Frames for the screen go to the default framebuffer.
@@ -142,10 +151,10 @@ internal class LiveRenderer(private val look: () -> Look) : AutoCloseable {
 
         private fun fetch(): IntArray {
             GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, buffer[0])
-            val bytes = GLES30.glMapBufferRange(GLES30.GL_PIXEL_PACK_BUFFER, 0, SAMPLE_BYTES, GLES30.GL_MAP_READ_BIT) as ByteBuffer
-            val pixels = IntArray(SAMPLE_WIDTH * SAMPLE_HEIGHT) {
-                Color.rgb(bytes[it * 4].toInt() and 0xFF, bytes[it * 4 + 1].toInt() and 0xFF, bytes[it * 4 + 2].toInt() and 0xFF)
-            }
+            val bytes = GLES30.glMapBufferRange(
+                GLES30.GL_PIXEL_PACK_BUFFER, 0, width * height * 4, GLES30.GL_MAP_READ_BIT,
+            ) as ByteBuffer
+            val pixels = argb(bytes, width * height)
             GLES30.glUnmapBuffer(GLES30.GL_PIXEL_PACK_BUFFER)
             GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
             return pixels
@@ -153,7 +162,76 @@ internal class LiveRenderer(private val look: () -> Look) : AutoCloseable {
 
         fun release() {
             GLES30.glDeleteBuffers(1, buffer, 0)
-            GLES30.glDeleteFramebuffers(1, framebuffer, 0)
+            picture.release()
+        }
+    }
+
+    /**
+     * Small copies of the last two frames. Making one costs the GPU little. Reading one back makes it wait, so
+     * that is left until [LensMatch] asks, and then it cannot be put off: the jump has to be hidden in this frame.
+     */
+    private inner class MatchPictures : LensMatch.Pictures {
+        // Starting from a larger copy and halving it keeps fine detail from flickering.
+        private val copies = List(2) { SmallPicture(LensMatch.WIDTH shl FINE, LensMatch.HEIGHT shl FINE, levels = FINE + 2) }
+        private val bytes = ByteBuffer.allocateDirect(LensMatch.WIDTH * LensMatch.HEIGHT * 4)
+        private var newest = 0
+
+        fun take(textureId: Int, matrix: FloatArray) {
+            newest = 1 - newest
+            copies[newest].draw(textureId, matrix)
+        }
+
+        override fun rough() = read(copies[newest], FINE + 1, LensMatch.ROUGH_WIDTH, LensMatch.ROUGH_HEIGHT)
+        override fun now() = read(copies[newest], FINE, LensMatch.WIDTH, LensMatch.HEIGHT)
+        override fun before() = read(copies[1 - newest], FINE, LensMatch.WIDTH, LensMatch.HEIGHT)
+
+        private fun read(picture: SmallPicture, level: Int, width: Int, height: Int): IntArray {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, picture.framebuffers[level])
+            bytes.clear()
+            GLES30.glReadPixels(0, 0, width, height, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, bytes)
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+            checkGl("read small picture")
+            return argb(bytes, width * height)
+        }
+
+        fun release() = copies.forEach { it.release() }
+    }
+
+    /** A small copy of a frame before the look. Each level is half the size of the one before. */
+    private inner class SmallPicture(private val width: Int, private val height: Int, private val levels: Int) {
+        private val target = IntArray(1)
+        private val unchanged = Look.NEUTRAL.uniforms()
+        val framebuffers = IntArray(levels)
+
+        init {
+            GLES30.glGenTextures(1, target, 0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, target[0])
+            GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D, levels, GLES30.GL_RGBA8, width, height)
+            GLES30.glGenFramebuffers(levels, framebuffers, 0)
+            for (level in 0 until levels) {
+                GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffers[level])
+                GLES30.glFramebufferTexture2D(
+                    GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, target[0], level,
+                )
+            }
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        }
+
+        fun draw(textureId: Int, matrix: FloatArray) {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffers[0])
+            GLES30.glViewport(0, 0, width, height)
+            program.draw(textureId, matrix, unchanged)
+            if (levels > 1) {
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, target[0])
+                GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+            }
+            // Frames for the screen go to the default framebuffer.
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        }
+
+        fun release() {
+            GLES30.glDeleteFramebuffers(levels, framebuffers, 0)
             GLES30.glDeleteTextures(1, target, 0)
         }
     }
@@ -162,6 +240,7 @@ internal class LiveRenderer(private val look: () -> Look) : AutoCloseable {
         outputs.keys.toList().forEach(::removeOutput)
         egl.makeOffscreenCurrent()
         sampler?.release()
+        matchPictures?.release()
         program.release()
         egl.close()
     }
@@ -169,6 +248,15 @@ internal class LiveRenderer(private val look: () -> Look) : AutoCloseable {
     private companion object {
         const val SAMPLE_WIDTH = 64
         const val SAMPLE_HEIGHT = 48
-        const val SAMPLE_BYTES = SAMPLE_WIDTH * SAMPLE_HEIGHT * 4
+        /** The first copy for matching is this many times twice as large as what is read from it. */
+        const val FINE = 2
+
+        /** OpenGL gives red, green, blue and alpha bytes in that order. */
+        fun argb(bytes: ByteBuffer, count: Int): IntArray {
+            val pixels = IntArray(count)
+            bytes.order(ByteOrder.BIG_ENDIAN).asIntBuffer().get(pixels)
+            for (i in pixels.indices) pixels[i] = pixels[i] ushr 8 or (0xFF shl 24)
+            return pixels
+        }
     }
 }

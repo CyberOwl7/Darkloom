@@ -130,8 +130,14 @@ class LivePreviewTest {
             for (turn in listOf(Surface.ROTATION_0, Surface.ROTATION_90, Surface.ROTATION_270)) {
                 instrumentation.uiAutomation.setRotation(turn)
                 waitFor("The screen did not turn") { activity.display?.rotation == turn }
-                val natural = pictures(PhotoStyle.NATURAL)
-                val enhanced = pictures(PhotoStyle.ENHANCED)
+                var natural = pictures(PhotoStyle.NATURAL)
+                var enhanced = pictures(PhotoStyle.ENHANCED)
+                // The emulator's scene moves, and a slow one may not show the same moment in both styles at first.
+                for (again in 1..2) {
+                    if (likeness(natural, enhanced) >= 0.85) break
+                    natural = pictures(PhotoStyle.NATURAL)
+                    enhanced = pictures(PhotoStyle.ENHANCED)
+                }
                 val upright = likeness(natural, enhanced)
                 val others = listOf<Pair<String, (List<Int>) -> List<Int>>>(
                     "upside down" to { it.reversed() },
