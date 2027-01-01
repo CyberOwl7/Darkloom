@@ -186,6 +186,16 @@ class LensMatchTest {
         assertStops(floatArrayOf(1.5f, 1.5f, 1.5f), match.see(IntArray(same.size) { same[(it * 37) % same.size] }, 2), 0f)
     }
 
+    /** Up close, the view moves too far to hide. The light can still be matched. */
+    @Test fun aViewThatMovedFarKeepsItsLight() {
+        val match = LensMatch().apply { isNearChange = true }
+        for (i in 0..30) match.see(same, i)
+        match.lensChanged(at(31))
+        val seen = match.see(picture(warm, moveX = 0.02f, moveY = -0.2f, zoom = 1.03f), 31)
+        assertStops(hidden, seen, 0.06f)
+        assertEquals(0f, seen.y, 0f)
+    }
+
     /** Only the lens makes the picture jump in size. The zoom itself has to go on. */
     @Test fun theZoomGoesOnThroughAChange() {
         val match = LensMatch().apply { isNearChange = true; zoomSpeed = log2(1.03f) * 30 }

@@ -120,18 +120,25 @@ class LensStep private constructor(
 
             val oldQuarter = oldHalf.half()
             val newQuarter = newHalf.half()
+            val oldEighth = oldQuarter.half()
+            val newEighth = newQuarter.half()
+            // Close things move far between two lenses, so look far, but on a tiny picture.
             val roughs = SCALES.map { scale ->
-                Search(oldQuarter, newQuarter, every = 2).apply { around(View(scale, 0f, 0f), REACH) }
+                val far = Search(oldEighth, newEighth, every = 1).apply { around(View(scale, 0f, 0f), FAR) }
+                Search(oldQuarter, newQuarter, every = 2).apply {
+                    around(View(scale, 0f, 0f), NEAR)
+                    around(far.best.twice(), 1)
+                }
             }
             // A plain wall, or a scene with much movement, fits everywhere about as well.
             if (roughs.minOf { it.least } > MOST_LIKE_ELSEWHERE * roughs.map { it.average }.average()) return View(1f, 0f, 0f)
 
-            // So small, the pictures do not show the scale well. So look at the best place of each once more.
-            val half = Search(oldHalf, newHalf, every = 2)
-            for (rough in roughs) half.around(rough.best.twice(), 1)
+            // So small, the pictures do not show the scale well. So look at the best places once more.
+            val half = Search(oldHalf, newHalf, every = 4)
+            for (rough in roughs.sortedBy { it.least }.take(3)) half.around(rough.best.twice(), 1)
             val around = half.best
             for (more in ZOOMS) half.around(View(around.scale + more, around.dx, around.dy), 1)
-            val near = Search(old, new, every = 4)
+            val near = Search(old, new, every = 8)
             val closer = half.best.twice()
             for (more in ZOOMS) near.around(View(closer.scale + more / 2, closer.dx, closer.dy), 1)
             val best = near.best
@@ -154,8 +161,9 @@ class LensStep private constructor(
         /** How much the zoom may move from one picture to the next. */
         private val SCALES = floatArrayOf(1f, 0.97f, 1.03f, 0.94f, 1.06f)
         private val ZOOMS = floatArrayOf(0f, -0.015f, 0.015f)
-        /** How far the view is searched, in 1/32 of the width. */
-        private const val REACH = 3
+        /** How far the view is searched, in 1/16 of the width on a tiny picture and in 1/32 on a larger one. */
+        private const val FAR = 4
+        private const val NEAR = 2
         // From recordings with a real phone: lined up well, two lenses gave a spread of 0.9 and a fit of 0.7.
         private const val MOST_SPREAD = 1.2f
         private const val MOST_LIKE_ELSEWHERE = 0.8f

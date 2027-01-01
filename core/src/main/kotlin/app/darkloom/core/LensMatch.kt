@@ -113,8 +113,12 @@ class LensMatch(private val onHidden: (String) -> Unit = {}, private val clockGa
         val ended = System.nanoTime()
         if (change == null && step?.isSudden != true) return
         if (step != null) {
-            x += step.x
-            y += step.y
+            // A view that moved further than can be hidden would only drift on top of the jump.
+            val room = enlarged / (1 + enlarged) / 2
+            if (abs(step.x) < 2 * room && abs(step.y) < 2 * room) {
+                x += step.x
+                y += step.y
+            }
             // A smaller change is the zoom itself, or could not be told.
             if (isNearChange && abs(step.scale - 1) > 0.015f) wider += ln(step.scale) - zoomSpeed * ln(2f) * seconds
         }
