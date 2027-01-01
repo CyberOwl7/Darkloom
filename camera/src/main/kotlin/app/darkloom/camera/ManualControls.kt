@@ -11,7 +11,7 @@ import androidx.camera.camera2.interop.cameraCharacteristics
 import androidx.camera.core.CameraControl
 import androidx.camera.core.CameraInfo
 
-/** The only file that reaches past CameraX to Camera2, for controls CameraX does not have. */
+/** Reaches past CameraX to Camera2, for controls CameraX does not have. */
 
 /** White balance choices worth showing, with their names. */
 internal val WHITE_BALANCES = listOf(

@@ -46,7 +46,9 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Observer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.text.SimpleDateFormat
@@ -72,6 +74,9 @@ data class CameraFeatures(
 class CameraModel(private val context: Context) {
     private val resolver = context.contentResolver
     private val mainExecutor = ContextCompat.getMainExecutor(context)
+    private val rawFiles = RawFiles(resolver)
+    /** Never cancelled, so leaving the app does not lose a RAW photo that is being saved. */
+    private val saving = MainScope()
 
     var mode by mutableStateOf(CameraMode.PHOTO)
         private set
@@ -99,6 +104,9 @@ class CameraModel(private val context: Context) {
         private set
     var takingPhoto by mutableStateOf(false)
         private set
+    /** The shutter was pressed while the camera was still starting. It takes effect once the camera is open. */
+    var shutterWaiting by mutableStateOf(false)
+        private set
     var recordingState by mutableStateOf(RecordingState.IDLE)
         private set
     var recordedNs by mutableLongStateOf(0L)
@@ -122,11 +130,23 @@ class CameraModel(private val context: Context) {
     private var recording: Recording? = null
     /** Whether the open camera is set up for RAW, which it may lack even if [raw] is on. */
     private var savesRaw = false
+    private var failedToStart = false
     private var deviceRotation = Surface.ROTATION_0
     private var exposureWatcher = ExposureWatcher()
 
     /** Keeps the camera open until cancelled. Start it again when mode, lens, quality or raw changes. */
     suspend fun run(owner: LifecycleOwner) {
+        failedToStart = false
+        try {
+            keepOpen(owner)
+            failedToStart = true
+        } finally {
+            shutterWaiting = false
+        }
+    }
+
+    /** Returns only if the camera could not start. */
+    private suspend fun keepOpen(owner: LifecycleOwner) {
         val provider = try {
             ProcessCameraProvider.awaitInstance(context)
         } catch (e: CancellationException) {
@@ -141,6 +161,10 @@ class CameraModel(private val context: Context) {
             open(provider, owner)
             camera?.cameraInfo?.zoomState?.observe(owner, zoomObserver)
             camera?.cameraInfo?.cameraState?.observe(owner, stateObserver)
+            if (shutterWaiting) {
+                shutterWaiting = false
+                if (mode == CameraMode.PHOTO) takePhoto() else startRecording()
+            }
             awaitCancellation()
         } catch (e: CancellationException) {
             // Switching mode or lens ends up here. It is an IllegalStateException too, but not a failure.
@@ -212,6 +236,7 @@ class CameraModel(private val context: Context) {
                     .apply {
                         if (savesRaw) {
                             setOutputFormat(ImageCapture.OUTPUT_FORMAT_RAW_JPEG)
+                            rawFiles.listen(this)
                         } else if (ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR in formats) {
                             setOutputFormat(ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR)
                         }
@@ -223,6 +248,9 @@ class CameraModel(private val context: Context) {
                 val recorder = Recorder.Builder()
                     // With AMR sound, which some devices prefer, the sound falls behind after a pause.
                     .setAudioMimeType(MediaFormat.MIMETYPE_AUDIO_AAC)
+                    // The defaults are mono. CameraX falls back by itself on a phone that cannot record this.
+                    .setTargetAudioChannelCount(STEREO)
+                    .setTargetAudioEncodingBitRate(SOUND_BITS_PER_SECOND)
                     .setAspectRatio(AspectRatio.RATIO_16_9)
                     .setQualitySelector(
                         QualitySelector.from(quality, FallbackStrategy.lowerQualityOrHigherThan(quality)),
@@ -333,40 +361,59 @@ class CameraModel(private val context: Context) {
         preview?.targetRotation = rotation
     }
 
-    fun takePhoto() {
-        val capture = imageCapture ?: return
-        if (isBusy) return
-        takingPhoto = true
-        val name = newName()
-        val images = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-        fun target(extension: String, mimeType: String) =
-            ImageCapture.OutputFileOptions.Builder(resolver, images, newFile(name, extension, mimeType)).build()
-        val saved = object : ImageCapture.OnImageSavedCallback {
-            // CameraX reports the RAW file and the JPEG one by one.
-            private var left = if (savesRaw) 2 else 1
+    private fun pressBeforeOpen() {
+        if (failedToStart) message = "The camera could not start" else shutterWaiting = true
+    }
 
+    /** The user left before the camera opened, so the press must not take effect when they return. */
+    fun forgetPress() {
+        shutterWaiting = false
+    }
+
+    fun takePhoto() {
+        val capture = imageCapture ?: return pressBeforeOpen()
+        if (isBusy) return
+        if (savesRaw) {
+            takeRawPhoto(capture)
+            return
+        }
+        takingPhoto = true
+        val images = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val target = ImageCapture.OutputFileOptions.Builder(resolver, images, newFile(newName(), "jpg", "image/jpeg")).build()
+        capture.takePicture(target, mainExecutor, object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(results: ImageCapture.OutputFileResults) {
-                if (--left == 0) takingPhoto = false
+                takingPhoto = false
                 lastSaved = results.savedUri
             }
 
             override fun onError(exception: ImageCaptureException) {
                 takingPhoto = false
-                message = if (savesRaw && left == 1) "Only one of the two files was saved" else "The photo was not saved"
+                message = "The photo was not saved"
             }
-        }
-        val jpeg = target("jpg", "image/jpeg")
-        if (savesRaw) {
-            capture.takePicture(target("dng", RAW_TYPE), jpeg, mainExecutor, saved)
-        } else {
-            capture.takePicture(jpeg, mainExecutor, saved)
+        })
+    }
+
+    private fun takeRawPhoto(capture: ImageCapture) {
+        val info = camera?.cameraInfo ?: return
+        takingPhoto = true
+        val name = newName()
+        saving.launch {
+            val saved = withContext(Dispatchers.IO) {
+                rawFiles.take(capture, info) { extension, mimeType -> newFile(name, extension, mimeType) }
+            }
+            takingPhoto = false
+            saved.lastOrNull()?.let { lastSaved = it }
+            when (saved.size) {
+                0 -> message = "The photo was not saved"
+                1 -> message = "Only one of the two files was saved"
+            }
         }
     }
 
     /** Records without sound if the user has not allowed the microphone. */
     @SuppressLint("MissingPermission")
     fun startRecording() {
-        val capture = videoCapture ?: return
+        val capture = videoCapture ?: return pressBeforeOpen()
         if (isBusy) return
         val target = MediaStoreOutputOptions.Builder(resolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
             .setContentValues(newFile(newName(), "mp4", "video/mp4"))
@@ -453,8 +500,9 @@ class CameraModel(private val context: Context) {
     }
 
     private companion object {
-        const val RAW_TYPE = "image/x-adobe-dng"
         val FOLDER = "${Environment.DIRECTORY_DCIM}/Darkloom"
+        const val STEREO = 2
+        const val SOUND_BITS_PER_SECOND = 192_000
         val KEPT = setOf(
             VideoRecordEvent.Finalize.ERROR_NONE,
             VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE,
