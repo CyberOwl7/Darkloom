@@ -70,9 +70,11 @@ class BurstMerge(private val width: Int, private val height: Int) {
     private inner class Base(picture: Plain) {
         private val exposure = picture.exposure
         private val steps = Steps.of(picture.luma, width, height, FloatArray(256) { it.toFloat() })
-        private val lumaNoise = BurstNoise.of(picture.luma, width, height, picture.luma, width)
-        private val blueNoise = BurstNoise.of(picture.blue, width / 2, height / 2, picture.luma, width)
-        private val redNoise = BurstNoise.of(picture.red, width / 2, height / 2, picture.luma, width)
+        /** Needed until the first other picture shows how much grain there is. */
+        private var picture: Plain? = picture
+        private lateinit var lumaNoise: BurstNoise
+        private lateinit var blueNoise: BurstNoise
+        private lateinit var redNoise: BurstNoise
         private val light = IntArray(width * height)
         // These hold numbers from 0 up, in as little memory as they fit in.
         private val blue = ShortArray(width / 2 * (height / 2))
@@ -105,13 +107,22 @@ class BurstMerge(private val width: Int, private val height: Int) {
             val tones = FloatArray(256) { 255 * LookMath.toEncoded((LookMath.toLinear(it / 255f) * gain).coerceAtMost(1f)) }
             val otherSteps = Steps.of(other.luma, width, height, tones)
             val warp = steps.lineUp(otherSteps, last) ?: return false
+            picture?.let { measure(it, other, tones, otherSteps, warp) }
             val trust = trust(otherSteps, warp)
             if (trust.sumOf { it.toInt() } < trust.size * FULL * LEAST_SHARED) return false
+            picture = null
             last = warp
             addLight(other.luma, lights(gain), warp, trust)
             addColour(other, warp, trust)
             merged++
             return true
+        }
+
+        private fun measure(own: Plain, other: Plain, tones: FloatArray, otherSteps: Steps, warp: Warp) {
+            val plain = FloatArray(256) { it.toFloat() }
+            lumaNoise = BurstNoise.of(own.luma, other.luma, tones, width, height, warp, own.luma, width, steps.quarter to otherSteps.quarter)
+            blueNoise = BurstNoise.of(own.blue, other.blue, plain, width / 2, height / 2, warp, own.luma, width)
+            redNoise = BurstNoise.of(own.red, other.red, plain, width / 2, height / 2, warp, own.luma, width)
         }
 
         /** How far each 4 by 4 pixels of the other picture show the same as the base, from 0 to [FULL]. */
@@ -131,7 +142,7 @@ class BurstMerge(private val width: Int, private val height: Int) {
                     val tone = own.pixels[i]
                     val slopeX = own.pixels[if (x + 1 < w) i + 1 else i] - own.pixels[if (x > 0) i - 1 else i]
                     val slopeY = own.pixels[if (y + 1 < h) i + w else i] - own.pixels[if (y > 0) i - w else i]
-                    val noise = lumaNoise.at(2, tone)
+                    val noise = lumaNoise.ofBlocks(tone)
                     // An edge half a pixel away is no movement.
                     val expected = 2 * noise * noise + 0.004f * (slopeX * slopeX + slopeY * slopeY)
                     off[i] = (seen - tone) * (seen - tone) / expected
@@ -174,7 +185,7 @@ class BurstMerge(private val width: Int, private val height: Int) {
                     val upper = lights[from[i].toInt() and 0xFF] * (256 - a) + lights[from[i + 1].toInt() and 0xFF] * a
                     val lower = lights[from[i + width].toInt() and 0xFF] * (256 - a) + lights[from[i + width + 1].toInt() and 0xFF] * a
                     val at = y * width + x
-                    light[at] += (((upper shr 4) * (256 - b) + (lower shr 4) * b) shr 12) * share
+                    light[at] += (((upper shr 4) * (256 - b) + (lower shr 4) * b + 2048) shr 12) * share
                     shares[at] = (shares[at] + share).toByte()
                 }
             }
@@ -224,7 +235,7 @@ class BurstMerge(private val width: Int, private val height: Int) {
             lights.sort()
             // Of grain around 0, only the brighter half is left, which averages 0.4 of its strength. What is left also looks
             // weaker than it was.
-            val most = 0.7f * lumaNoise.at(0, 0f)
+            val most = 0.7f * lumaNoise.ofPixels(0f)
             return minOf(lights[lights.size / 100], (WHITE * LookMath.toLinear(most / 255)).toInt())
         }
 
@@ -299,7 +310,7 @@ class BurstMerge(private val width: Int, private val height: Int) {
         /** How many times the expected difference still counts as the same thing, and how many as another. */
         private const val STILL = 2f
         private const val MOVED = 4f
-        private const val STRIP = 64
+        private const val STRIP = 256
 
         private fun lights(gain: Float) =
             IntArray(256) { (WHITE * (LookMath.toLinear(it / 255f) * gain).coerceAtMost(1f) + 0.5f).toInt() }

@@ -98,6 +98,28 @@ class BurstMergeTest {
         }
     }
 
+    /** Black has hardly any grain. That must not make the grain just above it look like movement. */
+    @Test fun darkGreyBesideMuchBlackLosesItsGrain() {
+        val merge = BurstMerge(WIDTH, HEIGHT)
+        fun isGrey(x: Int, y: Int) = x in 80..239 && y / 80 % 2 == 1
+        // The wall on the right is there to line the pictures up with.
+        repeat(8) { shot ->
+            val random = Random(shot + 50L)
+            merge.add(frame(shot, View(), grain = 0f) { x, y ->
+                if (x >= 400) null else if (isGrey(x, y)) 8 + random.nextGaussian().toFloat() * 2.5f else 0f
+            })
+        }
+        assertEquals(8, merge.merged)
+        val merged = finish(merge)
+        val greys = (0 until WIDTH * HEIGHT).filter { isGrey(it % WIDTH, it / WIDTH) && it % WIDTH in 92..227 && it / WIDTH % 80 in 12..67 }
+            .map { (merged[it] shr 8) and 0xFF }
+        val mean = greys.average()
+        val grain = sqrt(greys.sumOf { (it - mean) * (it - mean) } / greys.size)
+        // The colour of these pictures makes green 1.6 brighter than the grey.
+        assertEquals(9.6, mean, 0.5)
+        assertTrue("Grain of $grain, where one picture has 2.5", grain < 0.9)
+    }
+
     @Test fun aPictureOfSomethingElseIsLeftOut() {
         val merge = BurstMerge(WIDTH, HEIGHT)
         repeat(3) { merge.add(frame(it, View())) }

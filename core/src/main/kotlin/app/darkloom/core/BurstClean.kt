@@ -3,70 +3,161 @@ package app.darkloom.core
 import kotlin.math.abs
 import kotlin.math.sqrt
 
-/** How strong a picture's grain is, for fine, medium and coarse grain, and for each brightness. */
-internal class BurstNoise private constructor(private val levels: Array<FloatArray>) {
-    fun at(level: Int, tone: Float): Float {
-        val place = (tone / 256 * TONES - 0.5f).coerceIn(0f, TONES - 1.001f)
+/**
+ * How strong the grain of one picture is, for each brightness, measured from what differs between two pictures of the same
+ * thing. Neighbouring pixels of one picture would not show it, because phones smear the grain over several.
+ */
+internal class BurstNoise private constructor(
+    /** In fine, medium and coarse detail, split as [BurstCleaner] does. */
+    private val details: Array<FloatArray>,
+    /** In the average of 4 by 4 pixels. */
+    private val blocks: FloatArray?,
+) {
+    fun ofBlocks(tone: Float) = at(checkNotNull(blocks), tone)
+
+    /** In single pixels. */
+    fun ofPixels(tone: Float) = sqrt(details.sumOf { val own = at(it, tone).toDouble(); own * own }).toFloat()
+
+    /** For every whole tone, to look up instead of working it out for each pixel. */
+    fun table(level: Int, factor: Float) = FloatArray(256) { at(details[level], it.toFloat()) * factor }
+
+    private fun at(own: FloatArray, tone: Float): Float {
+        val place = (step(tone) - 0.5f).coerceIn(0f, TONES - 1.001f)
         val i = place.toInt()
-        val own = levels[level]
         return own[i] + (place - i) * (own[i + 1] - own[i])
     }
 
-    /** The same for every whole tone, to look up instead of working it out for each pixel. */
-    fun table(level: Int, factor: Float) = FloatArray(256) { at(level, it.toFloat()) * factor }
+    /** Counts how often each size of difference occurs, for each brightness. */
+    private class Counts {
+        private val counts = Array(TONES) { IntArray(OFFS) }
 
-    companion object {
-        private const val TONES = 16
-        private const val OFFS = 1024
-
-        /**
-         * Compares each pixel with its neighbours in a checked pattern, which flat areas and straight edges leave at 0.
-         * The usual result is the grain, as most of a picture is plain. [luma] may be larger than [plane].
-         */
-        fun of(plane: ByteArray, width: Int, height: Int, luma: ByteArray, lumaWidth: Int): BurstNoise {
-            val scale = lumaWidth / width
-            var w = width
-            var h = height
-            var own = FloatArray(0)
-            var tones = FloatArray(0)
-            return BurstNoise(
-                Array(3) { level ->
-                    if (level == 0) {
-                        own = FloatArray(w * h) { (plane[it].toInt() and 0xFF).toFloat() }
-                        tones = FloatArray(w * h) { (luma[it / w * scale * lumaWidth + it % w * scale].toInt() and 0xFF).toFloat() }
-                    } else {
-                        own = Step(w, h, own).half().pixels
-                        tones = Step(w, h, tones).half().pixels
-                        w /= 2
-                        h /= 2
-                    }
-                    measure(own, tones, w, h)
-                },
-            )
+        fun add(tone: Float, off: Float) {
+            counts[step(tone).toInt().coerceIn(0, TONES - 1)][minOf((abs(off) * FINENESS).toInt(), OFFS - 1)]++
         }
 
-        private fun measure(own: FloatArray, tones: FloatArray, w: Int, h: Int): FloatArray {
-            val counts = Array(TONES) { IntArray(OFFS) }
-            val every = if (w > 1500) 4 else 2
-            for (y in 0 until h - 1 step every) for (x in 0 until w - 1 step every) {
-                val i = y * w + x
-                val off = abs(own[i] - own[i + 1] - own[i + w] + own[i + w + 1]) / 2
-                val tone = (tones[i] + tones[i + 1] + tones[i + w] + tones[i + w + 1]) / 4
-                counts[(tone / 256 * TONES).toInt().coerceIn(0, TONES - 1)][minOf((off * 16).toInt(), OFFS - 1)]++
-            }
+        fun add(other: Counts) {
+            for (t in 0 until TONES) for (i in 0 until OFFS) counts[t][i] += other.counts[t][i]
+        }
+
+        /** The strength of the grain. Most of a picture is plain and still, so a middling difference is grain alone. */
+        fun strengths(): FloatArray {
             val found = FloatArray(TONES) { tone ->
                 val own = counts[tone]
                 val count = own.sum()
                 if (count < 200) return@FloatArray Float.NaN
                 var seen = 0
-                val middle = own.indices.first { seen += own[it]; seen >= count / 2 }
-                maxOf(1.48f * (middle + 0.5f) / 16, 0.25f)
+                val middle = own.indices.first { seen += own[it]; seen >= count * SHARE }
+                (middle + 0.5f) / FINENESS / SHARE_REACHES
             }
             // A brightness that hardly occurs takes over from the nearest one that does.
             return FloatArray(TONES) { tone ->
                 found.indices.filter { !found[it].isNaN() }.minByOrNull { abs(it - tone) }?.let { found[it] } ?: 1f
             }
         }
+    }
+
+    companion object {
+        private const val TONES = 24
+        private const val OFFS = 2048
+        private const val FINENESS = 32
+        /** This share of all grain is below [SHARE_REACHES] times its strength. */
+        private const val SHARE = 0.65f
+        private const val SHARE_REACHES = 0.935f
+        private const val TILE = 128
+        private const val TILE_MARGIN = 14
+        private const val LEAST = 0.02f
+        private val HALF = sqrt(0.5f)
+
+        /** Narrow for dark tones, where the grain changes quickly. */
+        private fun step(tone: Float) = sqrt(maxOf(tone, 0f) / 256) * TONES
+
+        /**
+         * Compares [base] with [other], whose tones [tones] makes comparable, where [warp] puts it. [luma] has the
+         * brightness of the base and may be larger. With [quarters], of both pictures, it measures blocks as well.
+         */
+        fun of(
+            base: ByteArray, other: ByteArray, tones: FloatArray, width: Int, height: Int, warp: Warp,
+            luma: ByteArray, lumaWidth: Int, quarters: Pair<Step, Step>? = null,
+        ): BurstNoise {
+            val scale = lumaWidth / width
+            // A hundred small pieces, spread over the picture, are enough.
+            val apart = maxOf(TILE, sqrt(width * height / 100f).toInt())
+            val across = (width - TILE) / apart + 1
+            val down = (height - TILE) / apart + 1
+            val pieces = arrayOfNulls<Array<Counts>>(across * down)
+            rows(pieces.size) { piece ->
+                val left = piece % across * apart
+                val top = piece / across * apart
+                val own = FloatArray(TILE * TILE)
+                val off = FloatArray(TILE * TILE)
+                val light = FloatArray(TILE * TILE)
+                for (y in 0 until TILE) {
+                    val line = warp.line(top + y, width, height)
+                    for (x in 0 until TILE) {
+                        // The nearest pixel, because a mix of four has less grain.
+                        val u = (line.x(left + x) + 128) shr 8
+                        val v = (line.y(left + x) + 128) shr 8
+                        if (u !in 0 until width || v !in 0 until height) return@rows
+                        val at = y * TILE + x
+                        own[at] = (base[(top + y) * width + left + x].toInt() and 0xFF).toFloat()
+                        off[at] = own[at] - tones[other[v * width + u].toInt() and 0xFF]
+                        light[at] = (luma[(top + y) * scale * lumaWidth + (left + x) * scale].toInt() and 0xFF).toFloat()
+                    }
+                }
+                val tone = blur(blur(light, TILE, TILE, 1), TILE, TILE, 2)
+                val found = Array(6) { Counts() }
+                var owns = own
+                var offs = off
+                for (level in 0 until 3) {
+                    val nextOwn = blur(owns, TILE, TILE, 1 shl level)
+                    val nextOff = blur(offs, TILE, TILE, 1 shl level)
+                    for (y in TILE_MARGIN until TILE - TILE_MARGIN) for (x in TILE_MARGIN until TILE - TILE_MARGIN) {
+                        val i = y * TILE + x
+                        found[level].add(tone[i], (offs[i] - nextOff[i]) * HALF)
+                        found[level + 3].add(tone[i], owns[i] - nextOwn[i])
+                    }
+                    owns = nextOwn
+                    offs = nextOff
+                }
+                pieces[piece] = found
+            }
+            val all = Array(6) { Counts() }
+            for (piece in pieces) piece?.forEachIndexed { i, counts -> all[i].add(counts) }
+            return BurstNoise(
+                // One picture's detail holds all of its grain, so anything above that is something that moved.
+                Array(3) { level -> least(all[level].strengths(), all[level + 3].strengths(), 1f) },
+                quarters?.let { (own, seen) -> blocks(own, seen, warp) },
+            )
+        }
+
+        private fun blocks(base: Step, other: Step, warp: Warp): FloatArray {
+            val w = base.width
+            val h = base.height
+            val off = FloatArray(w * h)
+            rows(h) { y ->
+                val line = warp.line(y, w, h)
+                for (x in 0 until w) {
+                    val u = (line.x(x) + 128) shr 8
+                    val v = (line.y(x) + 128) shr 8
+                    off[y * w + x] = if (u in 0 until w && v in 0 until h) base.pixels[y * w + x] - other.pixels[v * w + u] else Float.NaN
+                }
+            }
+            val plain = Counts()
+            val checked = Counts()
+            for (y in 0 until h - 1 step 2) for (x in 0 until w - 1 step 2) {
+                val i = y * w + x
+                val check = (off[i] - off[i + 1] - off[i + w] + off[i + w + 1]) / 2
+                if (check.isNaN()) continue
+                val tone = (base.pixels[i] + base.pixels[i + 1] + base.pixels[i + w] + base.pixels[i + w + 1]) / 4
+                plain.add(tone, off[i] * HALF)
+                checked.add(tone, check * HALF)
+            }
+            // Something that moved differs as a whole, but hardly in a checked pattern. Coarse grain does a little.
+            return least(plain.strengths(), checked.strengths(), 2f)
+        }
+
+        private fun least(own: FloatArray, most: FloatArray, factor: Float) =
+            FloatArray(TONES) { maxOf(minOf(own[it], most[it] * factor), LEAST) }
     }
 }
 
@@ -85,7 +176,7 @@ internal class Cleaning(
     val sharpening: FloatArray,
 )
 
-internal val LIGHT = Cleaning(floatArrayOf(2.2f, 2f, 1.6f), floatArrayOf(0.2f, 0.25f, 0.4f), floatArrayOf(1.2f, 0.7f, 0.1f))
+internal val LIGHT = Cleaning(floatArrayOf(3f, 3f, 2.5f), floatArrayOf(0.35f, 0.3f, 0.3f), floatArrayOf(2f, 1.2f, 0.2f))
 internal val COLOUR = Cleaning(floatArrayOf(4f, 4f, 4f), floatArrayOf(0f, 0f, 0.1f), floatArrayOf(0f, 0f, 0f))
 
 /**
@@ -120,83 +211,145 @@ internal class BurstCleaner(
         val h = minOf(top + count + MARGIN, height) - from
         val w = width
         var current = FloatArray(w * h)
-        val grains = FloatArray(w * count)
-        val tones = IntArray(w * count)
-        rows(h) { y -> for (x in 0 until w) current[y * w + x] = value.at((from + y) * w + x) }
-        rows(count) { y -> out.fill(0f, y * w, (y + 1) * w) }
-        val skip = top - from
-        val values = current
-        rows(count) { y ->
-            for (x in 0 until w) {
-                val i = y * w + x
-                val own = tone?.at(top * w + i) ?: values[skip * w + i]
-                tones[i] = own.toInt().coerceIn(0, 255)
-                grains[i] = grain.at(top * w + i)
+        val grains = FloatArray(w * h)
+        val tones = IntArray(w * h)
+        rows(h) { y ->
+            for (i in y * w until (y + 1) * w) {
+                val own = value.at(from * w + i)
+                current[i] = own
+                tones[i] = (tone?.at(from * w + i) ?: own).toInt().coerceIn(0, 255)
+                grains[i] = grain.at(from * w + i)
             }
         }
+        rows(count) { y -> out.fill(0f, y * w, (y + 1) * w) }
+        val skip = top - from
+        val sharpens = cleaning.sharpening.any { it > 0 }
+        val lowest = if (sharpens) FloatArray(w * count) else null
+        val highest = if (sharpens) FloatArray(w * count) else null
         for (level in 0 until 3) {
             val next = blur(current, w, h, 1 shl level)
+            if (level == 0 && lowest != null && highest != null) range(next, w, h, skip, count, lowest, highest)
             val detail = current
             rows(h) { y -> for (i in y * w until (y + 1) * w) detail[i] -= next[i] }
-            // Times three, because nine squares are added up below.
-            val expected = noise.table(level, PART[level] * 3 * sqrt(cleaning.strictness[level]))
+            val kept = kept(detail, w, h, tones, grains, noise.table(level, sqrt(cleaning.strictness[level])))
             val rest = cleaning.rest[level]
             val sharpening = cleaning.sharpening[level]
             rows(count) { row ->
-                val y = row + skip
-                val above = maxOf(y - 1, 0) * w
-                val here = y * w
-                val below = minOf(y + 1, h - 1) * w
+                val here = (row + skip) * w
                 for (x in 0 until w) {
-                    val left = if (x > 0) x - 1 else x
-                    val right = if (x < w - 1) x + 1 else x
-                    val around = square(detail[above + left]) + square(detail[above + x]) + square(detail[above + right]) +
-                        square(detail[here + left]) + square(detail[here + x]) + square(detail[here + right]) +
-                        square(detail[below + left]) + square(detail[below + x]) + square(detail[below + right])
-                    val noise = expected[tones[row * w + x]] * grains[row * w + x]
-                    val kept = maxOf(1 - noise * noise / maxOf(around, 1e-6f), 0f)
-                    out[row * w + x] += detail[here + x] * (rest + (1 - rest) * kept + sharpening * kept)
+                    val i = row * w + x
+                    val share = kept[here + x]
+                    out[i] += detail[here + x] * (rest + (1 - rest) * share + sharpening * share * share)
                 }
             }
             current = next
         }
-        rows(count) { y -> for (x in 0 until w) out[y * w + x] += current[(y + skip) * w + x] }
+        val grainOf = FloatArray(256) { noise.ofPixels(it.toFloat()) }
+        rows(count) { y ->
+            for (x in 0 until w) {
+                val i = y * w + x
+                out[i] += current[(y + skip) * w + x]
+                if (lowest == null || highest == null) continue
+                // Sharpening makes edges steeper. Without a limit it would also line them with dark and bright dots.
+                val beyond = BEYOND * (highest[i] - lowest[i]) + 2 * grainOf[tones[skip * w + i]] * grains[skip * w + i]
+                val own = value.at(top * w + i)
+                out[i] = out[i].coerceIn(minOf(lowest[i] - beyond, own), maxOf(highest[i] + beyond, own))
+            }
+        }
+    }
+
+    /** How much of each pixel's detail is more than grain, from 0 to 1. Judged with 24 neighbours and softened, so that it does not flicker. */
+    private fun kept(detail: FloatArray, w: Int, h: Int, tones: IntArray, grains: FloatArray, expected: FloatArray): FloatArray {
+        val sums = FloatArray(w * h)
+        rows(h) { y ->
+            val row = y * w
+            fun at(x: Int) = square(detail[row + x.coerceIn(0, w - 1)])
+            var sum = at(-2) + at(-1) + at(0) + at(1) + at(2)
+            for (x in 0 until w) {
+                // The running sum may end up slightly below 0.
+                sums[row + x] = maxOf(sum, 0f)
+                sum += at(x + 3) - at(x - 2)
+            }
+        }
+        val share = FloatArray(w * h)
+        rows(h) { y ->
+            val a = maxOf(y - 2, 0) * w
+            val b = maxOf(y - 1, 0) * w
+            val c = y * w
+            val d = minOf(y + 1, h - 1) * w
+            val e = minOf(y + 2, h - 1) * w
+            for (x in 0 until w) {
+                val around = (sums[a + x] + sums[b + x] + sums[c + x] + sums[d + x] + sums[e + x]) / 25
+                val grain = expected[tones[c + x]] * grains[c + x]
+                share[c + x] = maxOf(1 - grain * grain / maxOf(around, 1e-6f), 0f)
+            }
+        }
+        return blur(share, w, h, 1)
+    }
+
+    /** The darkest and brightest of each pixel and its 24 neighbours. */
+    private fun range(from: FloatArray, w: Int, h: Int, skip: Int, count: Int, lowest: FloatArray, highest: FloatArray) {
+        val low = FloatArray(w * h)
+        val high = FloatArray(w * h)
+        rows(h) { y ->
+            val row = y * w
+            for (x in 0 until w) {
+                var least = from[row + x]
+                var most = least
+                for (u in maxOf(x - 2, 0)..minOf(x + 2, w - 1)) {
+                    least = minOf(least, from[row + u])
+                    most = maxOf(most, from[row + u])
+                }
+                low[row + x] = least
+                high[row + x] = most
+            }
+        }
+        rows(count) { row ->
+            val to = row * w
+            val y = row + skip
+            low.copyInto(lowest, to, y * w, (y + 1) * w)
+            high.copyInto(highest, to, y * w, (y + 1) * w)
+            for (v in maxOf(y - 2, 0)..minOf(y + 2, h - 1)) for (x in 0 until w) {
+                lowest[to + x] = minOf(lowest[to + x], low[v * w + x])
+                highest[to + x] = maxOf(highest[to + x], high[v * w + x])
+            }
+        }
     }
 
     private fun square(v: Float) = v * v
 
-    /** Softens with the weights 1 4 6 4 1, [apart] pixels from each other. */
-    private fun blur(from: FloatArray, w: Int, h: Int, apart: Int): FloatArray {
-        val across = FloatArray(w * h)
-        rows(h) { y ->
-            val row = y * w
-            for (x in 0 until w) {
-                val a = from[row + maxOf(x - 2 * apart, 0)]
-                val b = from[row + maxOf(x - apart, 0)]
-                val d = from[row + minOf(x + apart, w - 1)]
-                val e = from[row + minOf(x + 2 * apart, w - 1)]
-                across[row + x] = (a + e + 4 * (b + d) + 6 * from[row + x]) / 16
-            }
-        }
-        val out = FloatArray(w * h)
-        rows(h) { y ->
-            val a = maxOf(y - 2 * apart, 0) * w
-            val b = maxOf(y - apart, 0) * w
-            val c = y * w
-            val d = minOf(y + apart, h - 1) * w
-            val e = minOf(y + 2 * apart, h - 1) * w
-            for (x in 0 until w) {
-                out[c + x] = (across[a + x] + across[e + x] + 4 * (across[b + x] + across[d + x]) + 6 * across[c + x]) / 16
-            }
-        }
-        return out
-    }
-
     private companion object {
-        const val STRIP = 64
+        const val STRIP = 256
         /** Blurs reach 2, 4 and 8 pixels, one after another, and detail is judged with its neighbours. */
-        const val MARGIN = 15
-        /** The share of the measured grain that ends up in each size of detail. */
-        val PART = floatArrayOf(0.89f, 0.4f, 0.34f)
+        const val MARGIN = 18
+        /** How far sharpening may go past the tones around a pixel, as a share of their range. */
+        const val BEYOND = 0.15f
     }
+}
+
+/** Softens with the weights 1 4 6 4 1, [apart] pixels from each other. */
+private fun blur(from: FloatArray, w: Int, h: Int, apart: Int): FloatArray {
+    val across = FloatArray(w * h)
+    rows(h) { y ->
+        val row = y * w
+        for (x in 0 until w) {
+            val a = from[row + maxOf(x - 2 * apart, 0)]
+            val b = from[row + maxOf(x - apart, 0)]
+            val d = from[row + minOf(x + apart, w - 1)]
+            val e = from[row + minOf(x + 2 * apart, w - 1)]
+            across[row + x] = (a + e + 4 * (b + d) + 6 * from[row + x]) / 16
+        }
+    }
+    val out = FloatArray(w * h)
+    rows(h) { y ->
+        val a = maxOf(y - 2 * apart, 0) * w
+        val b = maxOf(y - apart, 0) * w
+        val c = y * w
+        val d = minOf(y + apart, h - 1) * w
+        val e = minOf(y + 2 * apart, h - 1) * w
+        for (x in 0 until w) {
+            out[c + x] = (across[a + x] + across[e + x] + 4 * (across[b + x] + across[d + x]) + 6 * across[c + x]) / 16
+        }
+    }
+    return out
 }
