@@ -196,7 +196,7 @@ class BurstMerge(private val width: Int, private val height: Int) {
                         i += width
                     }
                     val at = y * width + x
-                    // Beside a bright edge this can be a little below 0, which the other pictures even out.
+                    // Beside a bright edge this can be a little below black or above white, which the other pictures even out.
                     light[at] += ((sum + 2048) shr 12) * share
                     shares[at] = (shares[at] + share).toByte()
                 }
@@ -278,7 +278,7 @@ class BurstMerge(private val width: Int, private val height: Int) {
             val encoded = FloatArray(WHITE + 1) { 255 * LookMath.toEncoded(it / WHITE.toFloat()) }
             val luma = PixelValue { i ->
                 val share = shareAt(i)
-                val own = maxOf(light[i], 0)
+                val own = light[i].coerceIn(0, WHITE * share)
                 val whole = own / share
                 val part = (own - whole * share) / share.toFloat()
                 encoded[whole] + part * (encoded[minOf(whole + 1, WHITE)] - encoded[whole])

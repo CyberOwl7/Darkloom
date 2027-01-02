@@ -123,6 +123,22 @@ class BurstMergeTest {
         assertEquals(0.0, blue, 1.0)
     }
 
+    /** Between two pixels, the curve that keeps detail can go above white and below black. */
+    @Test fun aLampBesideBlackStaysWhite() {
+        val merge = BurstMerge(WIDTH, HEIGHT)
+        repeat(5) { shot ->
+            val shift = shot * 0.4f
+            merge.add(frame(shot, View(right = shift), grain = 1f) { x, y ->
+                val u = x + shift - 300
+                // Soft edges, one pixel wide.
+                if (y !in 100..299 || u !in -100f..100f) null else 300 * (50.5f - abs(u)).coerceIn(0f, 1f)
+            })
+        }
+        assertEquals(5, merge.merged)
+        val merged = finish(merge)
+        for (y in 120..280 step 20) for (x in 265..335 step 10) assertEquals(255, (merged[y * WIDTH + x] shr 8) and 0xFF)
+    }
+
     @Test fun aPictureOfSomethingElseIsLeftOut() {
         val merge = BurstMerge(WIDTH, HEIGHT)
         repeat(3) { merge.add(frame(it, View())) }
