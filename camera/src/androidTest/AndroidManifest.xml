@@ -1,6 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <application>
+    <!-- As the app has it, for merging a burst. -->
+    <application android:largeHeap="true">
         <!-- Turns with the phone without starting again, as the real app does. -->
         <activity android:name="androidx.activity.ComponentActivity" android:exported="false"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode" />

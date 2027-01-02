@@ -62,6 +62,7 @@ import app.darkloom.core.AutoLook
 import app.darkloom.core.CameraTuning
 import app.darkloom.core.LensMatch
 import app.darkloom.core.Look
+import app.darkloom.core.NightLight
 import app.darkloom.core.Scene
 import app.darkloom.engine.LensMatchEffect
 import app.darkloom.engine.LivePicture
@@ -81,6 +82,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
 import java.text.SimpleDateFormat
@@ -120,7 +122,19 @@ data class CameraFeatures(
 internal class LiveView(val look: LookPreview, val width: Int, val height: Int)
 
 /** What a night photo takes over from the open camera. [shownZoom] differs from [zoom] in a close-up. */
-private class NightShot(val zoom: Float, val shownZoom: Float, val exposureStep: Int)
+private class NightShot(
+    val zoom: Float,
+    val shownZoom: Float,
+    val exposureStep: Int,
+    /** In stops, for [exposureStep]. */
+    val asked: Float,
+    /** Set to merge our own pictures, at full size. Otherwise the phone's night mode takes the photo. */
+    val burst: BurstStart?,
+    val plan: BurstPlan?,
+    val phoneCan: Boolean,
+) {
+    val isOurs get() = burst != null && plan != null
+}
 
 /** Runs CameraX and holds the camera screen's state. Use it on the main thread. */
 class CameraModel internal constructor(
@@ -272,6 +286,22 @@ class CameraModel internal constructor(
     /** Whether the phone's own night mode can take photos with the open camera. */
     private var hasNightPhotos by mutableStateOf(false)
     private var nightFailed = false
+    /**
+     * Merges our own full-size pictures at night instead of using the phone's night mode, where the camera allows
+     * it. Off until it gives clearly better photos on real phones.
+     */
+    internal var mergesOwn = false
+    private var burstFailed = false
+    /** Lets a test keep the pictures behind a merged photo. */
+    internal var keepBurstIn: File? = null
+    /** Tells a test which photo was merged here. */
+    internal var lastBurst: Uri? = null
+    /** Whether the phone's own night mode is what [hasNightPhotos] stands for. */
+    private var phoneHasNight = false
+    private var merging: Job? = null
+    private var lastFrame: FrameReport? = null
+    /** What the live picture of an Enhanced photo shows, before its look. Measured on the preview's own thread. */
+    @Volatile private var liveScene: Scene? = null
     /** Whether the open camera can brighten videos in the dark. */
     private var canBoost by mutableStateOf(false)
     private var isBoosting = false
@@ -428,7 +458,15 @@ class CameraModel internal constructor(
     }
 
     /** Asked only once the camera is running, because the answer can take a moment. */
-    private suspend fun offersNightPhotos(provider: ProcessCameraProvider): Boolean = try {
+    private suspend fun offersNightPhotos(provider: ProcessCameraProvider): Boolean {
+        phoneHasNight = phoneOffersNight(provider)
+        return phoneHasNight || canBurst
+    }
+
+    private val canBurst get() = mergesOwn && !burstFailed && mode == CameraMode.PHOTO && !savesRaw &&
+        camera?.let { BurstStart.isPossible(it.cameraInfo) } == true
+
+    private suspend fun phoneOffersNight(provider: ProcessCameraProvider): Boolean = try {
         if (mode != CameraMode.PHOTO || savesRaw || nightFailed) return false
         val manager = extensions ?: ExtensionsManager.getInstance(context, provider).also { extensions = it }
         manager.isExtensionAvailable(CameraSelector.Builder().requireLensFacing(facing).build(), ExtensionMode.NIGHT)
@@ -440,10 +478,101 @@ class CameraModel internal constructor(
     }
 
     /**
-     * Takes one photo with the phone's own night mode, which merges several pictures. The camera has to be closed.
-     * If it does not work, an ordinary photo is taken as soon as the camera is open again.
+     * Takes one night photo, which merges several pictures. The camera has to be closed. If it does not work, an
+     * ordinary photo is taken as soon as the camera is open again.
      */
     private suspend fun takeNightPhoto(owner: LifecycleOwner, shot: NightShot) {
+        if (shot.burst != null && shot.plan != null) {
+            if (takeBurst(owner, shot, shot.burst, shot.plan)) return endNightPhoto()
+            if (owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) burstFailed = true
+            if (shot.phoneCan) startWait(ours = false)
+        }
+        if (shot.phoneCan) return takeWithPhone(owner, shot)
+        endNightPhoto()
+        takeOrdinary(owner)
+    }
+
+    private fun takeOrdinary(owner: LifecycleOwner) {
+        if (owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            shutterWaiting = true
+        } else {
+            message = "The photo was not saved"
+        }
+    }
+
+    /** Takes our own pictures. Returns once there are enough. They are merged and saved while the camera goes on. */
+    private suspend fun takeBurst(owner: LifecycleOwner, shot: NightShot, start: BurstStart, plan: BurstPlan): Boolean {
+        merging?.takeIf { it.isActive }?.let {
+            // Two at once would not fit in memory.
+            canMove = true
+            wait = null
+            it.join()
+            canMove = false
+            startWait(ours = true)
+        }
+        val lifecycle = CameraLifecycle(owner.lifecycle)
+        val burst = NightBurst(plan, shot.zoom, keepBurstIn)
+        var provider: ProcessCameraProvider? = null
+        try {
+            provider = ProcessCameraProvider.awaitInstance(context)
+            val preview = Preview.Builder().setResolutionSelector(photoShape()).build()
+            preview.setSurfaceProvider { surface = it }
+            this.preview = preview
+            val began = SystemClock.uptimeMillis()
+            val selector = CameraSelector.Builder().requireLensFacing(facing).build()
+            val info = provider.getCameraInfo(selector)
+            val camera = provider.bindToLifecycle(lifecycle, selector, preview, burst.useCase(info, deviceRotation))
+            camera.cameraControl.setZoomRatio(shot.zoom)
+            camera.cameraControl.applySettings(
+                ManualSettings(exposure = plan.exposure, focus = start.focus), plainProcessing(info), 0f, burst.watcher,
+                burst = start, boost = plan.boost.takeIf { boosts(info) != null },
+            )
+            val enhanced = usedStyle == PhotoStyle.ENHANCED
+            merging = saving.launch { saveBurst(burst, shot, enhanced) }
+            val isEnough = burst.awaitPictures(BURST_LONGEST_MS)
+            Log.i(TAG, "Night burst, enough $isEnough, ${SystemClock.uptimeMillis() - began} ms from opening to the last picture")
+            if (isEnough) learnNightTimes(ours = true)
+            return isEnough
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "No burst", e)
+            return false
+        } finally {
+            burst.end()
+            provider?.unbindAll()
+            lifecycle.close()
+            preview = null
+            surface = null
+        }
+    }
+
+    private suspend fun saveBurst(burst: NightBurst, shot: NightShot, enhanced: Boolean) {
+        val file = developer.newFile(newName())
+        try {
+            val merged = burst.merge(shot.asked, tuning, if (enhanced) tuning.nightEnhancedContrast else tuning.nightNaturalContrast)
+            if (merged == null) {
+                // Too few pictures, so the photo is taken another way.
+                developer.forget(file)
+                return
+            }
+            val look = if (enhanced) { scene: Scene -> chooseLook(scene, shot.exposureStep != 0, false, merged.iso) } else null
+            val saved = developer.keep(merged.photo, merged.shot, file, look)
+            lastBurst = saved
+            if (saved != null) lastSaved = saved else message = "The photo was not saved"
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "The burst was not merged", e)
+            message = "The photo was not saved"
+        } catch (e: OutOfMemoryError) {
+            Log.e(TAG, "No memory to merge the burst", e)
+            burstFailed = true
+            message = "The photo was not saved"
+        }
+    }
+
+    private suspend fun takeWithPhone(owner: LifecycleOwner, shot: NightShot) {
         val lifecycle = CameraLifecycle(owner.lifecycle)
         var provider: ProcessCameraProvider? = null
         var saved = false
@@ -471,7 +600,7 @@ class CameraModel internal constructor(
             saved = withTimeoutOrNull(NIGHT_LONGEST_MS) {
                 suspendCancellableCoroutine { waiting -> shoot(capture) { if (waiting.isActive) waiting.resume(it) } }
             } == true
-            if (saved) learnNightTimes()
+            if (saved) learnNightTimes(ours = false)
             Log.i(
                 TAG,
                 "Night photo ${capture.resolutionInfo?.resolution}, formats $formats, saved $saved: " +
@@ -490,12 +619,9 @@ class CameraModel internal constructor(
             endNightPhoto()
         }
         if (saved) return
-        if (owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-            nightFailed = true
-            shutterWaiting = true
-        } else {
-            message = "The photo was not saved"
-        }
+        // Leaving the app stops it too, which says nothing about the night mode.
+        if (owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) nightFailed = true
+        takeOrdinary(owner)
     }
 
     private fun nightCapture(ultraHdr: Boolean) = ImageCapture.Builder()
@@ -506,14 +632,24 @@ class CameraModel internal constructor(
         .apply { if (ultraHdr) setOutputFormat(ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR) }
         .build()
 
-    private fun nightTimes() = NightTimes().let {
-        NightTimes(settings.getLong(NIGHT_HOLD, it.holdMs), settings.getLong(NIGHT_WORK, it.workMs))
+    /** [ours] is a photo merged by us. It keeps a time of its own, and is merged while the camera goes on, so it is all holding still. */
+    private fun startWait(ours: Boolean) {
+        val usual = NightTimes()
+        val times = if (ours) {
+            NightTimes(settings.getLong(BURST_HOLD, usual.holdMs), 0)
+        } else {
+            NightTimes(settings.getLong(NIGHT_HOLD, usual.holdMs), settings.getLong(NIGHT_WORK, usual.workMs))
+        }
+        wait = ShutterWait(times, SystemClock.uptimeMillis())
     }
 
     /** The next wait is guessed from this one. */
-    private fun learnNightTimes() {
+    private fun learnNightTimes(ours: Boolean) {
         val times = wait?.learn(SystemClock.uptimeMillis()) ?: return
-        settings.edit().putLong(NIGHT_HOLD, times.holdMs).putLong(NIGHT_WORK, times.workMs).apply()
+        settings.edit().apply {
+            putLong(if (ours) BURST_HOLD else NIGHT_HOLD, times.holdMs)
+            if (!ours) putLong(NIGHT_WORK, times.workMs)
+        }.apply()
     }
 
     private fun endNightPhoto() {
@@ -703,7 +839,9 @@ class CameraModel internal constructor(
         return LookPreview(
             look = { look ?: Look.NEUTRAL },
             onSample = { pixels ->
-                val wanted = lookFor(Scene.of(pixels))
+                val scene = Scene.of(pixels)
+                liveScene = scene
+                val wanted = lookFor(scene)
                 look = look?.let { AutoLook.blend(it, wanted, 0.2f) } ?: wanted
             },
             onPicture = if (isReading) ::read else null,
@@ -854,6 +992,7 @@ class CameraModel internal constructor(
     /** Called a few times a second with what the camera just did. */
     private fun watchScene(frame: FrameReport) {
         val camera = camera ?: return
+        lastFrame = frame
         val now = SystemClock.uptimeMillis()
         val dark = when {
             // Set by hand, the exposure says nothing about the scene.
@@ -900,6 +1039,8 @@ class CameraModel internal constructor(
     }
 
     private fun forgetScene() {
+        lastFrame = null
+        liveScene = null
         darkness.reset()
         closeness.reset()
         portrait.reset()
@@ -1116,14 +1257,35 @@ class CameraModel internal constructor(
         )
         if (autoNight && isDark && canTakeNightPhoto && press != null) {
             holdStill = true
-            wait = ShutterWait(nightTimes(), SystemClock.uptimeMillis())
-            press.complete(NightShot(zoom?.zoomRatio ?: 1f, shownZoom, exposureStep))
+            val shot = nightShot()
+            startWait(shot.isOurs)
+            press.complete(shot)
             return
         }
         shoot(capture) { saved ->
             takingPhoto = false
             if (!saved) message = "The photo was not saved"
         }
+    }
+
+    private fun nightShot(): NightShot {
+        val ratio = zoom?.zoomRatio ?: 1f
+        val start = if (canBurst) camera?.let { BurstStart.of(lastFrame, it.cameraInfo) } else null
+        val asked = exposureStep * features.stopsPerStep
+        // Automatic exposure stops at a limit made for a smooth live picture, so the picture itself says what is missing.
+        val seen = lightMeter.nightStops ?: liveScene?.let { NightLight.stops(it, asked, tuning) }
+        val stops = (seen ?: 0f).coerceIn(0f, MOST_NIGHT_STOPS)
+        val boosts = camera?.let { boosts(it.cameraInfo) } ?: 100..100
+        Log.i(TAG, "Night photo needs $seen stops more than ${start?.light} (ISO times seconds)")
+        return NightShot(
+            zoom = ratio,
+            shownZoom = shownZoom,
+            exposureStep = exposureStep,
+            asked = asked,
+            burst = start,
+            plan = start?.let { BurstPlan.of(it.light, stops, ratio, features.manual, boosts) },
+            phoneCan = phoneHasNight,
+        )
     }
 
     /** Takes one photo in the chosen style. [onEnd] hears whether the camera delivered it. */
@@ -1319,12 +1481,15 @@ class CameraModel internal constructor(
         const val BRIGHT_VIDEO = "brightVideo"
         const val NIGHT_HOLD = "nightHoldMs"
         const val NIGHT_WORK = "nightWorkMs"
+        const val BURST_HOLD = "burstHoldMs"
         /** A head and shoulders fill about a quarter of the picture's width, a whole person less than a tenth. */
         const val PORTRAIT_FACE = 0.14f
         const val SCENE_EVERY_NS = 150_000_000L
         const val LENS_CHANGE_MS = 1_500L
         const val NIGHT_SETTLE_MS = 700L
         const val NIGHT_LONGEST_MS = 20_000L
+        const val BURST_LONGEST_MS = 6_000L
+        const val MOST_NIGHT_STOPS = 4f
         /** What the camera shows without opening a lens by itself. */
         val MAIN_VIEW = 0.95f..1.05f
         val FOLDER = "${Environment.DIRECTORY_DCIM}/Darkloom"

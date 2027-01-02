@@ -159,6 +159,16 @@ object PlainLight {
     private const val MOST = 2f
 }
 
+/** How much more light a night photo needs than the camera's own exposure gave it, which has a limit in the dark. */
+object NightLight {
+    /**
+     * In stops, below 0 if there is too much already. [asked] is how many stops brighter the user set the camera,
+     * which [scene] has as far as the camera could do it.
+     */
+    fun stops(scene: Scene, asked: Float, tuning: CameraTuning): Float =
+        asked + minOf(stops(scene.middle, tuning.nightMiddle), stops(scene.brightest, tuning.nightBrightest))
+}
+
 private fun stops(from: Float, to: Float) =
     log2(LookMath.toLinear(to) / LookMath.toLinear(from).coerceAtLeast(0.001f))
 

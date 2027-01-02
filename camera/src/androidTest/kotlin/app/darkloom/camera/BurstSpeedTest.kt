@@ -41,6 +41,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -84,11 +85,12 @@ class BurstSpeedTest {
     @Test fun aStreamOfFullSizePictures() {
         val largest = largestYuv()
         for (shutterNs in SHUTTERS) {
-            val seen = Collections.synchronizedList(mutableListOf<Seen>())
+            val seen = CopyOnWriteArrayList<Seen>()
             val stream = fullSizeStream(largest) { seen += it.seen() }
             val camera = bind("Stream", stream) ?: return
             expose(camera, shutterNs)
             waitFor { seen.count { it.hasShutter(shutterNs) } >= PICTURES }
+            Log.i(TAG, "${shutterLabel(shutterNs)}: ${seen.size} pictures came, with ${seen.groupingBy { it.exposure }.eachCount()}")
             report("Stream, asked for $largest", shutterNs, seen.filter { it.hasShutter(shutterNs) }.take(PICTURES))
             onMain { provider.unbindAll() }
         }
@@ -150,7 +152,7 @@ class BurstSpeedTest {
                 val camera = bind("Photos, $name", capture) ?: continue
                 expose(camera, shutterNs)
                 waitFor { exposures.values.any { isNear(it.shutterNs, shutterNs) } }
-                val seen = Collections.synchronizedList(mutableListOf<Seen>())
+                val seen = CopyOnWriteArrayList<Seen>()
                 val failures = Collections.synchronizedList(mutableListOf<String>())
                 onMain {
                     repeat(PICTURES) {
@@ -187,9 +189,9 @@ class BurstSpeedTest {
         .build()
         .apply { setAnalyzer(background, onPicture) }
 
-    /** The camera may report it a moment after the picture itself. */
+    /** The camera may report it after the picture itself, even after the next one was taken. */
     private fun exposureOf(picture: ImageProxy): ManualSettings.Exposure? {
-        val end = SystemClock.uptimeMillis() + 50
+        val end = SystemClock.uptimeMillis() + 600
         while (picture.imageInfo.timestamp !in exposures && SystemClock.uptimeMillis() < end) SystemClock.sleep(2)
         return exposures[picture.imageInfo.timestamp]
     }

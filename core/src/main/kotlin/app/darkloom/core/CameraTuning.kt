@@ -22,6 +22,9 @@ data class CameraTuning(
      */
     val darkBelow: Float = 2.5f,
     val brightAbove: Float = 3.5f,
+    /** How bright the middle and the brightest parts of a night photo may get, so that night still looks like night. */
+    val nightMiddle: Float = 0.24f,
+    val nightBrightest: Float = 0.75f,
     /** The contrast of night photos merged from several pictures. */
     val nightNaturalContrast: BurstContrast = BurstContrast(curve = 1.2f, local = 0.3f, fine = 2f, medium = 1.5f, coarse = 0.8f),
     val nightEnhancedContrast: BurstContrast = BurstContrast(curve = 1.25f, local = 0.5f, fine = 2f, medium = 1.8f, coarse = 1.5f),
@@ -52,6 +55,8 @@ data class CameraTuning(
                 enhancedColour = 1f,
                 darkBelow = 2.5f,
                 brightAbove = 3.5f,
+                nightMiddle = 0.24f,
+                nightBrightest = 0.75f,
                 nightNaturalContrast = BurstContrast(curve = 1.2f, local = 0.3f, fine = 2f, medium = 1.5f, coarse = 0.8f),
                 nightEnhancedContrast = BurstContrast(curve = 1.25f, local = 0.5f, fine = 2f, medium = 1.8f, coarse = 1.5f),
                 closeFrom = 0.85f,
