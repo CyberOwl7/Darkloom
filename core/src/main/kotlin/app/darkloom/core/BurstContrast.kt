@@ -6,8 +6,11 @@ import kotlin.math.ln
 /**
  * How much contrast a merged night photo gets, which is most of what makes it look sharp. [curve] spreads light and dark
  * apart over the whole picture, where 1 changes nothing. [local] makes things stand out from what is around them.
+ * [fine], [medium] and [coarse] say how much stronger detail of each size gets, where it is more than grain.
  */
-data class BurstContrast(val curve: Float = 1f, val local: Float = 0f) {
+data class BurstContrast(
+    val curve: Float = 1f, val local: Float = 0f, val fine: Float = 2f, val medium: Float = 1.2f, val coarse: Float = 0.2f,
+) {
     companion object {
         val NONE = BurstContrast()
     }

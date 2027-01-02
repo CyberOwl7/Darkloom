@@ -201,7 +201,7 @@ class BurstMergeTest {
         }
         fun IntArray.at(x: Int) = (100 until 380).map { light(this[it * WIDTH + x]) }.average()
         val plain = made(BurstContrast.NONE)
-        val strong = made(BurstContrast(curve = 1.25f, local = 0.5f))
+        val strong = made(CameraTuning.GENERAL.nightEnhancedContrast)
         val before = plain.at(150) / plain.at(170)
         val after = strong.at(150) / strong.at(170)
         assertTrue("$before and $after", maxOf(after, 1 / after) > maxOf(before, 1 / before) + 0.03)
