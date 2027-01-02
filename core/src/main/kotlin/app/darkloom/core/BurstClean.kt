@@ -1,6 +1,7 @@
 package app.darkloom.core
 
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 /** How strong a picture's grain is, for fine, medium and coarse grain, and for each brightness. */
 internal class BurstNoise private constructor(private val levels: Array<FloatArray>) {
@@ -10,6 +11,9 @@ internal class BurstNoise private constructor(private val levels: Array<FloatArr
         val own = levels[level]
         return own[i] + (place - i) * (own[i + 1] - own[i])
     }
+
+    /** The same for every whole tone, to look up instead of working it out for each pixel. */
+    fun table(level: Int, factor: Float) = FloatArray(256) { at(level, it.toFloat()) * factor }
 
     companion object {
         private const val TONES = 16
@@ -87,13 +91,14 @@ internal val COLOUR = Cleaning(floatArrayOf(4f, 4f, 4f), floatArrayOf(0f, 0f, 0.
 /**
  * Takes the remaining grain out of one plane of a picture and sharpens what is left. It splits the picture into three
  * sizes of detail, and keeps detail where it stands out from the grain that [noise] says to expect. [value], [tone] and
- * [grain] are asked for each pixel: its value, its brightness, and the share of the grain left after merging.
+ * [grain] are asked for each pixel: its value, its brightness (null if that is the value), and the share of the grain
+ * left after merging.
  */
 internal class BurstCleaner(
     private val width: Int,
     private val height: Int,
     private val value: PixelValue,
-    private val tone: PixelValue,
+    private val tone: PixelValue?,
     private val grain: PixelValue,
     private val noise: BurstNoise,
     private val cleaning: Cleaning,
@@ -115,16 +120,26 @@ internal class BurstCleaner(
         val h = minOf(top + count + MARGIN, height) - from
         val w = width
         var current = FloatArray(w * h)
-        val levels = FloatArray(w * h)
+        val grains = FloatArray(w * count)
+        val tones = IntArray(w * count)
         rows(h) { y -> for (x in 0 until w) current[y * w + x] = value.at((from + y) * w + x) }
         rows(count) { y -> out.fill(0f, y * w, (y + 1) * w) }
-        rows(count) { y -> for (x in 0 until w) levels[y * w + x] = tone.at((top + y) * w + x) }
         val skip = top - from
+        val values = current
+        rows(count) { y ->
+            for (x in 0 until w) {
+                val i = y * w + x
+                val own = tone?.at(top * w + i) ?: values[skip * w + i]
+                tones[i] = own.toInt().coerceIn(0, 255)
+                grains[i] = grain.at(top * w + i)
+            }
+        }
         for (level in 0 until 3) {
             val next = blur(current, w, h, 1 shl level)
             val detail = current
             rows(h) { y -> for (i in y * w until (y + 1) * w) detail[i] -= next[i] }
-            val strictness = cleaning.strictness[level]
+            // Times three, because nine squares are added up below.
+            val expected = noise.table(level, PART[level] * 3 * sqrt(cleaning.strictness[level]))
             val rest = cleaning.rest[level]
             val sharpening = cleaning.sharpening[level]
             rows(count) { row ->
@@ -138,8 +153,8 @@ internal class BurstCleaner(
                     val around = square(detail[above + left]) + square(detail[above + x]) + square(detail[above + right]) +
                         square(detail[here + left]) + square(detail[here + x]) + square(detail[here + right]) +
                         square(detail[below + left]) + square(detail[below + x]) + square(detail[below + right])
-                    val expected = PART[level] * noise.at(level, levels[row * w + x]) * grain.at((top + row) * w + x)
-                    val kept = maxOf(1 - strictness * expected * expected * 9 / maxOf(around, 1e-6f), 0f)
+                    val noise = expected[tones[row * w + x]] * grains[row * w + x]
+                    val kept = maxOf(1 - noise * noise / maxOf(around, 1e-6f), 0f)
                     out[row * w + x] += detail[here + x] * (rest + (1 - rest) * kept + sharpening * kept)
                 }
             }
