@@ -9,13 +9,12 @@ import android.net.Uri
 import android.net.wifi.WifiNetworkSuggestion
 import android.os.PersistableBundle
 import android.provider.Settings
-import androidx.core.net.toUri
 import app.darkloom.core.CodeContent
 import app.darkloom.core.CodeContent.Security
 
 internal fun openLink(address: String): Intent =
     // Browsable limits it to what other apps offer to open from a web page.
-    Intent(Intent.ACTION_VIEW, address.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)
+    Intent(Intent.ACTION_VIEW, Uri.parse(address)).addCategory(Intent.CATEGORY_BROWSABLE)
 
 /** What the code is for, with the button's name. Each only opens another app, where the user decides again. */
 internal fun CodeContent.action(): Pair<String, Intent>? = when (this) {
@@ -23,7 +22,7 @@ internal fun CodeContent.action(): Pair<String, Intent>? = when (this) {
     is CodeContent.AppLink -> if (canOpen) "Open the app" to openLink(link) else null
     is CodeContent.Phone -> "Call" to Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null))
     is CodeContent.Message -> "Write" to Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", number, null)).putExtra("sms_body", text)
-    is CodeContent.Email -> "Write" to Intent(Intent.ACTION_SENDTO, link.toUri())
+    is CodeContent.Email -> "Write" to Intent(Intent.ACTION_SENDTO, Uri.parse(link))
     is CodeContent.Wifi -> joinWifi()?.let { "Join" to it }
     is CodeContent.Text -> null
 }
