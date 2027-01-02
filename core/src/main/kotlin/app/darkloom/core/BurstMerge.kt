@@ -61,10 +61,10 @@ class BurstMerge(private val width: Int, private val height: Int) {
      * row's number, how many there are, and the pixels, which change after the call. [brightening] is in stops.
      * Returns false, without any rows, if fewer than [FEWEST] pictures could be merged.
      */
-    fun finish(brightening: Float = 0f, onRows: (y: Int, rows: Int, pixels: IntArray) -> Unit): Boolean {
+    fun finish(brightening: Float = 0f, contrast: BurstContrast = BurstContrast.NONE, onRows: (y: Int, rows: Int, pixels: IntArray) -> Unit): Boolean {
         if (base == null) begin()
         if (merged < FEWEST) return false
-        checkNotNull(base).finish(brightening, onRows)
+        checkNotNull(base).finish(brightening, contrast, onRows)
         return true
     }
 
@@ -229,9 +229,9 @@ class BurstMerge(private val width: Int, private val height: Int) {
         /**
          * The light that black seems to have in red, green and blue, from 0 to 1: a veil from stray light in the lens, and from
          * grain, which can only make black brighter. The darkest hundredth of the picture shows it. If even that is much
-         * brighter than a veil gets, the scene has no black, and nothing is taken away.
+         * brighter than a veil gets, the scene has no black, and nothing is taken away. [blocks] gets the light of each 8 by 8 pixels.
          */
-        private fun veil(): FloatArray {
+        private fun veil(blocks: FloatArray): FloatArray {
             val w = width / 8
             val h = height / 8
             val seen = Array(3) { FloatArray(w * h) }
@@ -249,7 +249,8 @@ class BurstMerge(private val width: Int, private val height: Int) {
                         cb += (blue[i].toInt() and 0xFFFF) / (colourShareAt(i) * 16f)
                         cr += (red[i].toInt() and 0xFFFF) / (colourShareAt(i) * 16f)
                     }
-                    val l = 255 * LookMath.toEncoded(maxOf(sum, 0f) / 64 / WHITE)
+                    blocks[y * w + x] = maxOf(sum, 0f) / 64 / WHITE
+                    val l = 255 * LookMath.toEncoded(blocks[y * w + x])
                     seen[0][y * w + x] = l + 1.402f * cr
                     seen[1][y * w + x] = l - 0.344136f * cb - 0.714136f * cr
                     seen[2][y * w + x] = l + 1.772f * cb
@@ -262,17 +263,20 @@ class BurstMerge(private val width: Int, private val height: Int) {
             }
         }
 
-        /** What each tone becomes, in steps of a sixteenth, so that brightening a smooth wall leaves no bands. */
-        private fun tones(veil: Float, gain: Float) = IntArray(256 * 16) {
-            val own = maxOf(LookMath.toLinear(it / (255 * 16f)) - veil, 0f) / (1 - veil) * gain
-            // The brightest part is squeezed in below white instead of being cut off.
-            val room = (gain - KNEE) / (1 - KNEE)
+        /** The light of each tone without the [veil], in steps of a sixteenth, so that brightening a smooth wall leaves no bands. */
+        private fun lit(veil: Float, gain: Float) =
+            FloatArray(256 * 16) { maxOf(LookMath.toLinear(it / (255 * 16f)) - veil, 0f) / (1 - veil) * gain }
+
+        /** The tone for light from 0 to [most]. The brightest part is squeezed in below white instead of being cut off. */
+        private fun squeezed(most: Float) = IntArray(LIGHTS + 1) {
+            val own = it * most / LIGHTS
+            val room = (most - KNEE) / (1 - KNEE)
             val above = (own - KNEE) / (1 - KNEE)
-            val lit = if (gain <= 1 || above <= 0) own else KNEE + (1 - KNEE) * above * (1 + above / (room * room)) / (1 + above)
-            (255 * LookMath.toEncoded(lit.coerceAtMost(1f)) + 0.5f).toInt()
+            val light = if (most <= 1 || above <= 0) own else KNEE + (1 - KNEE) * above * (1 + above / (room * room)) / (1 + above)
+            (255 * LookMath.toEncoded(light.coerceAtMost(1f)) + 0.5f).toInt()
         }
 
-        fun finish(brightening: Float, onRows: (Int, Int, IntArray) -> Unit) {
+        fun finish(brightening: Float, contrast: BurstContrast, onRows: (Int, Int, IntArray) -> Unit) {
             val w = width / 2
             val h = height / 2
             val encoded = FloatArray(WHITE + 1) { 255 * LookMath.toEncoded(it / WHITE.toFloat()) }
@@ -292,18 +296,29 @@ class BurstMerge(private val width: Int, private val height: Int) {
             val reds = BurstCleaner(w, h, { (red[it].toInt() and 0xFFFF) / colourShareAt(it).toFloat() - 128 }, colourTone, colourGrain, redNoise, COLOUR).all()
             val lumas = BurstCleaner(width, height, luma, null, grain, lumaNoise, LIGHT)
             val gain = 2f.pow(brightening)
-            val (reddish, greenish, bluish) = veil().map { tones(it, gain) }
+            val blocks = FloatArray(width / 8 * (height / 8))
+            val veil = veil(blocks)
+            val (reddish, greenish, bluish) = veil.map { lit(it, gain) }
+            val grey = Look.LUMA_R * veil[0] + Look.LUMA_G * veil[1] + Look.LUMA_B * veil[2]
+            for (i in blocks.indices) blocks[i] = maxOf(blocks[i] - grey, 0f) / (1 - grey) * gain
+            val map = ContrastMap(contrast, blocks, width / 8, height / 8, lit(grey, gain))
+            val most = gain * map.most
+            val squeezed = squeezed(most)
+            fun tone(light: Float) = squeezed[minOf((light / most * LIGHTS + 0.5f).toInt(), LIGHTS)]
             fun place(value: Float) = (value * 16 + 0.5f).toInt().coerceIn(0, 255 * 16)
             val pixels = IntArray(width * STRIP)
             val clean = FloatArray(width * STRIP)
+            val certain = FloatArray(width * STRIP)
             for (top in 0 until height step STRIP) {
                 val rows = minOf(STRIP, height - top)
-                lumas.strip(top, rows, clean)
+                lumas.strip(top, rows, clean, certain)
                 rows(rows) { row ->
                     val cy = ((top + row) * 0.5f - 0.25f).coerceIn(0f, h - 1f)
                     val upper = cy.toInt()
                     val lower = minOf(upper + 1, h - 1)
                     val b = cy - upper
+                    val around = FloatArray(width / 8)
+                    map.row(top + row, around)
                     for (x in 0 until width) {
                         val cx = (x * 0.5f - 0.25f).coerceIn(0f, w - 1f)
                         val left = cx.toInt()
@@ -314,9 +329,11 @@ class BurstMerge(private val width: Int, private val height: Int) {
                         val l = clean[row * width + x]
                         val cb = of(blues)
                         val cr = of(reds)
+                        val factor = map.factor(place(certain[row * width + x]), x, around)
                         // JFIF, which is what Android's cameras use.
-                        pixels[row * width + x] = (0xFF shl 24) or (reddish[place(l + 1.402f * cr)] shl 16) or
-                            (greenish[place(l - 0.344136f * cb - 0.714136f * cr)] shl 8) or bluish[place(l + 1.772f * cb)]
+                        pixels[row * width + x] = (0xFF shl 24) or (tone(factor * reddish[place(l + 1.402f * cr)]) shl 16) or
+                            (tone(factor * greenish[place(l - 0.344136f * cb - 0.714136f * cr)]) shl 8) or
+                            tone(factor * bluish[place(l + 1.772f * cb)])
                     }
                 }
                 onRows(top, rows, pixels)
@@ -344,6 +361,8 @@ class BurstMerge(private val width: Int, private val height: Int) {
         private const val VEIL = 14f
         /** Brightening changes light up to this evenly. */
         private const val KNEE = 0.5f
+        /** Steps of light in the finished photo, fine enough that the darkest tones have no gaps. */
+        private const val LIGHTS = 65536
 
         /** How much each of four pixels in a row counts for a place between the middle two, in 256ths, for 256 places. */
         private val CURVE = IntArray(256 * 4).also {

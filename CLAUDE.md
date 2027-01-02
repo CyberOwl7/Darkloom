@@ -7,7 +7,7 @@ Everything stays on the phone: no account, cloud or analytics.
 
 - `core`: plain Kotlin, no Android. `Look` (settings), `look.glsl` (GPU), `LookMath` (CPU reference), `TestChart`.
   `Scene` measures a picture and `AutoLook` picks a flattering look for it. `BurstMerge` makes one photo with little
-  grain from several dark ones (`BurstAlign` lines them up, `BurstClean` takes out the rest), on the processor.
+  grain from several dark ones (`BurstAlign` lines them up, `BurstClean` takes out the rest, `BurstContrast` makes things stand out), on the processor.
   `RealBurstTest` tries it on real pictures; its header says how. Android runs it over ten times slower in a debug build.
   Also `Filters` (built in), `Curves` and `Framing` (turn, straighten, crop),
   and RAW: `Dng` reads the file, `RawDeveloper` makes the picture and `RawColour` does white balance.

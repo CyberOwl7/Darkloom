@@ -190,6 +190,28 @@ class BurstMergeTest {
         assertTrue("$bright and $brighter", bright > 215 && brighter > bright + 6 && brighter < 254)
     }
 
+    @Test fun contrastMakesThingsStandOutAndKeepsTheirColour() {
+        fun made(contrast: BurstContrast): IntArray {
+            val merge = BurstMerge(WIDTH, HEIGHT)
+            // Two greys close to each other, beside a bright area.
+            repeat(3) { merge.add(frame(it, View(), grain = 1f) { x, y -> if (x < 300) (if (x / 20 % 2 == 0) 90f else 100f) else if (x < 450) 200f else null }) }
+            val out = IntArray(WIDTH * HEIGHT)
+            assertTrue(merge.finish(contrast = contrast) { y, rows, pixels -> pixels.copyInto(out, y * WIDTH, 0, rows * WIDTH) })
+            return out
+        }
+        fun IntArray.at(x: Int) = (100 until 380).map { light(this[it * WIDTH + x]) }.average()
+        val plain = made(BurstContrast.NONE)
+        val strong = made(BurstContrast(curve = 1.25f, local = 0.5f))
+        val before = plain.at(150) / plain.at(170)
+        val after = strong.at(150) / strong.at(170)
+        assertTrue("$before and $after", maxOf(after, 1 / after) > maxOf(before, 1 / before) + 0.03)
+        // Hardly any glow beside the dark area. A plain blur would make it about 50.
+        assertEquals(strong.at(310), strong.at(375), 8.0)
+        // Red and blue keep their share of the light.
+        fun IntArray.share(shift: Int) = LookMath.toLinear(((this[240 * WIDTH + 150] shr shift) and 0xFF) / 255f) / LookMath.toLinear((this[240 * WIDTH + 150] shr 8 and 0xFF) / 255f)
+        for (shift in listOf(0, 16)) assertEquals(plain.share(shift), strong.share(shift), 0.06f)
+    }
+
     private companion object {
         const val WIDTH = 640
         const val HEIGHT = 480
