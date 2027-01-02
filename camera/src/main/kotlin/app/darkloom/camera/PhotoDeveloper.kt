@@ -8,10 +8,12 @@ import android.net.Uri
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
 import android.util.Log
+import app.darkloom.core.Glow
 import app.darkloom.core.Look
 import app.darkloom.core.Scene
 import app.darkloom.engine.PhotoDetails
 import app.darkloom.engine.PhotoRenderer
+import app.darkloom.engine.addGlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -80,7 +82,10 @@ internal class PhotoDeveloper(private val context: Context, private val folder: 
         val small = Bitmap.createScaledBitmap(photo, 64, 64, true)
         val pixels = IntArray(small.width * small.height)
         small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
-        val result = PhotoRenderer().render(photo, look(Scene.of(pixels)))
+        val scene = Scene.of(pixels)
+        val result = PhotoRenderer().render(photo, look(scene))
+        // Night modes and some phones supply no gain map.
+        if (!result.hasGainmap()) result.addGlow(Glow.stops(scene))
         photo.recycle()
         finished.outputStream().use {
             check(result.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it)) { "The photo could not be encoded" }
