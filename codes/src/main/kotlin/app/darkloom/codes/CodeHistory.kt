@@ -2,6 +2,8 @@ package app.darkloom.codes
 
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -28,7 +30,8 @@ internal class CodeHistory(private val file: File) {
         }
         val new = File(file.path + ".new")
         new.writeText(Json.encodeToString(codes))
-        if (!new.renameTo(file)) throw IOException("The history could not be saved")
+        // Unlike renameTo, this replaces the old file on Windows too, where the tests also run.
+        Files.move(new.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
     }
 
     companion object {
