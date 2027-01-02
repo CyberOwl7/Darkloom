@@ -21,6 +21,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 
 /** Takes photos as if it were dark, with the phone's night mode if it has one. */
 @RunWith(AndroidJUnit4::class)
@@ -107,6 +108,40 @@ class NightPhotoTest {
                 context.contentResolver.delete(uri, null, null)
             }
             waitFor("The camera did not open again") { model.zoom != null }
+        }
+        onMain { model.pickStyle(PhotoStyle.NATURAL) }
+    }
+
+    /**
+     * Takes the same scene with our own burst and with the phone's night mode, for comparing them on a PC. Runs only
+     * with `-e keepPhotos true`. The photos stay in this test app's own folder, until it is uninstalled.
+     */
+    @Test fun keepOurPhotoAndThePhones() {
+        assumeTrue("Not asked to keep photos", InstrumentationRegistry.getArguments().getString("keepPhotos") == "true")
+        openCamera()
+        assumeTrue("This phone has no night mode", SceneMode.NIGHT in model.sceneModes)
+        val folder = File(context.getExternalFilesDir(null), "photos").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        for (style in PhotoStyle.entries) {
+            onMain { model.pickStyle(style) }
+            for (isOwn in listOf(true, false)) {
+                SystemClock.sleep(3_000)
+                onMain { model.mergesOwn = isOwn }
+                val before = model.lastSaved
+                val start = SystemClock.uptimeMillis()
+                onMain { model.takePhoto() }
+                waitFor("$style, own $isOwn: no photo was saved", seconds = 60) { model.lastSaved != before && !model.takingPhoto }
+                val uri = checkNotNull(model.lastSaved)
+                val name = "$style-${if (model.lastBurst == uri) "own" else "phone"}.jpg"
+                Log.i("NightBurst", "$name saved ${SystemClock.uptimeMillis() - start} ms after the press")
+                checkNotNull(context.contentResolver.openInputStream(uri)).use { photo ->
+                    File(folder, name).outputStream().use { photo.copyTo(it) }
+                }
+                context.contentResolver.delete(uri, null, null)
+                waitFor("The camera did not open again") { model.zoom != null }
+            }
         }
         onMain { model.pickStyle(PhotoStyle.NATURAL) }
     }
