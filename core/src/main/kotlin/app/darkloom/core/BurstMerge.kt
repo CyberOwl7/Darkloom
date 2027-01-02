@@ -339,7 +339,7 @@ class BurstMerge(private val width: Int, private val height: Int) {
         /** How many times the expected difference still counts as the same thing, and how many as another. */
         private const val STILL = 2f
         private const val MOVED = 4f
-        private const val STRIP = 256
+        private const val STRIP = BurstCleaner.TILE
         /** The brightest tone that is taken for a veil as a whole. From twice this on, none of it is. */
         private const val VEIL = 14f
         /** Brightening changes light up to this evenly. */
