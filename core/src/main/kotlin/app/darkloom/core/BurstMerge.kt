@@ -227,8 +227,8 @@ class BurstMerge(private val width: Int, private val height: Int) {
         }
 
         /**
-         * The light that black seems to have in red, green and blue, from 0 to 1: a veil from stray light in the lens, and from
-         * grain, which can only make black brighter. The darkest hundredth of the picture shows it. If even that is much
+         * The light that black seems to have in red, green and blue, from 0 to 1: a black level that is slightly off, stray
+         * light in the lens, and grain, which can only make black brighter. The darkest fiftieth of the picture shows it. If even that is much
          * brighter than a veil gets, the scene has no black, and nothing is taken away. [blocks] gets the light of each 8 by 8 pixels.
          */
         private fun veil(blocks: FloatArray): FloatArray {
@@ -256,9 +256,11 @@ class BurstMerge(private val width: Int, private val height: Int) {
                     seen[2][y * w + x] = l + 1.772f * cb
                 }
             }
+            // All three from the same places: the lowest values of each colour alone would only be its strongest grain.
+            val limit = blocks.copyOf().apply { sort() }[w * h / 50]
+            val places = blocks.indices.filter { blocks[it] <= limit }
             return FloatArray(3) { colour ->
-                seen[colour].sort()
-                val darkest = maxOf(seen[colour][w * h / 100], 0f)
+                val darkest = maxOf(places.map { seen[colour][it] }.average().toFloat(), 0f)
                 LookMath.toLinear(darkest * (2 - darkest / VEIL).coerceIn(0f, 1f) / 255)
             }
         }
