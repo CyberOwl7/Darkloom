@@ -81,7 +81,7 @@ internal class Steps private constructor(private val steps: List<Step>) {
         val warp = Warp(guess.p.copyOf())
         shift(steps[smallest], other.steps[smallest], warp)
         for (i in smallest downTo 0) {
-            if (!refine(steps[i], other.steps[i], warp, every = if (i == 0) 3 else 1)) return null
+            if (!refine(steps[i], other.steps[i], warp, every = if (i == 0) 4 else if (i == 1) 2 else 1)) return null
         }
         return warp
     }

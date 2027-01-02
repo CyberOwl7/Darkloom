@@ -240,13 +240,14 @@ class BurstMerge(private val width: Int, private val height: Int) {
                 val part = (own - whole * share) / share.toFloat()
                 encoded[whole] + part * (encoded[minOf(whole + 1, WHITE)] - encoded[whole])
             }
-            val grain = PixelValue { sqrt(FULL / shareAt(it).toFloat()) }
-            val colourGrain = PixelValue { sqrt(FULL / colourShareAt(it).toFloat()) }
+            val grains = FloatArray(256) { sqrt(FULL / maxOf(it, 1).toFloat()) }
+            val grain = PixelValue { grains[shareAt(it)] }
+            val colourGrain = PixelValue { grains[colourShareAt(it)] }
             // The brightness around each place decides how much grain to expect there.
             val colourTone = PixelValue { i -> luma.at(i / w * 2 * width + i % w * 2) }
             val blues = BurstCleaner(w, h, { (blue[it].toInt() and 0xFFFF) / colourShareAt(it).toFloat() - 128 }, colourTone, colourGrain, blueNoise, COLOUR).all()
             val reds = BurstCleaner(w, h, { (red[it].toInt() and 0xFFFF) / colourShareAt(it).toFloat() - 128 }, colourTone, colourGrain, redNoise, COLOUR).all()
-            val lumas = BurstCleaner(width, height, luma, luma, grain, lumaNoise, LIGHT)
+            val lumas = BurstCleaner(width, height, luma, null, grain, lumaNoise, LIGHT)
             val gain = 2f.pow(brightening)
             // In steps of a sixteenth, so that brightening a smooth wall leaves no bands.
             val tones = IntArray(256 * 16) {
