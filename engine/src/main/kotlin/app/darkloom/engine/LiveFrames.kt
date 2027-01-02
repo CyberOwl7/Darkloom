@@ -41,7 +41,7 @@ internal class LiveFrames(
         input.texture.setOnFrameAvailableListener({
             if (!closed) {
                 val start = SystemClock.elapsedRealtimeNanos()
-                input.drawFrame()
+                if (!input.drawFrame()) return@setOnFrameAvailableListener
                 if (onSample != null && frame++ % FRAMES_PER_SAMPLE == 0) input.sample()?.let(onSample)
                 meter.add(start, SystemClock.elapsedRealtimeNanos())?.let(onFrameStats)
             }

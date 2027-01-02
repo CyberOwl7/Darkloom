@@ -100,6 +100,12 @@ internal fun ControlPanel(
             Choices("Lens") { Text(lens.label, color = Color.White, style = MaterialTheme.typography.bodyMedium) }
         }
 
+        Choices("Volume keys") {
+            for (use in VolumeKeys.entries) {
+                Choice(use.label, model.volumeKeys == use) { model.pickVolumeKeys(use) }
+            }
+        }
+
         val exposure = manual.exposure
         val steps = features.exposureSteps
         if (exposure == null && steps.first < steps.last) {

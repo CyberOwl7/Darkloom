@@ -27,6 +27,9 @@ Everything stays on the phone: no account, cloud or analytics.
   needs the camera for itself: the camera closes for one photo and opens again. Phones without one take an ordinary photo.
   Dark videos can use Android's low light boost, which is off until asked for because it leaves about 10 pictures a second. Close-ups zoom to just under 1x, which makes Android use the ultra-wide lens.
   With RAW on, each lens is opened by itself, because RAW from the combined camera always comes from the main one.
+  The app has one `CameraModel` for two screens: `MainActivity`, and `LockScreenCamera` for the phone's camera shortcut while
+  it is locked. `takeOver` hands the camera from one to the other. Nothing from before may be shown over the lock screen.
+  `HardwareButtons` makes the volume keys the shutter (or zoom, or volume) and obeys camera and zoom keys.
   `PhoneReportTest` writes to the log what a phone offers and its code name. Run it first on a new phone.
 - `gallery`: `MediaLibrary` reads MediaStore, `GalleryViewModel` joins it with the user's albums (Room, ids only),
   `Place` says what a grid shows. Thumbnails come from Android's own cache. `FolderSettings` says where each folder
@@ -95,6 +98,7 @@ Put each new part in its own module, depending on
 - Use the controls in `design` before Material's own, and add a shared one there rather than styling a button in one screen.
 - The app is always dark with untinted greys, so the colours of a photo are seen as they are. Amber marks what is chosen; red is only for recording.
 - Main controls sit at the bottom, in reach of a thumb. Settings few people need start hidden.
+- In the camera, a tap beside open controls or going back closes them, and leaving the app takes going back twice.
 - Icons are outlines on a 24 grid with round 1.8 strokes. An icon without a word beside it needs a description.
 
 ## Build and test
