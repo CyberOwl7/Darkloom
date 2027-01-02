@@ -121,7 +121,7 @@ class BurstMerge(private val width: Int, private val height: Int) {
 
         private fun measure(own: Plain, other: Plain, tones: FloatArray, otherSteps: Steps, warp: Warp) {
             val plain = FloatArray(256) { it.toFloat() }
-            lumaNoise = BurstNoise.of(own.luma, other.luma, tones, width, height, warp, own.luma, width, LIGHT.sizes, steps.quarter to otherSteps.quarter)
+            lumaNoise = BurstNoise.of(own.luma, other.luma, tones, width, height, warp, own.luma, width, LIGHT_SIZES, steps.quarter to otherSteps.quarter)
             blueNoise = BurstNoise.of(own.blue, other.blue, plain, width / 2, height / 2, warp, own.luma, width, COLOUR.sizes)
             redNoise = BurstNoise.of(own.red, other.red, plain, width / 2, height / 2, warp, own.luma, width, COLOUR.sizes)
         }
@@ -296,7 +296,7 @@ class BurstMerge(private val width: Int, private val height: Int) {
             val colourTone = PixelValue { i -> luma.at(i / w * 2 * width + i % w * 2) }
             val blues = BurstCleaner(w, h, { (blue[it].toInt() and 0xFFFF) / colourShareAt(it).toFloat() - 128 }, colourTone, colourGrain, blueNoise, COLOUR).all()
             val reds = BurstCleaner(w, h, { (red[it].toInt() and 0xFFFF) / colourShareAt(it).toFloat() - 128 }, colourTone, colourGrain, redNoise, COLOUR).all()
-            val lumas = BurstCleaner(width, height, luma, null, grain, lumaNoise, LIGHT)
+            val lumas = BurstCleaner(width, height, luma, null, grain, lumaNoise, lightCleaning(contrast))
             val gain = 2f.pow(brightening)
             val blocks = FloatArray(width / 8 * (height / 8))
             val veil = veil(blocks)
@@ -363,6 +363,7 @@ class BurstMerge(private val width: Int, private val height: Int) {
         private const val VEIL = 14f
         /** Brightening changes light up to this evenly. */
         private const val KNEE = 0.5f
+        private const val LIGHT_SIZES = 3
         /** Steps of light in the finished photo, fine enough that the darkest tones have no gaps. */
         private const val LIGHTS = 65536
 

@@ -186,7 +186,9 @@ internal class Cleaning(
     val sizes get() = strictness.size
 }
 
-internal val LIGHT = Cleaning(floatArrayOf(3f, 3f, 2.5f), floatArrayOf(0.35f, 0.3f, 0.3f), floatArrayOf(2f, 1.2f, 0.2f))
+internal fun lightCleaning(contrast: BurstContrast) = Cleaning(
+    floatArrayOf(3f, 3f, 2.5f), floatArrayOf(0.35f, 0.3f, 0.3f), floatArrayOf(contrast.fine, contrast.medium, contrast.coarse),
+)
 /** One size more, because coarse blotches of colour are seen most. */
 internal val COLOUR = Cleaning(floatArrayOf(4f, 4f, 4f, 4f), floatArrayOf(0f, 0f, 0f, 0.1f), floatArrayOf(0f, 0f, 0f, 0f))
 
