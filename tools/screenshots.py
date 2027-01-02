@@ -134,14 +134,18 @@ def drag_left(name):
     time.sleep(2)
 
 
-def swipe_left(name):
-    """Scrolls the row that [name] is in."""
-    found = places(name)
-    if not found:
-        raise RuntimeError(f"'{name}' is not on the screen")
-    x, y = found[0]
-    adb("shell", "input", "swipe", *map(str, (x, y, max(x - 600, 60), y, 300)))
-    time.sleep(1)
+def swipe_left(name, until):
+    """Scrolls the row that [name] is in until [until] shows. A slow emulator can cut a swipe short, so one may not be enough."""
+    for _ in range(4):
+        found = places(name)
+        if not found:
+            break
+        x, y = found[0]
+        adb("shell", "input", "swipe", *map(str, (x, y, max(x - 600, 60), y, 600)))
+        time.sleep(1.5)
+        if places(until):
+            return
+    raise RuntimeError(f"'{until}' did not appear beside '{name}'")
 
 
 def swipe_up(start):
@@ -225,7 +229,7 @@ def main():
     # Below the fold of the panel. A camera without settings of its own has none, and shows the panel's end instead.
     shot("05-camera-manual", lambda: swipe_up(0.6), lambda: places("Manual controls") and tap("Manual controls"), lambda: swipe_up(0.6))
     shot("05b-camera-codes", remember_codes, start, lambda: tap("Camera controls"), lambda: swipe_up(0.6), lambda: swipe_up(0.6))
-    shot("05c-code-history", lambda: swipe_left("Keep history"), lambda: tap("Show history"))
+    shot("05c-code-history", lambda: swipe_left("Keep history", until="Show history"), lambda: tap("Show history"))
     shot("05d-code-link", lambda: tap("www.example.com"))
     shot("05e-code-dangerous", back, lambda: tap("paypal.com.secure-check.ru"))
     shot("05f-code-short-link", back, lambda: tap("bit.ly"))
