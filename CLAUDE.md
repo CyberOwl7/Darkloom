@@ -30,6 +30,10 @@ Everything stays on the phone: no account, cloud or analytics.
   The app has one `CameraModel` for two screens: `MainActivity`, and `LockScreenCamera` for the phone's camera shortcut while
   it is locked. `takeOver` hands the camera from one to the other. Nothing from before may be shown over the lock screen.
   `HardwareButtons` makes the volume keys the shutter (or zoom, or volume) and obeys camera and zoom keys.
+  `Guides` draws the level lines and the small 3D phone that shows how to hold the real one. `Motion` reads the sensors, `Holding`
+  turns them into angles and advice, `PhoneShape` is the 3D. Their limits are about hands, not phones, so they stay out of `CameraTuning`.
+  A guide shows itself only when it helps, and gives up when ignored. `ShutterRing` shows every wait around the shutter button;
+  `ShutterWait` guesses a night photo's length from the ones before, because Android does not say.
   `PhoneReportTest` writes to the log what a phone offers and its code name. Run it first on a new phone.
 - `gallery`: `MediaLibrary` reads MediaStore, `GalleryViewModel` joins it with the user's albums (Room, ids only),
   `Place` says what a grid shows. Thumbnails come from Android's own cache. `FolderSettings` says where each folder

@@ -120,7 +120,7 @@ class LivePreviewTest {
             val owner = LocalLifecycleOwner.current
             LaunchedEffect(model.style, model.facing) { model.run(owner) }
             FollowRotation(model)
-            Viewfinder(model, showGrid = false)
+            Viewfinder(model)
         }
         waitFor("The camera did not open") { model.zoom != null }
         val results = mutableListOf<String>()

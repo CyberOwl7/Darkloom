@@ -14,6 +14,8 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -68,7 +70,9 @@ class NightPhotoTest {
         val zoom = checkNotNull(model.zoom).zoomRatio
         onMain { model.takePhoto() }
         assertTrue("Night mode was not used", model.holdStill)
+        assertNotNull("The ring does not fill", model.wait)
         waitFor("The photo did not end") { !model.takingPhoto }
+        assertNull(model.wait)
         waitFor("The camera did not open again") { model.zoom != null && SceneMode.NIGHT in model.sceneModes }
         SystemClock.sleep(1_000)
         assertEquals(zoom, checkNotNull(model.zoom).zoomRatio, 0.05f)

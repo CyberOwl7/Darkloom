@@ -23,10 +23,15 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
@@ -100,8 +105,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
@@ -179,10 +186,11 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit, overLockSc
     val owner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     var showPanel by rememberSaveable { mutableStateOf(false) }
-    var showGrid by rememberSaveable { mutableStateOf(false) }
     var timer by rememberSaveable { mutableIntStateOf(0) }
     var countdown by remember { mutableIntStateOf(0) }
     var countdownJob by remember { mutableStateOf<Job?>(null) }
+    // Half turns of the button that switches the camera.
+    var turns by remember { mutableIntStateOf(0) }
     // Going back once more leaves the app.
     var leaving by remember { mutableStateOf(false) }
     val recording = model.recordingState != RecordingState.IDLE
@@ -290,8 +298,12 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit, overLockSc
         }
     }
 
+    val motion = rememberMotion(model.guides.level || model.guides.holding)
     Box(Modifier.fillMaxSize().tapInstead(enabled = showPanel) { showPanel = false }) {
-        if (model.screen === owner) PlacedViewfinder(model, showGrid)
+        if (model.screen === owner) PlacedViewfinder(model) {
+            // A tick of the phone could be heard in a video.
+            if (model.guides.level && !model.takingPhoto) LevelLines(motion, canTick = !recording)
+        }
     }
 
     Column(Modifier.fillMaxSize().safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -315,20 +327,39 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit, overLockSc
                 colour = Shade, tint = if (showPanel) MaterialTheme.colorScheme.primary else Color.White,
             ) { showPanel = !showPanel }
         }
-        (model.problem ?: when {
-            model.canMove -> "Saving the photo"
-            model.holdStill -> "Hold still"
-            else -> model.message
-        })?.let { Notice(it) }
-        if (recording && model.screen !== owner) Notice("Still recording, without a picture here")
-        if (leaving) Notice(if (recording) "Go back again to leave. Recording goes on." else "Go back again to leave")
+        Notice(
+            model.problem ?: when {
+                // The small phone says it too.
+                model.guides.holding && model.holdStill -> null
+                model.canMove -> "Saving the photo"
+                model.holdStill -> "Hold still"
+                else -> model.message
+            },
+        )
+        Notice("Still recording, without a picture here".takeIf { recording && model.screen !== owner })
+        Notice((if (recording) "Go back again to leave. Recording goes on." else "Go back again to leave").takeIf { leaving })
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            if (model.guides.holding && !showPanel && countdown == 0) HoldGuide(model, motion, Modifier.align(Alignment.TopCenter))
             if (countdown > 0) {
                 // The dark circle keeps the number readable over a bright scene.
                 Box(
                     Modifier.size(160.dp).background(Color.Black.copy(alpha = 0.4f), CircleShape),
                     contentAlignment = Alignment.Center,
-                ) { Text("$countdown", fontSize = 96.sp, color = Color.White) }
+                ) {
+                    val beat = remember { Animatable(1f) }
+                    LaunchedEffect(countdown) {
+                        beat.snapTo(1.25f)
+                        beat.animateTo(1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMediumLow))
+                    }
+                    Text(
+                        "$countdown",
+                        Modifier.graphicsLayer {
+                            scaleX = beat.value
+                            scaleY = beat.value
+                        },
+                        fontSize = 96.sp, color = Color.White,
+                    )
+                }
             }
         }
         AnimatedVisibility(
@@ -337,11 +368,18 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit, overLockSc
             exit = fadeOut() + slideOutVertically { it / 4 },
         ) {
             ControlPanel(
-                model, timer, { timer = it }, showGrid, { showGrid = it }, enabled = !recording,
+                model, timer, { timer = it }, enabled = !recording,
             )
         }
-        model.sceneMode?.let { scene ->
-            SceneChip(scene, model.isAutomatic(scene), enabled = !model.takingPhoto) { model.setAutomatic(scene, it) }
+        // Keeps its words while it fades away.
+        var lastScene by remember { mutableStateOf(SceneMode.NIGHT) }
+        model.sceneMode?.let { lastScene = it }
+        AnimatedVisibility(
+            model.sceneMode != null,
+            enter = fadeIn() + expandVertically() + scaleIn(initialScale = 0.8f),
+            exit = fadeOut() + shrinkVertically() + scaleOut(targetScale = 0.8f),
+        ) {
+            SceneChip(lastScene, model.isAutomatic(lastScene), enabled = !model.takingPhoto) { model.setAutomatic(lastScene, it) }
         }
         ZoomButtons(model)
         Row(
@@ -360,12 +398,14 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit, overLockSc
             } else {
                 GalleryButton(if (overLockScreen) tookPicture else model.lastCapture, enabled = !model.takingPhoto && countdown == 0, onOpenGallery)
             }
-            Shutter(model, recording, onClick = { pressShutter() })
+            Shutter(model, recording, if (countdown > 0) timer else 0, onClick = { pressShutter() })
             if (model.features.canSwitch && !recording) {
+                val turned by animateFloatAsState(turns * 180f, spring(stiffness = Spring.StiffnessLow), label = "switch")
                 RoundButton(
-                    R.drawable.camera_switch, "Switch camera", Modifier.size(SIDE_BUTTON),
+                    R.drawable.camera_switch, "Switch camera", Modifier.size(SIDE_BUTTON).graphicsLayer { rotationZ = turned },
                     enabled = countdown == 0, colour = Shade,
                 ) {
+                    turns++
                     model.switchLens()
                 }
             } else {
@@ -407,7 +447,7 @@ private val CORNER = 24.dp
 
 /** On a tall screen the picture is at the top, and the black space under it is left for the controls. */
 @Composable
-private fun PlacedViewfinder(model: CameraModel, showGrid: Boolean) {
+private fun PlacedViewfinder(model: CameraModel, guides: @Composable () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val photo = model.mode == CameraMode.PHOTO
         val place = when {
@@ -421,7 +461,7 @@ private fun PlacedViewfinder(model: CameraModel, showGrid: Boolean) {
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical))
                     .padding(bottom = BOTTOM_CONTROLS).aspectRatio(9 / 16f, matchHeightConstraintsFirst = true).roundCorners()
         }
-        Viewfinder(model, showGrid, place)
+        Viewfinder(model, place, guides)
     }
 }
 
@@ -439,7 +479,7 @@ private fun Modifier.roundCorners() = drawWithCache {
 }
 
 @Composable
-internal fun Viewfinder(model: CameraModel, showGrid: Boolean, modifier: Modifier = Modifier.fillMaxSize()) {
+internal fun Viewfinder(model: CameraModel, modifier: Modifier = Modifier.fillMaxSize(), guides: @Composable () -> Unit = {}) {
     var tap by remember { mutableStateOf<Offset?>(null) }
     LaunchedEffect(tap) {
         if (tap != null) {
@@ -474,7 +514,8 @@ internal fun Viewfinder(model: CameraModel, showGrid: Boolean, modifier: Modifie
         } else {
             LiveViewfinder(model, live, onTapToFocus = { tap = it })
         }
-        if (showGrid) Thirds(model.mode)
+        GridLines(model.guides.grid, model.mode)
+        guides()
         tap?.let { FocusRing(it) }
         Canvas(Modifier.fillMaxSize()) { if (blink.value > 0) drawRect(Color.Black, alpha = blink.value) }
     }
@@ -500,28 +541,6 @@ private fun BoxScope.FocusRing(at: Offset) {
                 drawCircle(accent, radius, style = Stroke(2.dp.toPx()))
             },
     )
-}
-
-/** Rule-of-thirds lines over the picture itself, not over the black bars beside it. */
-@Composable
-private fun Thirds(mode: CameraMode) {
-    Canvas(Modifier.fillMaxSize()) {
-        val longOverShort = if (mode == CameraMode.PHOTO) 4f / 3f else 16f / 9f
-        val wideOverHigh = if (size.width > size.height) longOverShort else 1 / longOverShort
-        val width = minOf(size.width, size.height * wideOverHigh)
-        val height = width / wideOverHigh
-        val left = (size.width - width) / 2
-        val top = (size.height - height) / 2
-        for (i in 1..2) {
-            val x = left + width * i / 3
-            val y = top + height * i / 3
-            // The dark edges keep the lines visible in front of white.
-            for ((colour, thick) in listOf(Color.Black.copy(alpha = 0.3f) to 3.dp, Color.White.copy(alpha = 0.8f) to 1.dp)) {
-                drawLine(colour, Offset(x, top), Offset(x, top + height), thick.toPx())
-                drawLine(colour, Offset(left, y), Offset(left + width, y), thick.toPx())
-            }
-        }
-    }
 }
 
 @Composable
@@ -600,10 +619,24 @@ private fun GalleryButton(picture: Bitmap?, enabled: Boolean, onClick: () -> Uni
     if (picture == null) {
         RoundButton(R.drawable.camera_gallery, "Open gallery", Modifier.size(SIDE_BUTTON), enabled, Shade, onClick = onClick)
     } else {
+        // A new photo lands with a small bounce.
+        val size = remember { Animatable(1f) }
+        var seen by remember { mutableStateOf(picture) }
+        LaunchedEffect(picture) {
+            if (seen === picture) return@LaunchedEffect
+            seen = picture
+            size.snapTo(0.7f)
+            size.animateTo(1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMediumLow))
+        }
         Image(
             remember(picture) { picture.asImageBitmap() },
             "Open gallery",
-            Modifier.size(SIDE_BUTTON).clip(RoundedCornerShape(16.dp))
+            Modifier.size(SIDE_BUTTON)
+                .graphicsLayer {
+                    scaleX = size.value
+                    scaleY = size.value
+                }
+                .clip(RoundedCornerShape(16.dp))
                 .border(2.dp, Color.White.copy(alpha = 0.8f), RoundedCornerShape(16.dp))
                 .clickable(enabled, role = Role.Button, onClick = onClick),
             contentScale = ContentScale.Crop,
@@ -612,7 +645,7 @@ private fun GalleryButton(picture: Bitmap?, enabled: Boolean, onClick: () -> Uni
 }
 
 @Composable
-private fun Shutter(model: CameraModel, recording: Boolean, onClick: () -> Unit) {
+private fun Shutter(model: CameraModel, recording: Boolean, countdownSeconds: Int, onClick: () -> Unit) {
     val label = when {
         recording -> "Stop recording"
         model.mode == CameraMode.VIDEO -> "Start recording"
@@ -633,7 +666,6 @@ private fun Shutter(model: CameraModel, recording: Boolean, onClick: () -> Unit)
     val corner by animateDpAsState(if (recording) 8.dp else 33.dp, label = "corner")
     Box(
         Modifier.size(84.dp)
-            .border(4.dp, Color.White, CircleShape)
             .clip(CircleShape)
             .clickable(
                 interactions, null, enabled = !model.takingPhoto && !model.shutterWaiting, role = Role.Button,
@@ -644,19 +676,29 @@ private fun Shutter(model: CameraModel, recording: Boolean, onClick: () -> Unit)
             )
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
-    ) { Box(Modifier.pressable(interactions).size(size).background(colour, RoundedCornerShape(corner))) }
+    ) {
+        ShutterRing(model.wait, countdownSeconds, model.takingPhoto || model.shutterWaiting, Modifier.fillMaxSize())
+        Box(Modifier.pressable(interactions).size(size).background(colour, RoundedCornerShape(corner)))
+    }
 }
 
+/** Fades in and out with [text]. */
 @Composable
-private fun Notice(text: String) {
-    Text(
-        text,
-        Modifier.padding(8.dp).background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        color = Color.White,
-        textAlign = TextAlign.Center,
-        style = MaterialTheme.typography.bodyMedium,
-    )
+private fun Notice(text: String?) {
+    // Keeps its words while it fades away.
+    var last by remember { mutableStateOf("") }
+    if (text != null) last = text
+    AnimatedVisibility(text != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+        Text(
+            last,
+            Modifier.padding(8.dp).background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite },
+            color = Color.White,
+            textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
 }
 
 /** A turning screen would interrupt framing. Android ignores this on tablets, which is fine. */

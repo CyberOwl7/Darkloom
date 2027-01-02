@@ -151,6 +151,15 @@ def turn(quarters=1):
     time.sleep(3)
 
 
+def hold(roll=0, lean=0):
+    """Holds the emulated phone, in degrees: turned clockwise, and with the screen looking up."""
+    r, l = math.radians(roll), math.radians(lean)
+    up = (-math.sin(r) * math.cos(l), math.cos(r) * math.cos(l), math.sin(l))
+    adb("emu", "sensor", "set", "acceleration", ":".join(f"{9.81 * part:.3f}" for part in up))
+    # Android mixes gravity in slowly.
+    time.sleep(5)
+
+
 def start(screen="camera"):
     adb("shell", "am", "force-stop", PACKAGE)
     adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
@@ -240,9 +249,17 @@ def main():
     shot("25b-large-text-folders", back, lambda: tap("Folders"), lambda: tap("Choose folders"))
     shot("26-large-text-editor", lambda: start("editor"), lambda: tap("Light"))
     adb("shell", "settings", "put", "system", "font_scale", "1.0")
-    shot("27-camera-grid-and-countdown", start, lambda: tap("Camera controls"), lambda: tap("On"), lambda: tap("10 s"),
+    shot("27-camera-grid-and-countdown", start, lambda: tap("Camera controls"), lambda: tap("Thirds"), lambda: tap("10 s"),
          lambda: tap("Camera controls"), lambda: tap("Take photo"))
     shot("28-countdown-stopped", lambda: tap("Take photo"))
+    shot("43-camera-not-level", start, lambda: hold(roll=6, lean=5))
+    shot("43b-camera-level", lambda: hold(roll=0.2))
+    shot("43c-camera-sideways", lambda: hold(roll=96))
+    shot("43d-camera-looking-down", lambda: hold(lean=86))
+    shot("44-video-crooked", lambda: hold(roll=8), lambda: tap("Video"), lambda: tap("Start recording"), lambda: time.sleep(1))
+    shot("44b-video-crooked-sideways", lambda: tap("Stop recording"), lambda: hold(roll=98), lambda: tap("Start recording"),
+         lambda: time.sleep(1))
+    shot("44c-guides-off", lambda: tap("Stop recording"), lambda: tap("Photo"), hold, lambda: tap("Camera controls"))
     shot("29-viewer-bars-hidden", lambda: start("gallery"), lambda: tap("Photo, .*", which=1),
          lambda: adb("shell", "input", "tap", "500", "1000"), lambda: time.sleep(1))
     shot("34-video-editor", lambda: start("video editor"))
