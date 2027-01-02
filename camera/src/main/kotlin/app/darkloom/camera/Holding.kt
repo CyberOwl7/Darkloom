@@ -93,8 +93,8 @@ internal class Shake {
 internal enum class Holding { PHOTO, NIGHT, PORTRAIT, VIDEO }
 
 internal enum class Advice(val text: String) {
-    TURN_LEFT("Turn it a little to the left"),
-    TURN_RIGHT("Turn it a little to the right"),
+    TURN_LEFT("Turn it to the left"),
+    TURN_RIGHT("Turn it to the right"),
     UPRIGHT("Hold it upright, at eye level"),
     STEADY("Hold it steady, with both hands"),
     SLOWER("Move more slowly"),

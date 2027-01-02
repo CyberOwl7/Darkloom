@@ -66,7 +66,7 @@ internal fun ControlPanel(
         }
         Choices("Guides") {
             Choice("Level", model.guides.level) { model.guides.level = !model.guides.level }
-            Choice("Holding", model.guides.holding) { model.showHoldingGuide(!model.guides.holding) }
+            Choice("3D phone", model.guides.holding) { model.showHoldingGuide(!model.guides.holding) }
         }
         if (model.sceneModes.isNotEmpty()) {
             Choices("Automatic") {
