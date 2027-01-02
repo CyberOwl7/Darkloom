@@ -64,6 +64,7 @@ import app.darkloom.core.LensMatch
 import app.darkloom.core.Look
 import app.darkloom.core.Scene
 import app.darkloom.engine.LensMatchEffect
+import app.darkloom.engine.LivePicture
 import app.darkloom.engine.LookPreview
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -162,6 +163,11 @@ class CameraModel internal constructor(
         private set
     var exposureStep by mutableStateOf(0)
         private set
+
+    /** Looks for codes in the live picture. Set it before the camera opens. */
+    var reader: FrameReader? = null
+    /** Changing it opens the camera again. RAW needs all the camera can do, so nothing is read beside it. */
+    val isReading get() = mode == CameraMode.PHOTO && reader?.isOn == true && !raw
 
     /** Whether the camera may use night mode for dark photos and another lens up close, by itself. */
     var autoNight by mutableStateOf(settings.getBoolean(AUTO_NIGHT, true))
@@ -292,7 +298,7 @@ class CameraModel internal constructor(
     )
     private val developer = PhotoDeveloper(context, FOLDER)
 
-    /** Keeps the camera open until cancelled. Start it again when mode, style, lens, quality, raw or rawZoom changes. */
+    /** Keeps the camera open until cancelled. Start it again when mode, style, lens, quality, raw, rawZoom or isReading changes. */
     suspend fun run(owner: LifecycleOwner) {
         takeOver(owner)
         saving.launch { developer.saveLeftovers()?.let { lastSaved = it } }
@@ -632,7 +638,7 @@ class CameraModel internal constructor(
         val uses = UseCaseGroup.Builder().addUseCase(preview).addUseCase(capture)
             .apply { if (effect != null) addEffect(effect) }
             .build()
-        val camera = bindWithLightMeter(provider, owner, use, preview, capture)
+        val camera = bindWithFrames(provider, owner, use, preview, capture)
             ?: provider.bindToLifecycle(owner, use, uses)
         this.camera = camera
         val exposure = camera.cameraInfo.exposureState
@@ -661,18 +667,33 @@ class CameraModel internal constructor(
         updateBoost()
     }
 
-    /** Returns null if the picture needs no brightening, or the camera cannot measure it beside everything else. */
-    private fun bindWithLightMeter(
+    /** Returns null if nobody needs the frames themselves, or the camera cannot deliver them beside everything else. */
+    private fun bindWithFrames(
         provider: ProcessCameraProvider, owner: LifecycleOwner, selector: CameraSelector, preview: Preview, capture: UseCase,
     ): Camera? {
-        if (plain?.curve != PlainProcessing.Curve.POINTS) return null
-        return try {
-            provider.bindToLifecycle(owner, selector, preview, capture, lightMeter.useCase())
-        } catch (_: IllegalArgumentException) {
-            lightMeter.stop()
-            provider.unbindAll()
-            null
+        val needsLight = plain?.curve == PlainProcessing.Curve.POINTS
+        // The live look makes its own copies, which the camera does not notice.
+        val reads = isReading && look == null
+        // Brightness matters more than codes, so it is tried once more by itself.
+        for (large in listOf(true, false)) {
+            if (!(if (large) reads else needsLight)) continue
+            val watchers = buildList {
+                if (needsLight) add(lightMeter.start())
+                if (large) add(readingFrames(::read))
+            }
+            try {
+                return provider.bindToLifecycle(owner, selector, preview, capture, frameWatching(large, watchers))
+            } catch (_: IllegalArgumentException) {
+                Log.i(TAG, "No frames beside photos, large $large")
+                lightMeter.stop()
+                provider.unbindAll()
+            }
         }
+        return null
+    }
+
+    private fun read(picture: LivePicture) {
+        if (!takingPhoto) reader?.read(picture)
     }
 
     /** Follows the scene a little at a time, as eyes do, so the picture never jumps. */
@@ -685,6 +706,7 @@ class CameraModel internal constructor(
                 val wanted = lookFor(Scene.of(pixels))
                 look = look?.let { AutoLook.blend(it, wanted, 0.2f) } ?: wanted
             },
+            onPicture = if (isReading) ::read else null,
         )
     }
 
