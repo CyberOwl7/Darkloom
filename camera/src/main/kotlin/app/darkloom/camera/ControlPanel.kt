@@ -49,8 +49,6 @@ internal fun ControlPanel(
     model: CameraModel,
     timer: Int,
     onTimer: (Int) -> Unit,
-    grid: Boolean,
-    onGrid: (Boolean) -> Unit,
     enabled: Boolean,
     more: List<ControlRow>,
 ) {
@@ -71,8 +69,11 @@ internal fun ControlPanel(
             }
         }
         Choices("Grid") {
-            Choice("Off", !grid) { onGrid(false) }
-            Choice("On", grid) { onGrid(true) }
+            for (grid in Grid.entries) Choice(grid.label, model.guides.grid == grid) { model.guides.grid = grid }
+        }
+        Choices("Guides") {
+            Choice("Level", model.guides.level) { model.guides.level = !model.guides.level }
+            Choice("3D phone", model.guides.holding) { model.showHoldingGuide(!model.guides.holding) }
         }
         if (model.sceneModes.isNotEmpty()) {
             Choices("Automatic") {

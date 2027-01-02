@@ -133,6 +133,7 @@ class CameraModel internal constructor(
 
     private val resolver = context.contentResolver
     private val settings = context.getSharedPreferences("camera", Context.MODE_PRIVATE)
+    internal val guides = GuideSettings(settings)
     private val mainExecutor = ContextCompat.getMainExecutor(context)
     private val rawFiles = RawFiles(resolver) {
         context.getSystemService(CameraManager::class.java).getCameraCharacteristics(it)
@@ -185,6 +186,12 @@ class CameraModel internal constructor(
         private set
     /** The phone has all it needs for the night photo and is putting it together, so it may move again. */
     var canMove by mutableStateOf(false)
+        private set
+    /** How far the night photo is, for the ring around the shutter button. */
+    internal var wait by mutableStateOf<ShutterWait?>(null)
+        private set
+    /** A face fills enough of the picture for it to be a portrait. Only known while the holding guide is on. */
+    var seesPortrait by mutableStateOf(false)
         private set
 
     var surface by mutableStateOf<SurfaceRequest?>(null)
@@ -271,6 +278,8 @@ class CameraModel internal constructor(
     private var nightAdvice = NightModeIndicator.UNKNOWN
     private var nightPress: CompletableDeferred<NightShot>? = null
     private val darkness = SteadyAnswer(onMs = 800, offMs = 1_500)
+    private val portrait = SteadyAnswer(onMs = 800, offMs = 2_000)
+    private var findsFaces = false
     private val closeness = SteadyAnswer(onMs = 600, offMs = 1_000)
     private var closeUp by mutableStateOf<CloseUp?>(null)
     private var macroSinceMs = 0L
@@ -462,6 +471,7 @@ class CameraModel internal constructor(
             saved = withTimeoutOrNull(NIGHT_LONGEST_MS) {
                 suspendCancellableCoroutine { waiting -> shoot(capture) { if (waiting.isActive) waiting.resume(it) } }
             } == true
+            if (saved) learnNightTimes()
             Log.i(
                 TAG,
                 "Night photo ${capture.resolutionInfo?.resolution}, formats $formats, saved $saved: " +
@@ -496,7 +506,18 @@ class CameraModel internal constructor(
         .apply { if (ultraHdr) setOutputFormat(ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR) }
         .build()
 
+    private fun nightTimes() = NightTimes().let {
+        NightTimes(settings.getLong(NIGHT_HOLD, it.holdMs), settings.getLong(NIGHT_WORK, it.workMs))
+    }
+
+    /** The next wait is guessed from this one. */
+    private fun learnNightTimes() {
+        val times = wait?.learn(SystemClock.uptimeMillis()) ?: return
+        settings.edit().putLong(NIGHT_HOLD, times.holdMs).putLong(NIGHT_WORK, times.workMs).apply()
+    }
+
     private fun endNightPhoto() {
+        wait = null
         holdStill = false
         canMove = false
         takingPhoto = false
@@ -636,6 +657,7 @@ class CameraModel internal constructor(
             lenses = lenses,
         )
         closeUp = if (savesRaw) null else CloseUp.of(lenses, tuning)
+        findsFaces = mode == CameraMode.PHOTO && facing == CameraSelector.LENS_FACING_BACK && canFindFaces(camera.cameraInfo)
         isBoosting = false
         canBoost = mode == CameraMode.VIDEO && camera.cameraInfo.isLowLightBoostSupported
         // A new camera starts automatic: another lens has other limits.
@@ -845,7 +867,15 @@ class CameraModel internal constructor(
         isDark = pretendDark ?: darkness.update(dark, now)
         val zoomRatio = camera.cameraInfo.zoomState.value?.zoomRatio ?: 1f
         isClose = closeness.update(closeUp?.isClose(lens, frame.focus, zoomRatio, macroIsOn), now)
+        // A face in the background does not make a portrait.
+        seesPortrait = portrait.update(findsFaces && guides.holding && faceShare(frame.result, camera.cameraInfo) > PORTRAIT_FACE, now)
         followMacro()
+    }
+
+    /** Shows the small phone that helps to hold the real one. */
+    fun showHoldingGuide(on: Boolean) {
+        guides.holding = on
+        sendSettings()
     }
 
     /** Hands close-ups to the lens that can focus on them, and takes them back. */
@@ -872,6 +902,8 @@ class CameraModel internal constructor(
     private fun forgetScene() {
         darkness.reset()
         closeness.reset()
+        portrait.reset()
+        seesPortrait = false
         isDark = false
         isClose = false
         macroIsOn = false
@@ -1038,7 +1070,7 @@ class CameraModel internal constructor(
     }
 
     private fun sendSettings() {
-        camera?.cameraControl?.applySettings(manual, plain, lightMeter.brightening, frameWatcher)
+        camera?.cameraControl?.applySettings(manual, plain, lightMeter.brightening, frameWatcher, findsFaces && guides.holding)
     }
 
     /** Freezes what automatic exposure is doing now, ready to adjust by hand. */
@@ -1084,6 +1116,7 @@ class CameraModel internal constructor(
         )
         if (autoNight && isDark && canTakeNightPhoto && press != null) {
             holdStill = true
+            wait = ShutterWait(nightTimes(), SystemClock.uptimeMillis())
             press.complete(NightShot(zoom?.zoomRatio ?: 1f, shownZoom, exposureStep))
             return
         }
@@ -1128,6 +1161,7 @@ class CameraModel internal constructor(
             override fun onCaptureProcessProgressed(progress: Int) {
                 if (holdStill && !canMove) {
                     canMove = true
+                    wait?.mayMove(SystemClock.uptimeMillis())
                     Log.i(TAG, "The phone may move, $progress% done")
                 }
             }
@@ -1283,6 +1317,10 @@ class CameraModel internal constructor(
         const val AUTO_NIGHT = "autoNight"
         const val AUTO_MACRO = "autoMacro"
         const val BRIGHT_VIDEO = "brightVideo"
+        const val NIGHT_HOLD = "nightHoldMs"
+        const val NIGHT_WORK = "nightWorkMs"
+        /** A head and shoulders fill about a quarter of the picture's width, a whole person less than a tenth. */
+        const val PORTRAIT_FACE = 0.14f
         const val SCENE_EVERY_NS = 150_000_000L
         const val LENS_CHANGE_MS = 1_500L
         const val NIGHT_SETTLE_MS = 700L
