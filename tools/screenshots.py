@@ -9,7 +9,9 @@ Needs Python 3 with Pillow, and adb on the PATH. A screen it cannot reach is nam
 """
 
 import argparse
+import base64
 import io
+import json
 import math
 import os
 import re
@@ -132,6 +134,16 @@ def drag_left(name):
     time.sleep(2)
 
 
+def swipe_left(name):
+    """Scrolls the row that [name] is in."""
+    found = places(name)
+    if not found:
+        raise RuntimeError(f"'{name}' is not on the screen")
+    x, y = found[0]
+    adb("shell", "input", "swipe", *map(str, (x, y, max(x - 600, 60), y, 300)))
+    time.sleep(1)
+
+
 def swipe_up(start):
     """Scrolls what is at [start], a part of the screen's height."""
     width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
@@ -149,6 +161,16 @@ def turn(quarters=1):
     adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
     adb("shell", "settings", "put", "system", "user_rotation", str(quarters))
     time.sleep(3)
+
+
+def remember_codes():
+    """The emulator's camera has no QR code to look at, so these are put into the history. Debug builds allow it."""
+    codes = ["https://www.example.com/menu?table=12", "https://paypal.com.secure-check.ru/login", "http://bit.ly/3xYz",
+             "WIFI:T:WPA;S:Café Guest;P:espresso1;;"]
+    now = int(time.time() * 1000)
+    data = base64.b64encode(json.dumps([{"text": text, "timeMs": now - i * 7_200_000} for i, text in enumerate(codes)]).encode()).decode()
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("shell", f"run-as {PACKAGE} sh -c 'mkdir -p files && echo {data} | base64 -d > files/codes.json'")
 
 
 def start(screen="camera"):
@@ -202,6 +224,12 @@ def main():
     shot("04-camera-controls", lambda: tap("Camera controls"))
     # Below the fold of the panel. A camera without settings of its own has none, and shows the panel's end instead.
     shot("05-camera-manual", lambda: swipe_up(0.6), lambda: places("Manual controls") and tap("Manual controls"), lambda: swipe_up(0.6))
+    shot("05b-camera-codes", remember_codes, start, lambda: tap("Camera controls"), lambda: swipe_up(0.6), lambda: swipe_up(0.6))
+    shot("05c-code-history", lambda: swipe_left("Keep history"), lambda: tap("Show history"))
+    shot("05d-code-link", lambda: tap("www.example.com"))
+    shot("05e-code-dangerous", back, lambda: tap("paypal.com.secure-check.ru"))
+    shot("05f-code-short-link", back, lambda: tap("bit.ly"))
+    shot("05g-code-wifi", back, lambda: tap("Wi-Fi: .*"))
     shot("06-camera-video", start, lambda: tap("Video"), lambda: time.sleep(2))
     shot("07-camera-recording", lambda: tap("Start recording"), lambda: time.sleep(3))
     shot("08-camera-after-photo", lambda: tap("Stop recording"), lambda: tap("Photo"), lambda: time.sleep(3),

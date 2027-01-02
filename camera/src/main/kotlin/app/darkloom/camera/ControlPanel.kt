@@ -37,6 +37,12 @@ private val QUALITY_NAMES = listOf(
     Quality.UHD to "4K", Quality.FHD to "1080p", Quality.HD to "720p", Quality.SD to "480p",
 )
 
+/** A row of switches that another part of the app adds to the camera controls. */
+class ControlRow(val label: String, val switches: List<ControlSwitch>)
+
+/** [isOn] is false for a button that only does something. */
+class ControlSwitch(val label: String, val isOn: Boolean, val onClick: () -> Unit)
+
 /** Timer, grid, video size and everything that can be set by hand. Hides what the camera lacks. */
 @Composable
 internal fun ControlPanel(
@@ -46,6 +52,7 @@ internal fun ControlPanel(
     grid: Boolean,
     onGrid: (Boolean) -> Unit,
     enabled: Boolean,
+    more: List<ControlRow>,
 ) {
     val features = model.features
     val limits = features.manual
@@ -103,6 +110,12 @@ internal fun ControlPanel(
         Choices("Volume keys") {
             for (use in VolumeKeys.entries) {
                 Choice(use.label, model.volumeKeys == use) { model.pickVolumeKeys(use) }
+            }
+        }
+
+        for (row in more) {
+            Choices(row.label) {
+                for (switch in row.switches) Choice(switch.label, switch.isOn, enabled && !model.takingPhoto, switch.onClick)
             }
         }
 

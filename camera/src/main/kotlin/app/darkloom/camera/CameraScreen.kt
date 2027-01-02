@@ -123,9 +123,18 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** [overLockScreen] shows no photos from before, because anyone may be holding the phone. */
+/**
+ * [overLockScreen] shows no photos from before, because anyone may be holding the phone. [found] is for what
+ * [CameraModel.reader] finds, and lies under the picture. [moreControls] are added to the camera controls.
+ */
 @Composable
-fun CameraScreen(model: CameraModel, onOpenGallery: () -> Unit, overLockScreen: Boolean = false) {
+fun CameraScreen(
+    model: CameraModel,
+    onOpenGallery: () -> Unit,
+    overLockScreen: Boolean = false,
+    moreControls: List<ControlRow> = emptyList(),
+    found: @Composable () -> Unit = {},
+) {
     var allowed by remember { mutableStateOf(model.isAllowed(Manifest.permission.CAMERA)) }
     // Covers permission being turned on in Android's settings.
     LifecycleResumeEffect(model) {
@@ -134,7 +143,7 @@ fun CameraScreen(model: CameraModel, onOpenGallery: () -> Unit, overLockScreen: 
     }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (allowed) {
-            OpenCamera(model, onOpenGallery, overLockScreen)
+            OpenCamera(model, onOpenGallery, overLockScreen, moreControls, found)
         } else {
             AskForCamera(onAnswer = { allowed = it }, onOpenGallery)
         }
@@ -174,7 +183,13 @@ private fun AskForCamera(onAnswer: (Boolean) -> Unit, onOpenGallery: () -> Unit)
 }
 
 @Composable
-private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit, overLockScreen: Boolean) {
+private fun OpenCamera(
+    model: CameraModel,
+    onOpenGallery: () -> Unit,
+    overLockScreen: Boolean,
+    moreControls: List<ControlRow>,
+    found: @Composable () -> Unit,
+) {
     val activity = LocalActivity.current
     val owner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
@@ -188,7 +203,7 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit, overLockSc
     val recording = model.recordingState != RecordingState.IDLE
 
     var turn by remember { mutableIntStateOf(0) }
-    LaunchedEffect(owner, model.mode, model.style, model.facing, model.quality, model.raw, model.rawZoom, turn) { model.run(owner) }
+    LaunchedEffect(owner, model.mode, model.style, model.facing, model.quality, model.raw, model.rawZoom, model.isReading, turn) { model.run(owner) }
     var tookHere by remember { mutableStateOf(false) }
     var tookPicture by remember { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(model.lastSaved) {
@@ -337,9 +352,10 @@ private fun OpenCamera(model: CameraModel, onOpenGallery: () -> Unit, overLockSc
             exit = fadeOut() + slideOutVertically { it / 4 },
         ) {
             ControlPanel(
-                model, timer, { timer = it }, showGrid, { showGrid = it }, enabled = !recording,
+                model, timer, { timer = it }, showGrid, { showGrid = it }, enabled = !recording, moreControls,
             )
         }
+        if (model.isReading && countdown == 0 && !model.takingPhoto) found()
         model.sceneMode?.let { scene ->
             SceneChip(scene, model.isAutomatic(scene), enabled = !model.takingPhoto) { model.setAutomatic(scene, it) }
         }

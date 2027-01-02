@@ -10,6 +10,7 @@ So far it has a camera, a gallery, a photo editor and one filter engine for phot
 | `core` | What a look is, the shader, and the CPU reference it is tested against. No Android code. |
 | `engine` | The photo, video and camera paths that run the shader. |
 | `camera` | Photo and video capture with manual controls, and two photo styles: Natural and Enhanced. |
+| `codes` | Reads QR codes and shows where a link really leads before it opens, without asking anyone. Optional history. |
 | `gallery` | Photo grid, viewer, folders to browse, private folders, albums, favourites and trash. |
 | `photo-editor` | Filters, light, colour, curves, crop, markup, undo and saved looks. |
 | `search` | Finds photos by what is in them, on the phone. |
