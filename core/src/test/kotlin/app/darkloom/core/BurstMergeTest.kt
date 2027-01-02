@@ -31,7 +31,7 @@ class BurstMergeTest {
     }
 
     private fun frame(
-        seed: Int, view: View, grain: Float = 9f, exposure: Float = 1f, isLimited: Boolean = false, things: (Int, Int) -> Float? = { _, _ -> null },
+        seed: Int, view: View, grain: Float = 9f, exposure: Float = 1f, isLimited: Boolean = false, blue: Float = 140f, things: (Int, Int) -> Float? = { _, _ -> null },
     ): BurstFrame {
         val random = Random(seed.toLong())
         // Padding at the end of rows and both colours in one buffer, as most phones have it.
@@ -44,7 +44,7 @@ class BurstMergeTest {
             luma.put(y * (WIDTH + 32) + x, store(seen, isLimited, 219))
         }
         for (i in 0 until colour.capacity() / 2) {
-            colour.put(i * 2, store(140 + random.nextGaussian().toFloat() * grain / 2, isLimited, 224))
+            colour.put(i * 2, store(blue + random.nextGaussian().toFloat() * grain / 2, isLimited, 224))
             colour.put(i * 2 + 1, store(120 + random.nextGaussian().toFloat() * grain / 2, isLimited, 224))
         }
         val red = colour.duplicate().apply { position(1) }.slice()
@@ -98,6 +98,30 @@ class BurstMergeTest {
         }
     }
 
+    /** Black has hardly any grain. That must not make the grain just above it look like movement. */
+    @Test fun darkGreyBesideMuchBlackLosesItsGrain() {
+        val merge = BurstMerge(WIDTH, HEIGHT)
+        fun isGrey(x: Int, y: Int) = x in 80..239 && y / 80 % 2 == 1
+        // The wall on the right is there to line the pictures up with.
+        repeat(8) { shot ->
+            val random = Random(shot + 50L)
+            merge.add(frame(shot, View(), grain = 0f, blue = 134f) { x, y ->
+                if (x >= 400) null else if (isGrey(x, y)) 8 + random.nextGaussian().toFloat() * 2.5f else 0f
+            })
+        }
+        assertEquals(8, merge.merged)
+        val merged = finish(merge)
+        val greys = (0 until WIDTH * HEIGHT).filter { isGrey(it % WIDTH, it / WIDTH) && it % WIDTH in 92..227 && it / WIDTH % 80 in 12..67 }
+            .map { (merged[it] shr 8) and 0xFF }
+        val mean = greys.average()
+        val grain = sqrt(greys.sumOf { (it - mean) * (it - mean) } / greys.size)
+        assertEquals(8.0, mean, 0.5)
+        assertTrue("Grain of $grain, where one picture has 2.5", grain < 0.9)
+        // These pictures show black as a dark blue, as stray light in a lens does.
+        val blue = (100 until 380 step 7).map { merged[40 * WIDTH + it] and 0xFF }.average()
+        assertEquals(0.0, blue, 1.0)
+    }
+
     @Test fun aPictureOfSomethingElseIsLeftOut() {
         val merge = BurstMerge(WIDTH, HEIGHT)
         repeat(3) { merge.add(frame(it, View())) }
@@ -126,7 +150,8 @@ class BurstMergeTest {
             blue += (pixel and 0xFF) - light(pixel)
         }
         assertEquals(-11.2, red / merged.size, 2.0)
-        assertEquals(21.3, blue / merged.size, 2.0)
+        // A little more, because the darkest tones are taken for a veil of stray light.
+        assertEquals(22.5, blue / merged.size, 2.5)
     }
 
     @Test fun brighteningAddsLight() {
@@ -137,6 +162,15 @@ class BurstMergeTest {
         val before = (0 until WIDTH * HEIGHT).map { LookMath.toLinear(tone(View(), it % WIDTH, it / WIDTH) / 255) }.average()
         val after = out.map { LookMath.toLinear(light(it) / 255) }.average()
         assertEquals(2.0, after / before, 0.15)
+    }
+
+    @Test fun brighteningKeepsBrightThingsApart() {
+        val merge = BurstMerge(WIDTH, HEIGHT)
+        repeat(3) { merge.add(frame(it, View(), grain = 2f) { x, _ -> if (x < 200) 200f else if (x < 400) 230f else null }) }
+        val out = IntArray(WIDTH * HEIGHT)
+        merge.finish(brightening = 1.5f) { y, rows, pixels -> pixels.copyInto(out, y * WIDTH, 0, rows * WIDTH) }
+        val (bright, brighter) = listOf(100, 300).map { x -> (100 until 380).map { (out[it * WIDTH + x] shr 8) and 0xFF }.average() }
+        assertTrue("$bright and $brighter", bright > 215 && brighter > bright + 6 && brighter < 254)
     }
 
     private companion object {

@@ -70,9 +70,11 @@ class BurstMerge(private val width: Int, private val height: Int) {
     private inner class Base(picture: Plain) {
         private val exposure = picture.exposure
         private val steps = Steps.of(picture.luma, width, height, FloatArray(256) { it.toFloat() })
-        private val lumaNoise = BurstNoise.of(picture.luma, width, height, picture.luma, width)
-        private val blueNoise = BurstNoise.of(picture.blue, width / 2, height / 2, picture.luma, width)
-        private val redNoise = BurstNoise.of(picture.red, width / 2, height / 2, picture.luma, width)
+        /** Needed until the first other picture shows how much grain there is. */
+        private var picture: Plain? = picture
+        private lateinit var lumaNoise: BurstNoise
+        private lateinit var blueNoise: BurstNoise
+        private lateinit var redNoise: BurstNoise
         private val light = IntArray(width * height)
         // These hold numbers from 0 up, in as little memory as they fit in.
         private val blue = ShortArray(width / 2 * (height / 2))
@@ -105,13 +107,22 @@ class BurstMerge(private val width: Int, private val height: Int) {
             val tones = FloatArray(256) { 255 * LookMath.toEncoded((LookMath.toLinear(it / 255f) * gain).coerceAtMost(1f)) }
             val otherSteps = Steps.of(other.luma, width, height, tones)
             val warp = steps.lineUp(otherSteps, last) ?: return false
+            picture?.let { measure(it, other, tones, otherSteps, warp) }
             val trust = trust(otherSteps, warp)
             if (trust.sumOf { it.toInt() } < trust.size * FULL * LEAST_SHARED) return false
+            picture = null
             last = warp
             addLight(other.luma, lights(gain), warp, trust)
             addColour(other, warp, trust)
             merged++
             return true
+        }
+
+        private fun measure(own: Plain, other: Plain, tones: FloatArray, otherSteps: Steps, warp: Warp) {
+            val plain = FloatArray(256) { it.toFloat() }
+            lumaNoise = BurstNoise.of(own.luma, other.luma, tones, width, height, warp, own.luma, width, LIGHT.sizes, steps.quarter to otherSteps.quarter)
+            blueNoise = BurstNoise.of(own.blue, other.blue, plain, width / 2, height / 2, warp, own.luma, width, COLOUR.sizes)
+            redNoise = BurstNoise.of(own.red, other.red, plain, width / 2, height / 2, warp, own.luma, width, COLOUR.sizes)
         }
 
         /** How far each 4 by 4 pixels of the other picture show the same as the base, from 0 to [FULL]. */
@@ -131,7 +142,7 @@ class BurstMerge(private val width: Int, private val height: Int) {
                     val tone = own.pixels[i]
                     val slopeX = own.pixels[if (x + 1 < w) i + 1 else i] - own.pixels[if (x > 0) i - 1 else i]
                     val slopeY = own.pixels[if (y + 1 < h) i + w else i] - own.pixels[if (y > 0) i - w else i]
-                    val noise = lumaNoise.at(2, tone)
+                    val noise = lumaNoise.ofBlocks(tone)
                     // An edge half a pixel away is no movement.
                     val expected = 2 * noise * noise + 0.004f * (slopeX * slopeX + slopeY * slopeY)
                     off[i] = (seen - tone) * (seen - tone) / expected
@@ -174,7 +185,7 @@ class BurstMerge(private val width: Int, private val height: Int) {
                     val upper = lights[from[i].toInt() and 0xFF] * (256 - a) + lights[from[i + 1].toInt() and 0xFF] * a
                     val lower = lights[from[i + width].toInt() and 0xFF] * (256 - a) + lights[from[i + width + 1].toInt() and 0xFF] * a
                     val at = y * width + x
-                    light[at] += (((upper shr 4) * (256 - b) + (lower shr 4) * b) shr 12) * share
+                    light[at] += (((upper shr 4) * (256 - b) + (lower shr 4) * b + 2048) shr 12) * share
                     shares[at] = (shares[at] + share).toByte()
                 }
             }
@@ -204,38 +215,58 @@ class BurstMerge(private val width: Int, private val height: Int) {
         }
 
         /**
-         * The light that black seems to have. Grain can only make black brighter, never darker, so merging leaves it
-         * grey. The darkest hundredth of the picture shows how much, but no more than the grain explains.
+         * The light that black seems to have in red, green and blue, from 0 to 1: a veil from stray light in the lens, and from
+         * grain, which can only make black brighter. The darkest hundredth of the picture shows it. If even that is much
+         * brighter than a veil gets, the scene has no black, and nothing is taken away.
          */
-        private fun black(): Int {
+        private fun veil(): FloatArray {
             val w = width / 8
             val h = height / 8
-            val lights = IntArray(w * h)
+            val seen = Array(3) { FloatArray(w * h) }
             rows(h) { y ->
                 for (x in 0 until w) {
-                    var sum = 0
+                    var sum = 0f
                     for (v in 0 until 8) for (u in 0 until 8) {
                         val i = (y * 8 + v) * width + x * 8 + u
-                        sum += light[i] / shareAt(i)
+                        sum += light[i] / shareAt(i).toFloat()
                     }
-                    lights[y * w + x] = sum / 64
+                    var cb = -128f
+                    var cr = -128f
+                    for (v in 0 until 4) for (u in 0 until 4) {
+                        val i = (y * 4 + v) * (width / 2) + x * 4 + u
+                        cb += (blue[i].toInt() and 0xFFFF) / (colourShareAt(i) * 16f)
+                        cr += (red[i].toInt() and 0xFFFF) / (colourShareAt(i) * 16f)
+                    }
+                    val l = 255 * LookMath.toEncoded(sum / 64 / WHITE)
+                    seen[0][y * w + x] = l + 1.402f * cr
+                    seen[1][y * w + x] = l - 0.344136f * cb - 0.714136f * cr
+                    seen[2][y * w + x] = l + 1.772f * cb
                 }
             }
-            lights.sort()
-            // Of grain around 0, only the brighter half is left, which averages 0.4 of its strength. What is left also looks
-            // weaker than it was.
-            val most = 0.7f * lumaNoise.at(0, 0f)
-            return minOf(lights[lights.size / 100], (WHITE * LookMath.toLinear(most / 255)).toInt())
+            return FloatArray(3) { colour ->
+                seen[colour].sort()
+                val darkest = maxOf(seen[colour][w * h / 100], 0f)
+                LookMath.toLinear(darkest * (2 - darkest / VEIL).coerceIn(0f, 1f) / 255)
+            }
+        }
+
+        /** What each tone becomes, in steps of a sixteenth, so that brightening a smooth wall leaves no bands. */
+        private fun tones(veil: Float, gain: Float) = IntArray(256 * 16) {
+            val own = maxOf(LookMath.toLinear(it / (255 * 16f)) - veil, 0f) / (1 - veil) * gain
+            // The brightest part is squeezed in below white instead of being cut off.
+            val room = (gain - KNEE) / (1 - KNEE)
+            val above = (own - KNEE) / (1 - KNEE)
+            val lit = if (gain <= 1 || above <= 0) own else KNEE + (1 - KNEE) * above * (1 + above / (room * room)) / (1 + above)
+            (255 * LookMath.toEncoded(lit.coerceAtMost(1f)) + 0.5f).toInt()
         }
 
         fun finish(brightening: Float, onRows: (Int, Int, IntArray) -> Unit) {
             val w = width / 2
             val h = height / 2
             val encoded = FloatArray(WHITE + 1) { 255 * LookMath.toEncoded(it / WHITE.toFloat()) }
-            val black = black()
             val luma = PixelValue { i ->
                 val share = shareAt(i)
-                val own = maxOf(light[i] - black * share, 0)
+                val own = light[i]
                 val whole = own / share
                 val part = (own - whole * share) / share.toFloat()
                 encoded[whole] + part * (encoded[minOf(whole + 1, WHITE)] - encoded[whole])
@@ -249,11 +280,8 @@ class BurstMerge(private val width: Int, private val height: Int) {
             val reds = BurstCleaner(w, h, { (red[it].toInt() and 0xFFFF) / colourShareAt(it).toFloat() - 128 }, colourTone, colourGrain, redNoise, COLOUR).all()
             val lumas = BurstCleaner(width, height, luma, null, grain, lumaNoise, LIGHT)
             val gain = 2f.pow(brightening)
-            // In steps of a sixteenth, so that brightening a smooth wall leaves no bands.
-            val tones = IntArray(256 * 16) {
-                (255 * LookMath.toEncoded((LookMath.toLinear(it / (255 * 16f)) * gain).coerceAtMost(1f)) + 0.5f).toInt()
-            }
-            fun tone(value: Float) = tones[(value * 16 + 0.5f).toInt().coerceIn(0, 255 * 16)]
+            val (reddish, greenish, bluish) = veil().map { tones(it, gain) }
+            fun place(value: Float) = (value * 16 + 0.5f).toInt().coerceIn(0, 255 * 16)
             val pixels = IntArray(width * STRIP)
             val clean = FloatArray(width * STRIP)
             for (top in 0 until height step STRIP) {
@@ -275,8 +303,8 @@ class BurstMerge(private val width: Int, private val height: Int) {
                         val cb = of(blues)
                         val cr = of(reds)
                         // JFIF, which is what Android's cameras use.
-                        pixels[row * width + x] = (0xFF shl 24) or (tone(l + 1.402f * cr) shl 16) or
-                            (tone(l - 0.344136f * cb - 0.714136f * cr) shl 8) or tone(l + 1.772f * cb)
+                        pixels[row * width + x] = (0xFF shl 24) or (reddish[place(l + 1.402f * cr)] shl 16) or
+                            (greenish[place(l - 0.344136f * cb - 0.714136f * cr)] shl 8) or bluish[place(l + 1.772f * cb)]
                     }
                 }
                 onRows(top, rows, pixels)
@@ -299,7 +327,11 @@ class BurstMerge(private val width: Int, private val height: Int) {
         /** How many times the expected difference still counts as the same thing, and how many as another. */
         private const val STILL = 2f
         private const val MOVED = 4f
-        private const val STRIP = 64
+        private const val STRIP = 256
+        /** The brightest tone that is taken for a veil as a whole. From twice this on, none of it is. */
+        private const val VEIL = 14f
+        /** Brightening changes light up to this evenly. */
+        private const val KNEE = 0.5f
 
         private fun lights(gain: Float) =
             IntArray(256) { (WHITE * (LookMath.toLinear(it / 255f) * gain).coerceAtMost(1f) + 0.5f).toInt() }
