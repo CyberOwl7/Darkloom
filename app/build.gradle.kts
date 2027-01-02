@@ -58,6 +58,7 @@ dependencies {
     implementation(project(":design"))
     implementation(project(":engine"))
     implementation(project(":camera"))
+    implementation(project(":codes"))
     implementation(project(":gallery"))
     implementation(project(":photo-editor"))
     implementation(project(":video-editor"))
