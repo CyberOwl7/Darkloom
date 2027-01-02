@@ -33,6 +33,8 @@ import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
+import java.io.FileOutputStream
 import kotlin.math.abs
 
 /** What the camera had settled on when the shutter was pressed, so that a burst need not wait for it again. */
@@ -79,7 +81,12 @@ private fun largestYuv(info: CameraInfo) = info.cameraCharacteristics
  * [awaitPictures] and call [end]. [merge] may run meanwhile. The pictures stay in the camera's own memory until they
  * are merged, because there is no room for copies.
  */
-internal class NightBurst(private val plan: BurstPlan, private val zoom: Float) {
+internal class NightBurst(
+    private val plan: BurstPlan,
+    private val zoom: Float,
+    /** Lets a test keep the pictures as they came, for tuning the merging on a PC. */
+    private val keepIn: File? = null,
+) {
     private class Picture(val image: ImageProxy, val report: FrameReport)
 
     private val ready = Channel<Picture>(Channel.UNLIMITED)
@@ -173,16 +180,21 @@ internal class NightBurst(private val plan: BurstPlan, private val zoom: Float) 
 
     /**
      * Returns the upright photo once [end] was called, or null if there were too few pictures. [asked] is how many
-     * stops brighter the user set the camera.
+     * stops brighter the user set the camera, and [most] how many the photo may be brightened besides.
      */
-    suspend fun merge(asked: Float, tuning: CameraTuning): Merged? = withContext(Dispatchers.Default) {
+    suspend fun merge(asked: Float, most: Float, tuning: CameraTuning): Merged? = withContext(Dispatchers.Default) {
         // Stays open to the end, in case the others do not fit on it.
         var first: Picture? = null
         try {
             val start = SystemClock.uptimeMillis()
             var merge: BurstMerge? = null
+            var number = 0
             for (picture in ready) {
-                if (first == null) first = picture
+                if (first == null) {
+                    first = picture
+                    Log.i(TAG, "Colour: ${picture.report.colour()}")
+                }
+                keepIn?.let { picture.keep(it, number++) }
                 try {
                     val merging = merge ?: BurstMerge(picture.image.width, picture.image.height).also { merge = it }
                     merging.add(picture.frame())
@@ -193,6 +205,7 @@ internal class NightBurst(private val plan: BurstPlan, private val zoom: Float) 
             val one = first ?: return@withContext null
             if (synchronized(this@NightBurst) { taken < BurstMerge.FEWEST }) return@withContext null
             val brightening = PlainLight.next(Scene.of(one.image.greys()), 0f, asked, tuning)
+                .coerceAtMost(most + asked.coerceAtLeast(0f))
             val added = SystemClock.uptimeMillis()
             val used = merge?.merged ?: 0
             val photo = merge?.photo(one.image, brightening) ?: run {
@@ -222,6 +235,19 @@ internal class NightBurst(private val plan: BurstPlan, private val zoom: Float) 
             y.buffer, y.rowStride, u.buffer, v.buffer, u.rowStride, u.pixelStride,
             exposure = exposure.iso * (exposure.shutterNs / 1e9f), isLimited = image.isLimited(),
         )
+    }
+
+    private fun FrameReport.colour() = "black level ${result.get(CaptureResult.SENSOR_DYNAMIC_BLACK_LEVEL)?.toList()}, " +
+        "gains ${result.get(CaptureResult.COLOR_CORRECTION_GAINS)}, matrix ${result.get(CaptureResult.COLOR_CORRECTION_TRANSFORM)}"
+
+    private fun Picture.keep(folder: File, number: Int) {
+        val about = StringBuilder("$number ${image.width}x${image.height} turn ${image.imageInfo.rotationDegrees} ")
+        about.append("taken ${report.timestampNs} iso ${report.exposure?.iso} shutter ${report.exposure?.shutterNs} limited ${image.isLimited()}")
+        for ((i, plane) in image.planes.withIndex()) {
+            about.append(" plane$i row ${plane.rowStride} pixel ${plane.pixelStride}")
+            FileOutputStream(File(folder, "$number-$i.raw")).channel.use { it.write(plane.buffer.duplicate().apply { rewind() }) }
+        }
+        File(folder, "about.txt").appendText("$about ${report.colour()}\n")
     }
 
     private fun FrameReport.shot() = Shot(

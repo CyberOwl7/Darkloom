@@ -128,7 +128,12 @@ class NightPhotoTest {
             onMain { model.pickStyle(style) }
             for (isOwn in listOf(true, false)) {
                 SystemClock.sleep(3_000)
-                onMain { model.mergesOwn = isOwn }
+                // The pictures behind one of them too. Writing them makes that photo take longer.
+                val raw = if (isOwn && style == PhotoStyle.NATURAL) File(folder, "burst").apply { mkdirs() } else null
+                onMain {
+                    model.mergesOwn = isOwn
+                    model.keepBurstIn = raw
+                }
                 val before = model.lastSaved
                 val start = SystemClock.uptimeMillis()
                 onMain { model.takePhoto() }

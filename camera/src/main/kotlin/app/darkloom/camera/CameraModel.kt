@@ -74,6 +74,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
 import java.text.SimpleDateFormat
@@ -261,6 +262,8 @@ class CameraModel internal constructor(
      */
     internal var mergesOwn = false
     private var burstFailed = false
+    /** Lets a test keep the pictures behind a merged photo. */
+    internal var keepBurstIn: File? = null
     /** Tells a test which photo was merged here. */
     internal var lastBurst: Uri? = null
     /** Whether the phone's own night mode is what [hasNightPhotos] stands for. */
@@ -458,7 +461,7 @@ class CameraModel internal constructor(
             canMove = false
         }
         val lifecycle = CameraLifecycle(owner.lifecycle)
-        val burst = NightBurst(plan, shot.zoom)
+        val burst = NightBurst(plan, shot.zoom, keepBurstIn)
         var provider: ProcessCameraProvider? = null
         try {
             provider = ProcessCameraProvider.awaitInstance(context)
@@ -495,7 +498,7 @@ class CameraModel internal constructor(
     private suspend fun saveBurst(burst: NightBurst, shot: NightShot, enhanced: Boolean) {
         val file = developer.newFile(newName())
         try {
-            val merged = burst.merge(shot.asked, tuning)
+            val merged = burst.merge(shot.asked, if (enhanced) tuning.nightEnhancedMost else tuning.nightNaturalMost, tuning)
             if (merged == null) {
                 // Too few pictures, so the photo is taken another way.
                 developer.forget(file)
