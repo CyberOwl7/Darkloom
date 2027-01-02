@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.launch
@@ -54,7 +55,7 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
             albumItems = members.groupBy({ it.albumId }, { it.mediaId }).mapValues { it.value.toSet() },
             albumNames = names.associate { it.id to it.name },
         )
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    }.onEach { VideoMoments.forgetOthers(app, it.items) }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun photos(): Flow<Library> = combine(access, choices.settings, unlocked) { _, settings, isUnlocked ->

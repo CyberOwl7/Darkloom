@@ -112,11 +112,21 @@ class RawDeveloperTest {
         // A disc in the middle of a lens that shows everything a tenth smaller.
         val disc = { size: Double -> { x: Int, y: Int -> grey(if (hypot(x + 0.5 - WIDTH / 2, y + 0.5 - HEIGHT / 2) < size) 0.8 else 0.05) } }
         fun width(picture: Picture) = (0 until picture.width).count { picture.at(it, picture.height / 2)[1] > 140 }
-        val straight = develop(Camera(stretch = 1.0).take(disc(90.0)), plain)
-        val bent = develop(Camera(stretch = 0.9).take(disc(81.0)), plain)
+        val straight = develop(Camera(stretch = listOf(1.0)).take(disc(90.0)), plain)
+        val bent = develop(Camera(stretch = listOf(0.9)).take(disc(81.0)), plain)
         assertEquals(180f, width(straight).toFloat(), 2f)
         assertEquals(180f, width(bent).toFloat(), 2f)
-        assertEquals(90f, width(develop(Camera(stretch = 0.9).take(disc(81.0)), plain, step = 2)).toFloat(), 2f)
+        assertEquals(90f, width(develop(Camera(stretch = listOf(0.9)).take(disc(81.0)), plain, step = 2)).toFloat(), 2f)
+    }
+
+    @Test fun straightensEachColourByItself() {
+        val scene = { x: Int, y: Int -> doubleArrayOf(0.002 * x, 0.002 * y, 0.3) }
+        fun colours(vararg stretch: Double) = develop(Camera(stretch = stretch.toList()).take(scene), plain).at(40, 60)
+        assertEquals(colours(0.9), colours(0.9, 0.9, 0.9))
+        // The camera's own colours mix a little on the way to the screen, so only the largest change is certain.
+        val (red, green, _) = colours(0.9)
+        val (otherRed, otherGreen, _) = colours(1.0, 0.9, 0.9)
+        assertTrue("$red to $otherRed, $green to $otherGreen", abs(red - otherRed) > 2 * abs(green - otherGreen) + 3)
     }
 
     @Test fun removesNoiseButKeepsEdges() {
@@ -169,7 +179,8 @@ class RawDeveloperTest {
     private class Camera(
         private val orientation: Int = 1,
         private val darkEdges: Boolean = false,
-        private val stretch: Double? = null,
+        /** One for all colours, or one for each. */
+        private val stretch: List<Double>? = null,
         private val noise: Double = 0.0,
         private val compression: Int = 1,
     ) {
@@ -211,8 +222,9 @@ class RawDeveloperTest {
                 tags[51009] = corrections(9, maps)
             }
             if (stretch != null) tags[51022] = corrections(1, listOf(bytes {
-                putInt(1)
-                for (n in listOf(stretch, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.5)) putDouble(n)
+                putInt(stretch.size)
+                for (one in stretch) for (n in listOf(one, 0.0, 0.0, 0.0, 0.0, 0.0)) putDouble(n)
+                for (n in listOf(0.5, 0.5)) putDouble(n)
             }))
             return write(tags, sensor.array())
         }

@@ -52,7 +52,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -66,6 +69,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import kotlinx.coroutines.awaitCancellation
 
 /** Shows one photo or video at a time, full screen, with the rest of [items] a swipe away. */
 @Composable
@@ -89,6 +93,7 @@ internal fun Viewer(
     ) { items.size }
     var showBars by remember { mutableStateOf(true) }
     val current = items.getOrNull(pager.currentPage)
+    var moving by remember { mutableStateOf<Long?>(null) }
     BackHandler(onBack = onClose)
     ShowHdr()
 
@@ -99,7 +104,7 @@ internal fun Viewer(
             if (item.isVideo) {
                 VideoPage(item, model.pictures, active)
             } else {
-                PhotoPage(item, model.pictures, active) { showBars = !showBars }
+                PhotoPage(item, model.pictures, active, onMoving = { moving = item.id }) { showBars = !showBars }
             }
         }
         AnimatedVisibility(showBars || current?.isVideo == true, enter = fadeIn(), exit = fadeOut()) {
@@ -130,7 +135,9 @@ internal fun Viewer(
                         .padding(start = 8.dp, end = 8.dp, top = 24.dp, bottom = 4.dp),
                     horizontalArrangement = Arrangement.Center,
                 ) {
-                    ItemActions(model, place, listOfNotNull(current), library, onEdit, onCutOut, onDone = {})
+                    // Editing would keep only the first picture of an animation.
+                    val edit = onEdit.takeIf { current?.id != moving }
+                    ItemActions(model, place, listOfNotNull(current), library, edit, onCutOut, onDone = {})
                 }
             }
         }
@@ -152,9 +159,30 @@ private fun ShowHdr() {
 }
 
 @Composable
-private fun PhotoPage(item: MediaItem, pictures: ImageLoader, active: Boolean, onTap: () -> Unit) {
+private fun PhotoPage(item: MediaItem, pictures: ImageLoader, active: Boolean, onMoving: () -> Unit, onTap: () -> Unit) {
     val context = LocalContext.current
     val zoom = remember(item.id) { Zoom() }
+    val motion = remember(item.id) { Motion() }
+    val lifecycle = LocalLifecycleOwner.current
+    LaunchedEffect(motion, item.modifiedS, active) {
+        if (!active) return@LaunchedEffect
+        try {
+            withPicture({ openMovingPicture(context.contentResolver, item, LONGEST_MOVING) }) { picture ->
+                motion.show(picture)
+                onMoving()
+                lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    motion.play()
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        motion.pause()
+                    }
+                }
+            }
+        } finally {
+            motion.show(null)
+        }
+    }
     LaunchedEffect(active) { if (!active) zoom.reset() }
     Box(
         Modifier.fillMaxSize()
@@ -195,11 +223,11 @@ private fun PhotoPage(item: MediaItem, pictures: ImageLoader, active: Boolean, o
             },
             contentDescription = describe(item),
             imageLoader = pictures,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().then(remember(motion) { motion.modifier(crop = false) }),
             contentScale = ContentScale.Fit,
         )
         // The picture above is only as sharp as the screen, so zooming in loads a larger one over it.
-        if (active && zoom.scale > 1.5f) {
+        if (active && zoom.scale > 1.5f && motion.picture == null) {
             AsyncImage(
                 model = remember(item.uri, item.modifiedS) {
                     ImageRequest.Builder(context)
@@ -220,6 +248,8 @@ private fun PhotoPage(item: MediaItem, pictures: ImageLoader, active: Boolean, o
 
 /** Android refuses to draw a bitmap over 100 MB, and a square this size is 64 MB. */
 private const val ZOOMED_PIXELS = 4096
+
+private const val LONGEST_MOVING = 2048
 
 @OptIn(UnstableApi::class)
 @Composable
