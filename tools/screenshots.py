@@ -108,6 +108,15 @@ def tap(name, which=0, hold=False):
     raise RuntimeError(f"'{name}' is not on the screen")
 
 
+def wait_for(name):
+    """A slow emulator can still be busy when the picture is taken."""
+    for _ in range(4):
+        if places(name):
+            return
+        time.sleep(1)
+    raise RuntimeError(f"'{name}' did not appear")
+
+
 def tool(name):
     """Taps one of the video editor's tools, and scrolls their row to it first if need be."""
     for _ in range(4):
@@ -259,7 +268,8 @@ def main():
     shot("44-video-crooked", lambda: hold(roll=8), lambda: tap("Video"), lambda: tap("Start recording"), lambda: time.sleep(1))
     shot("44b-video-crooked-sideways", lambda: tap("Stop recording"), lambda: hold(roll=98), lambda: tap("Start recording"),
          lambda: time.sleep(1))
-    shot("44c-guides-off", lambda: tap("Stop recording"), lambda: tap("Photo"), hold, lambda: tap("Camera controls"))
+    shot("44c-controls-after-video", lambda: tap("Stop recording"), lambda: tap("Photo"), hold, lambda: tap("Camera controls"),
+         lambda: wait_for("Guides"))
     shot("29-viewer-bars-hidden", lambda: start("gallery"), lambda: tap("Photo, .*", which=1),
          lambda: adb("shell", "input", "tap", "500", "1000"), lambda: time.sleep(1))
     shot("34-video-editor", lambda: start("video editor"))
