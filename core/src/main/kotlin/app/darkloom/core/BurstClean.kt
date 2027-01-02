@@ -8,7 +8,7 @@ import kotlin.math.sqrt
  * thing. Neighbouring pixels of one picture would not show it, because phones smear the grain over several.
  */
 internal class BurstNoise private constructor(
-    /** In fine, medium and coarse detail, split as [BurstCleaner] does. */
+    /** In each size of detail, from fine to coarse, split as [BurstCleaner] does. */
     private val details: Array<FloatArray>,
     /** In the average of 4 by 4 pixels. */
     private val blocks: FloatArray?,
@@ -64,7 +64,6 @@ internal class BurstNoise private constructor(
         private const val SHARE = 0.65f
         private const val SHARE_REACHES = 0.935f
         private const val TILE = 128
-        private const val TILE_MARGIN = 14
         private const val LEAST = 0.02f
         private val HALF = sqrt(0.5f)
 
@@ -73,13 +72,16 @@ internal class BurstNoise private constructor(
 
         /**
          * Compares [base] with [other], whose tones [tones] makes comparable, where [warp] puts it. [luma] has the
-         * brightness of the base and may be larger. With [quarters], of both pictures, it measures blocks as well.
+         * brightness of the base and may be larger. [sizes] says how many sizes of detail to measure. With [quarters], of
+         * both pictures, it measures blocks as well.
          */
         fun of(
             base: ByteArray, other: ByteArray, tones: FloatArray, width: Int, height: Int, warp: Warp,
-            luma: ByteArray, lumaWidth: Int, quarters: Pair<Step, Step>? = null,
+            luma: ByteArray, lumaWidth: Int, sizes: Int, quarters: Pair<Step, Step>? = null,
         ): BurstNoise {
             val scale = lumaWidth / width
+            // As far as the blurs reach.
+            val margin = 2 * ((1 shl sizes) - 1)
             // A hundred small pieces, spread over the picture, are enough.
             val apart = maxOf(TILE, sqrt(width * height / 100f).toInt())
             val across = (width - TILE) / apart + 1
@@ -105,27 +107,27 @@ internal class BurstNoise private constructor(
                     }
                 }
                 val tone = blur(blur(light, TILE, TILE, 1), TILE, TILE, 2)
-                val found = Array(6) { Counts() }
+                val found = Array(2 * sizes) { Counts() }
                 var owns = own
                 var offs = off
-                for (level in 0 until 3) {
+                for (level in 0 until sizes) {
                     val nextOwn = blur(owns, TILE, TILE, 1 shl level)
                     val nextOff = blur(offs, TILE, TILE, 1 shl level)
-                    for (y in TILE_MARGIN until TILE - TILE_MARGIN) for (x in TILE_MARGIN until TILE - TILE_MARGIN) {
+                    for (y in margin until TILE - margin) for (x in margin until TILE - margin) {
                         val i = y * TILE + x
                         found[level].add(tone[i], (offs[i] - nextOff[i]) * HALF)
-                        found[level + 3].add(tone[i], owns[i] - nextOwn[i])
+                        found[level + sizes].add(tone[i], owns[i] - nextOwn[i])
                     }
                     owns = nextOwn
                     offs = nextOff
                 }
                 pieces[piece] = found
             }
-            val all = Array(6) { Counts() }
+            val all = Array(2 * sizes) { Counts() }
             for (piece in pieces) piece?.forEachIndexed { i, counts -> all[i].add(counts) }
             return BurstNoise(
                 // One picture's detail holds all of its grain, so anything above that is something that moved.
-                Array(3) { level -> least(all[level].strengths(), all[level + 3].strengths(), 1f) },
+                Array(sizes) { level -> least(all[level].strengths(), all[level + sizes].strengths(), 1f) },
                 quarters?.let { (own, seen) -> blocks(own, seen, warp) },
             )
         }
@@ -166,7 +168,7 @@ internal fun interface PixelValue {
     fun at(i: Int): Float
 }
 
-/** What [BurstCleaner] does to fine, medium and coarse detail. */
+/** What [BurstCleaner] does to each size of detail, from fine to coarse. */
 internal class Cleaning(
     /** How far above the grain detail has to stand out to stay. */
     val strictness: FloatArray,
@@ -174,13 +176,16 @@ internal class Cleaning(
     val rest: FloatArray,
     /** How much stronger the detail gets that stays. */
     val sharpening: FloatArray,
-)
+) {
+    val sizes get() = strictness.size
+}
 
 internal val LIGHT = Cleaning(floatArrayOf(3f, 3f, 2.5f), floatArrayOf(0.35f, 0.3f, 0.3f), floatArrayOf(2f, 1.2f, 0.2f))
-internal val COLOUR = Cleaning(floatArrayOf(4f, 4f, 4f), floatArrayOf(0f, 0f, 0.1f), floatArrayOf(0f, 0f, 0f))
+/** One size more, because coarse blotches of colour are seen most. */
+internal val COLOUR = Cleaning(floatArrayOf(4f, 4f, 4f, 4f), floatArrayOf(0f, 0f, 0f, 0.1f), floatArrayOf(0f, 0f, 0f, 0f))
 
 /**
- * Takes the remaining grain out of one plane of a picture and sharpens what is left. It splits the picture into three
+ * Takes the remaining grain out of one plane of a picture and sharpens what is left. It splits the picture into
  * sizes of detail, and keeps detail where it stands out from the grain that [noise] says to expect. [value], [tone] and
  * [grain] are asked for each pixel: its value, its brightness (null if that is the value), and the share of the grain
  * left after merging.
@@ -207,8 +212,10 @@ internal class BurstCleaner(
 
     /** Cleans [count] rows from [top] on into [out]. */
     fun strip(top: Int, count: Int, out: FloatArray) {
-        val from = maxOf(top - MARGIN, 0)
-        val h = minOf(top + count + MARGIN, height) - from
+        // The blurs reach 2, 4, 8 pixels and so on, one after another. Detail is judged with its neighbours, and that is softened.
+        val margin = 2 * ((1 shl cleaning.sizes) - 1) + 4
+        val from = maxOf(top - margin, 0)
+        val h = minOf(top + count + margin, height) - from
         val w = width
         var current = FloatArray(w * h)
         val grains = FloatArray(w * h)
@@ -226,7 +233,7 @@ internal class BurstCleaner(
         val sharpens = cleaning.sharpening.any { it > 0 }
         val lowest = if (sharpens) FloatArray(w * count) else null
         val highest = if (sharpens) FloatArray(w * count) else null
-        for (level in 0 until 3) {
+        for (level in 0 until cleaning.sizes) {
             val next = blur(current, w, h, 1 shl level)
             if (level == 0 && lowest != null && highest != null) range(next, w, h, skip, count, lowest, highest)
             val detail = current
@@ -320,8 +327,6 @@ internal class BurstCleaner(
 
     private companion object {
         const val STRIP = 256
-        /** Blurs reach 2, 4 and 8 pixels, one after another, and detail is judged with its neighbours. */
-        const val MARGIN = 18
         /** How far sharpening may go past the tones around a pixel, as a share of their range. */
         const val BEYOND = 0.15f
     }
