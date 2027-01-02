@@ -3,6 +3,7 @@ package app.darkloom.core
 import java.nio.ByteBuffer
 import java.util.stream.IntStream
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /** One picture of a burst, laid out as Android's YUV_420_888. The buffers are only read while [BurstMerge.add] runs. */
@@ -178,14 +179,25 @@ class BurstMerge(private val width: Int, private val height: Int) {
                     val fy = line.y(x)
                     val left = fx shr 8
                     val top = fy shr 8
-                    if (left < 0 || top < 0 || left >= width - 1 || top >= height - 1) continue
-                    val i = top * width + left
-                    val a = fx and 0xFF
-                    val b = fy and 0xFF
-                    val upper = lights[from[i].toInt() and 0xFF] * (256 - a) + lights[from[i + 1].toInt() and 0xFF] * a
-                    val lower = lights[from[i + width].toInt() and 0xFF] * (256 - a) + lights[from[i + width + 1].toInt() and 0xFF] * a
+                    if (left < 1 || top < 1 || left >= width - 2 || top >= height - 2) continue
+                    // A curve through 16 pixels. A plain mix of four would blur fine detail.
+                    val a = (fx and 0xFF) * 4
+                    val b = (fy and 0xFF) * 4
+                    val a0 = CURVE[a]
+                    val a1 = CURVE[a + 1]
+                    val a2 = CURVE[a + 2]
+                    val a3 = CURVE[a + 3]
+                    var i = (top - 1) * width + left - 1
+                    var sum = 0
+                    for (v in 0 until 4) {
+                        val across = lights[from[i].toInt() and 0xFF] * a0 + lights[from[i + 1].toInt() and 0xFF] * a1 +
+                            lights[from[i + 2].toInt() and 0xFF] * a2 + lights[from[i + 3].toInt() and 0xFF] * a3
+                        sum += (across shr 4) * CURVE[b + v]
+                        i += width
+                    }
                     val at = y * width + x
-                    light[at] += (((upper shr 4) * (256 - b) + (lower shr 4) * b + 2048) shr 12) * share
+                    // Beside a bright edge this can be a little below black or above white, which the other pictures even out.
+                    light[at] += ((sum + 2048) shr 12) * share
                     shares[at] = (shares[at] + share).toByte()
                 }
             }
@@ -237,7 +249,7 @@ class BurstMerge(private val width: Int, private val height: Int) {
                         cb += (blue[i].toInt() and 0xFFFF) / (colourShareAt(i) * 16f)
                         cr += (red[i].toInt() and 0xFFFF) / (colourShareAt(i) * 16f)
                     }
-                    val l = 255 * LookMath.toEncoded(sum / 64 / WHITE)
+                    val l = 255 * LookMath.toEncoded(maxOf(sum, 0f) / 64 / WHITE)
                     seen[0][y * w + x] = l + 1.402f * cr
                     seen[1][y * w + x] = l - 0.344136f * cb - 0.714136f * cr
                     seen[2][y * w + x] = l + 1.772f * cb
@@ -266,7 +278,7 @@ class BurstMerge(private val width: Int, private val height: Int) {
             val encoded = FloatArray(WHITE + 1) { 255 * LookMath.toEncoded(it / WHITE.toFloat()) }
             val luma = PixelValue { i ->
                 val share = shareAt(i)
-                val own = light[i]
+                val own = light[i].coerceIn(0, WHITE * share)
                 val whole = own / share
                 val part = (own - whole * share) / share.toFloat()
                 encoded[whole] + part * (encoded[minOf(whole + 1, WHITE)] - encoded[whole])
@@ -332,6 +344,18 @@ class BurstMerge(private val width: Int, private val height: Int) {
         private const val VEIL = 14f
         /** Brightening changes light up to this evenly. */
         private const val KNEE = 0.5f
+
+        /** How much each of four pixels in a row counts for a place between the middle two, in 256ths, for 256 places. */
+        private val CURVE = IntArray(256 * 4).also {
+            for (place in 0 until 256) {
+                val t = place / 256f
+                val at = place * 4
+                it[at] = (128 * t * (-1 + t * (2 - t))).roundToInt()
+                it[at + 2] = (128 * t * (1 + t * (4 - 3 * t))).roundToInt()
+                it[at + 3] = (128 * t * t * (t - 1)).roundToInt()
+                it[at + 1] = 256 - it[at] - it[at + 2] - it[at + 3]
+            }
+        }
 
         private fun lights(gain: Float) =
             IntArray(256) { (WHITE * (LookMath.toLinear(it / 255f) * gain).coerceAtMost(1f) + 0.5f).toInt() }
