@@ -61,6 +61,7 @@ import app.darkloom.core.AutoLook
 import app.darkloom.core.CameraTuning
 import app.darkloom.core.LensMatch
 import app.darkloom.core.Look
+import app.darkloom.core.NightLight
 import app.darkloom.core.Scene
 import app.darkloom.engine.LensMatchEffect
 import app.darkloom.engine.LookPreview
@@ -270,6 +271,8 @@ class CameraModel internal constructor(
     private var phoneHasNight = false
     private var merging: Job? = null
     private var lastFrame: FrameReport? = null
+    /** What the live picture of an Enhanced photo shows, before its look. Measured on the preview's own thread. */
+    @Volatile private var liveScene: Scene? = null
     /** Whether the open camera can brighten videos in the dark. */
     private var canBoost by mutableStateOf(false)
     private var isBoosting = false
@@ -475,6 +478,7 @@ class CameraModel internal constructor(
             camera.cameraControl.setZoomRatio(shot.zoom)
             camera.cameraControl.applySettings(
                 ManualSettings(exposure = plan.exposure, focus = start.focus), plainProcessing(info), 0f, burst.watcher, start,
+                plan.boost.takeIf { boosts(info) != null },
             )
             val enhanced = usedStyle == PhotoStyle.ENHANCED
             merging = saving.launch { saveBurst(burst, shot, enhanced) }
@@ -498,7 +502,7 @@ class CameraModel internal constructor(
     private suspend fun saveBurst(burst: NightBurst, shot: NightShot, enhanced: Boolean) {
         val file = developer.newFile(newName())
         try {
-            val merged = burst.merge(shot.asked, if (enhanced) tuning.nightEnhancedMost else tuning.nightNaturalMost, tuning)
+            val merged = burst.merge(shot.asked, tuning)
             if (merged == null) {
                 // Too few pictures, so the photo is taken another way.
                 developer.forget(file)
@@ -749,7 +753,9 @@ class CameraModel internal constructor(
         return LookPreview(
             look = { look ?: Look.NEUTRAL },
             onSample = { pixels ->
-                val wanted = lookFor(Scene.of(pixels))
+                val scene = Scene.of(pixels)
+                liveScene = scene
+                val wanted = lookFor(scene)
                 look = look?.let { AutoLook.blend(it, wanted, 0.2f) } ?: wanted
             },
         )
@@ -931,6 +937,7 @@ class CameraModel internal constructor(
 
     private fun forgetScene() {
         lastFrame = null
+        liveScene = null
         darkness.reset()
         closeness.reset()
         isDark = false
@@ -1142,13 +1149,19 @@ class CameraModel internal constructor(
     private fun nightShot(): NightShot {
         val ratio = zoom?.zoomRatio ?: 1f
         val start = if (canBurst) camera?.let { BurstStart.of(lastFrame, it.cameraInfo) } else null
+        val asked = exposureStep * features.stopsPerStep
+        // Automatic exposure stops at a limit made for a smooth live picture, so the picture itself says what is missing.
+        val seen = lightMeter.nightStops ?: liveScene?.let { NightLight.stops(it, asked, tuning) }
+        val stops = (seen ?: 0f).coerceIn(0f, MOST_NIGHT_STOPS)
+        val boosts = camera?.let { boosts(it.cameraInfo) } ?: 100..100
+        Log.i(TAG, "Night photo needs $seen stops more than ${start?.light} (ISO times seconds)")
         return NightShot(
             zoom = ratio,
             shownZoom = shownZoom,
             exposureStep = exposureStep,
-            asked = exposureStep * features.stopsPerStep,
+            asked = asked,
             burst = start,
-            plan = start?.let { BurstPlan.of(it.light, ratio, features.manual) },
+            plan = start?.let { BurstPlan.of(it.light, stops, ratio, features.manual, boosts) },
             phoneCan = phoneHasNight,
         )
     }
@@ -1347,6 +1360,7 @@ class CameraModel internal constructor(
         const val NIGHT_SETTLE_MS = 700L
         const val NIGHT_LONGEST_MS = 20_000L
         const val BURST_LONGEST_MS = 6_000L
+        const val MOST_NIGHT_STOPS = 4f
         /** What the camera shows without opening a lens by itself. */
         val MAIN_VIEW = 0.95f..1.05f
         val FOLDER = "${Environment.DIRECTORY_DCIM}/Darkloom"

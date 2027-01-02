@@ -24,7 +24,7 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy
 import app.darkloom.core.BurstFrame
 import app.darkloom.core.BurstMerge
 import app.darkloom.core.CameraTuning
-import app.darkloom.core.PlainLight
+import app.darkloom.core.NightLight
 import app.darkloom.core.Scene
 import app.darkloom.core.Shot
 import kotlinx.coroutines.CompletableDeferred
@@ -71,6 +71,13 @@ internal class BurstStart(
         }
     }
 }
+
+/** How much the camera can brighten a picture after the sensor, in percent. Null if it cannot. */
+internal fun boosts(info: CameraInfo): IntRange? = info.cameraCharacteristics
+    .get(CameraCharacteristics.CONTROL_POST_RAW_SENSITIVITY_BOOST_RANGE)?.let { it.lower..minOf(it.upper, MOST_BOOST) }
+
+/** More would only make the grain brighter, which can be done after merging. */
+private const val MOST_BOOST = 400
 
 private fun largestYuv(info: CameraInfo) = info.cameraCharacteristics
     .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
@@ -131,7 +138,7 @@ internal class NightBurst(
         waiting.forEach { it.close() }
         waiting.clear()
         ready.close()
-        Log.i(TAG, "Took $taken of ${plan.pictures} pictures with ${plan.exposure}, skipped $skipped")
+        Log.i(TAG, "Took $taken of ${plan.pictures} pictures with $plan, skipped $skipped")
     }
 
     @Synchronized private fun onImage(image: ImageProxy) {
@@ -180,9 +187,9 @@ internal class NightBurst(
 
     /**
      * Returns the upright photo once [end] was called, or null if there were too few pictures. [asked] is how many
-     * stops brighter the user set the camera, and [most] how many the photo may be brightened besides.
+     * stops brighter the user set the camera.
      */
-    suspend fun merge(asked: Float, most: Float, tuning: CameraTuning): Merged? = withContext(Dispatchers.Default) {
+    suspend fun merge(asked: Float, tuning: CameraTuning): Merged? = withContext(Dispatchers.Default) {
         // Stays open to the end, in case the others do not fit on it.
         var first: Picture? = null
         try {
@@ -192,7 +199,7 @@ internal class NightBurst(
             for (picture in ready) {
                 if (first == null) {
                     first = picture
-                    Log.i(TAG, "Colour: ${picture.report.colour()}")
+                    Log.i(TAG, "Colour: ${picture.report.colour()}, boost ${picture.report.result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST)}")
                 }
                 keepIn?.let { picture.keep(it, number++) }
                 try {
@@ -204,8 +211,7 @@ internal class NightBurst(
             }
             val one = first ?: return@withContext null
             if (synchronized(this@NightBurst) { taken < BurstMerge.FEWEST }) return@withContext null
-            val brightening = PlainLight.next(Scene.of(one.image.greys()), 0f, asked, tuning)
-                .coerceAtMost(most + asked.coerceAtLeast(0f))
+            val brightening = NightLight.stops(Scene.of(one.image.greys()), asked, tuning).coerceIn(0f, MOST_BRIGHTENING)
             val added = SystemClock.uptimeMillis()
             val used = merge?.merged ?: 0
             val photo = merge?.photo(one.image, brightening) ?: run {
@@ -220,7 +226,7 @@ internal class NightBurst(
                 "Merged $used pictures of ${one.image.width}x${one.image.height} in ${added - start} ms, finished in " +
                     "${SystemClock.uptimeMillis() - added}, $brightening stops brighter",
             )
-            Merged(photo, one.report.shot(), plan.exposure.iso / maxOf(used, 1))
+            Merged(photo, one.report.shot(), plan.fullIso / maxOf(used, 1))
         } finally {
             first?.image?.close()
             // Left over only if merging failed.
@@ -253,7 +259,7 @@ internal class NightBurst(
     private fun FrameReport.shot() = Shot(
         seconds = exposure?.let { it.shutterNs / 1e9 },
         aperture = result.get(CaptureResult.LENS_APERTURE)?.toDouble(),
-        iso = exposure?.iso,
+        iso = exposure?.let { plan.fullIso },
         focalLength = result.get(CaptureResult.LENS_FOCAL_LENGTH)?.toDouble(),
     )
 
@@ -273,6 +279,7 @@ internal class NightBurst(
     private companion object {
         const val TAG = "NightBurst"
         const val SPARE = 4
+        const val MOST_BRIGHTENING = 3f
     }
 }
 

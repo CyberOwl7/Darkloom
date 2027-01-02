@@ -6,6 +6,7 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import app.darkloom.core.CameraTuning
+import app.darkloom.core.NightLight
 import app.darkloom.core.PlainLight
 import app.darkloom.core.Scene
 import java.util.concurrent.Executor
@@ -30,6 +31,9 @@ internal class LightMeter(
 ) {
     /** In stops. It is kept while the camera is closed, so the next picture starts about right. */
     var brightening = 0f
+        private set
+    /** How much more light a night photo needs than the camera's own exposure, in stops. Null until measured. */
+    var nightStops: Float? = null
         private set
     private val next = AtomicLong()
     private var isFirst = true
@@ -63,12 +67,14 @@ internal class LightMeter(
     /** Call this when the camera closes or refuses the use case. */
     fun stop() {
         first = null
+        nightStops = null
     }
 
     /** Call this when the exposure is about to change, which takes the camera a moment. */
     fun exposureChanges() = waitFor(EXPOSURE_MS)
 
     private fun follow(scene: Scene) {
+        nightStops = NightLight.stops(scene, asked(), tuning) + brightening
         val wanted = PlainLight.next(scene, brightening, asked(), tuning)
         // Little by little after the first time, so the live picture never jumps.
         val share = if (isFirst) 1f else 0.4f

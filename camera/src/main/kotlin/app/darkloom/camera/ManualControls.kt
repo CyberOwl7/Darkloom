@@ -101,10 +101,11 @@ internal fun standardCurve(brightening: Float = 0f): FloatArray {
 /**
  * Replaces everything set before, so an empty [ManualSettings] is fully automatic. [plain] is null
  * when the phone may process the picture its own way, and then [brightening] does nothing.
- * For a [burst], colour stays as it was and the pictures keep their grain, which merging removes better.
+ * For a [burst], which alone uses [boost], colour stays as it was and the pictures keep their grain, which merging removes better.
  */
 internal fun CameraControl.applySettings(
     manual: ManualSettings, plain: PlainProcessing?, brightening: Float, watcher: FrameWatcher, burst: BurstStart? = null,
+    boost: Int? = null,
 ) {
     applyCamera2InteropAsync {
         // Without this, CameraX adds to the earlier options and nothing could return to automatic.
@@ -140,6 +141,7 @@ internal fun CameraControl.applySettings(
             setCaptureRequestOption(CaptureRequest.COLOR_CORRECTION_MODE, CameraMetadata.COLOR_CORRECTION_MODE_TRANSFORM_MATRIX)
             setCaptureRequestOption(CaptureRequest.COLOR_CORRECTION_GAINS, burst.gains)
             setCaptureRequestOption(CaptureRequest.COLOR_CORRECTION_TRANSFORM, burst.transform)
+            if (boost != null) setCaptureRequestOption(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST, boost)
             if (plain?.canKeepGrain == true) {
                 setCaptureRequestOption(CaptureRequest.NOISE_REDUCTION_MODE, CameraMetadata.NOISE_REDUCTION_MODE_OFF)
             }

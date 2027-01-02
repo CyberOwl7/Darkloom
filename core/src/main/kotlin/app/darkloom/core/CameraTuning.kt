@@ -22,12 +22,9 @@ data class CameraTuning(
      */
     val darkBelow: Float = 2.5f,
     val brightAbove: Float = 3.5f,
-    /**
-     * The most stops a merged night photo is brightened, so that night still looks like night. Enhanced gets less,
-     * because its look brightens the photo again.
-     */
-    val nightNaturalMost: Float = 1.5f,
-    val nightEnhancedMost: Float = 1f,
+    /** How bright the middle and the brightest parts of a night photo may get, so that night still looks like night. */
+    val nightMiddle: Float = 0.24f,
+    val nightBrightest: Float = 0.75f,
     /** Close-ups begin and end at these shares of the nearest distance the main lens can focus on, in dioptres. */
     val closeFrom: Float = 0.85f,
     val closeUntil: Float = 0.6f,
@@ -55,8 +52,8 @@ data class CameraTuning(
                 enhancedColour = 1f,
                 darkBelow = 2.5f,
                 brightAbove = 3.5f,
-                nightNaturalMost = 1.5f,
-                nightEnhancedMost = 1f,
+                nightMiddle = 0.24f,
+                nightBrightest = 0.75f,
                 closeFrom = 0.85f,
                 closeUntil = 0.6f,
             ),
