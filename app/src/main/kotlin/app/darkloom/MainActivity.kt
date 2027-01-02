@@ -23,7 +23,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.darkloom.camera.CameraMode
-import app.darkloom.camera.CameraScreen
 import app.darkloom.camera.RecordingState
 import app.darkloom.cutout.CutOutScreen
 import app.darkloom.design.DarkloomTheme
@@ -109,10 +108,14 @@ private fun Darkloom(wanted: Request?, onShown: () -> Unit) {
         onShown()
     }
     when (screen) {
-        Screen.CAMERA -> CameraScreen(camera, onOpenGallery = {
-            isBrowsing = false
-            screen = Screen.GALLERY
-        })
+        Screen.CAMERA -> CameraWithCodes(
+            camera,
+            onOpenGallery = {
+                isBrowsing = false
+                screen = Screen.GALLERY
+            },
+            onOpen = context::openOutside,
+        )
         Screen.GALLERY -> {
             GalleryScreen(
                 search = search,

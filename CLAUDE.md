@@ -33,7 +33,15 @@ Everything stays on the phone: no account, cloud or analytics.
   The app has one `CameraModel` for two screens: `MainActivity`, and `LockScreenCamera` for the phone's camera shortcut while
   it is locked. `takeOver` hands the camera from one to the other. Nothing from before may be shown over the lock screen.
   `HardwareButtons` makes the volume keys the shutter (or zoom, or volume) and obeys camera and zoom keys.
+  `Guides` draws the level lines and the small 3D phone that shows how to hold the real one. `Motion` reads the sensors, `Holding`
+  turns them into angles and advice, `PhoneShape` is the 3D. Their limits are about hands, not phones, so they stay out of `CameraTuning`.
+  A guide shows itself only when it helps, and gives up when ignored. `ShutterRing` shows every wait around the shutter button;
+  `ShutterWait` guesses a night photo's length from the ones before, because Android does not say.
   `PhoneReportTest` writes to the log what a phone offers and its code name. Run it first on a new phone.
+- `codes`: reads QR codes in photo mode, except with RAW. `QrReader` is ZXing, and `CodeModel` keeps the choices and the history
+  (off until asked for, never over the lock screen). What a code says (`CodeContent`) and where a link leads (`LinkCheck`) are in `core`.
+  `camera` hands it frames through its own `FrameReader`: from an image analysis, or from the live look's GPU copy when Enhanced,
+  because cameras may refuse an analysis beside Ultra HDR.
 - `gallery`: `MediaLibrary` reads MediaStore, `GalleryViewModel` joins it with the user's albums (Room, ids only),
   `Place` says what a grid shows. Thumbnails come from Android's own cache. `FolderSettings` says where each folder
   appears: camera folders are in the timeline, all others are off and only suggested. The app has a second icon that opens it.
@@ -80,6 +88,8 @@ Put each new part in its own module, depending on
 - Load photos only from folders that are shown. Private folders are only hidden inside Darkloom, never moved or
   encrypted, and the app must keep saying so. Their photos stay in lists of their own in `Library`, and search forgets them.
 - Checking for updates sends nothing about the user or phone. Nothing else in the app may use the internet.
+- Nothing in a QR code may happen without a tap. Open only `LinkCheck.address`, never the text of the code: apps read odd links
+  in different ways, so the one that was checked must be the one that opens. The check sends nothing anywhere.
 - `EglSession` never terminates the EGL display, because Media3 shares it.
 - ML Kit's usage reports are cut off in `search`'s manifest and in `OnPhoneContext`, which keeps it away from
   Play services. Start ML Kit only through that, and check for reports before adding any other Google library.

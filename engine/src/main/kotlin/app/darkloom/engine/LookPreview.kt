@@ -10,14 +10,16 @@ import app.darkloom.core.Look
  * Shows the camera through the look without a CameraX effect, because CameraX refuses effects while
  * it takes Ultra HDR or RAW photos. Give it to the preview as its surface provider. [look] is read on
  * every frame. [onSample] gets a small copy of a frame before the look, a few times a second. Both
- * run on this class's own thread. Call [close] once the camera has been unbound for good.
+ * run on this class's own thread. [onPicture] gets a larger copy, see [LivePicture], on a thread where it may
+ * take its time. Call [close] once the camera has been unbound for good.
  */
 class LookPreview(
     look: () -> Look,
     onSample: ((IntArray) -> Unit)? = null,
+    onPicture: ((LivePicture) -> Unit)? = null,
     private val onError: (Throwable) -> Unit = { Log.e("LookPreview", "Camera look failed", it) },
 ) : Preview.SurfaceProvider, AutoCloseable {
-    private val frames = LiveFrames(look, onFrameStats = {}, onSample)
+    private val frames = LiveFrames(look, onFrameStats = {}, onSample, onPicture = onPicture)
     private val screens = mutableSetOf<Surface>()
 
     override fun onSurfaceRequested(request: SurfaceRequest) {

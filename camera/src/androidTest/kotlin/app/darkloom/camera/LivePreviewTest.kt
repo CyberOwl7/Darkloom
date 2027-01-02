@@ -25,8 +25,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.darkloom.core.Look
+import app.darkloom.engine.LivePicture
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -46,7 +49,7 @@ class LivePreviewTest {
     private var hasUltraHdr = false
     @Volatile private var look = Look(exposure = -2f)
 
-    private fun openCamera(content: @Composable () -> Unit = { CameraScreen(model, onOpenGallery = {}) }) {
+    private fun openCamera(reader: FrameReader? = null, content: @Composable () -> Unit = { CameraScreen(model, onOpenGallery = {}) }) {
         instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.CAMERA)
         val provider = runBlocking { ProcessCameraProvider.awaitInstance(context) }
         assumeTrue("No back camera", provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA))
@@ -57,6 +60,7 @@ class LivePreviewTest {
         activity = instrumentation.startActivitySync(intent) as ComponentActivity
         onMain {
             model = CameraModel(context) { _, _, _, _ -> look }
+            model.reader = reader
             model.pickStyle(PhotoStyle.NATURAL)
             activity.setContent { content() }
         }
@@ -112,6 +116,27 @@ class LivePreviewTest {
         }
     }
 
+    @Test fun bothStylesCanBeSearchedForCodes() {
+        val pictures = AtomicReference<LivePicture?>()
+        openCamera(object : FrameReader {
+            override val isOn = true
+            override fun read(picture: LivePicture) = pictures.set(picture)
+        })
+        for (style in PhotoStyle.entries) {
+            onMain { model.pickStyle(style) }
+            waitFor("$style does not show") { (model.live != null) == (style == PhotoStyle.ENHANCED) && model.zoom != null }
+            pictures.set(null)
+            waitFor("$style delivers no pictures") {
+                // A picture of one shade would mean that nothing was copied.
+                pictures.get()?.greys?.let { it.toSet().size > 20 } == true
+            }
+            val picture = checkNotNull(pictures.get())
+            assertTrue("$style: ${picture.width} x ${picture.height}", maxOf(picture.width, picture.height) >= 640)
+            assertEquals(picture.width * picture.height, picture.greys.size)
+            Log.i("LivePreviewTest", "$style is read at ${picture.width} x ${picture.height}")
+        }
+    }
+
     /** CameraX draws Natural itself, so it shows which way up each camera's picture belongs. */
     @Test fun bothStylesShowThePictureTheSameWayUp() {
         look = Look.NEUTRAL
@@ -120,7 +145,7 @@ class LivePreviewTest {
             val owner = LocalLifecycleOwner.current
             LaunchedEffect(model.style, model.facing) { model.run(owner) }
             FollowRotation(model)
-            Viewfinder(model, showGrid = false)
+            Viewfinder(model)
         }
         waitFor("The camera did not open") { model.zoom != null }
         val results = mutableListOf<String>()
