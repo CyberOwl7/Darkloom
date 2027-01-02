@@ -101,11 +101,12 @@ internal fun standardCurve(brightening: Float = 0f): FloatArray {
 /**
  * Replaces everything set before, so an empty [ManualSettings] is fully automatic. [plain] is null
  * when the phone may process the picture its own way, and then [brightening] does nothing.
+ * With [findFaces] the camera itself reports where faces are, which [faceShare] reads. It does not know whose they are.
  * For a [burst], which alone uses [boost], colour stays as it was and the pictures keep their grain, which merging removes better.
  */
 internal fun CameraControl.applySettings(
-    manual: ManualSettings, plain: PlainProcessing?, brightening: Float, watcher: FrameWatcher, burst: BurstStart? = null,
-    boost: Int? = null,
+    manual: ManualSettings, plain: PlainProcessing?, brightening: Float, watcher: FrameWatcher, findFaces: Boolean = false,
+    burst: BurstStart? = null, boost: Int? = null,
 ) {
     applyCamera2InteropAsync {
         // Without this, CameraX adds to the earlier options and nothing could return to automatic.
@@ -125,6 +126,9 @@ internal fun CameraControl.applySettings(
         }
         if (plain?.canSkipSharpening == true) {
             setCaptureRequestOption(CaptureRequest.EDGE_MODE, CameraMetadata.EDGE_MODE_OFF)
+        }
+        if (findFaces) {
+            setCaptureRequestOption(CaptureRequest.STATISTICS_FACE_DETECT_MODE, CameraMetadata.STATISTICS_FACE_DETECT_MODE_SIMPLE)
         }
         manual.exposure?.let {
             setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
@@ -147,6 +151,18 @@ internal fun CameraControl.applySettings(
             }
         }
     }
+}
+
+internal fun canFindFaces(info: CameraInfo) = info.cameraCharacteristics
+    .get(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_FACE_DETECT_MODES)
+    ?.contains(CameraMetadata.STATISTICS_FACE_DETECT_MODE_SIMPLE) == true
+
+/** How much of the picture's short side the largest face takes up. 0 without faces. */
+internal fun faceShare(result: CaptureResult, info: CameraInfo): Float {
+    val picture = info.cameraCharacteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return 0f
+    val faces = result.get(CaptureResult.STATISTICS_FACES) ?: return 0f
+    return (faces.maxOfOrNull { minOf(it.bounds.width(), it.bounds.height()) } ?: 0) /
+        minOf(picture.width(), picture.height()).coerceAtLeast(1).toFloat()
 }
 
 /**

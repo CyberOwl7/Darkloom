@@ -26,4 +26,5 @@ dependencies {
     implementation(libs.exifinterface)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.test.runner)
+    androidTestImplementation(libs.zxing)
 }

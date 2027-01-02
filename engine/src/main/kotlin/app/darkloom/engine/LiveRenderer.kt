@@ -13,6 +13,7 @@ import app.darkloom.core.LookShader
 import app.darkloom.core.LookUniforms
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.abs
 
 /**
  * Draws live frames through the look, from input surfaces to any number of output surfaces. It
@@ -26,6 +27,7 @@ internal class LiveRenderer(private val match: LensMatch? = null, private val lo
     private val inputMatrix = FloatArray(16)
     private val outputMatrix = FloatArray(16)
     private var sampler: Sampler? = null
+    private var copier: Sampler? = null
     private var matchPictures: MatchPictures? = null
 
     class Output(
@@ -35,7 +37,7 @@ internal class LiveRenderer(private val match: LensMatch? = null, private val lo
         val transform: (updated: FloatArray, original: FloatArray) -> Unit,
     )
 
-    inner class Input(width: Int, height: Int) {
+    inner class Input(private val width: Int, private val height: Int) {
         private val textureId: Int
         val texture: SurfaceTexture
         val surface: Surface
@@ -95,6 +97,23 @@ internal class LiveRenderer(private val match: LensMatch? = null, private val lo
             return ready.read(textureId, inputMatrix)
         }
 
+        /** Asks for a copy of the newest frame that is large enough to read a code from. Get it with [fetchPicture]. */
+        fun askForPicture() {
+            egl.makeOffscreenCurrent()
+            // The camera's picture lies on its side in most phones, and is turned while it is drawn.
+            val isTurned = abs(inputMatrix[0]) < abs(inputMatrix[1])
+            val scale = minOf(1f, PICTURE_LONG_SIDE / maxOf(width, height).toFloat())
+            val long = (width * scale).toInt()
+            val short = (height * scale).toInt()
+            val (wide, high) = if (isTurned) short to long else long to short
+            val ready = copier?.takeIf { it.width == wide && it.height == high }
+                ?: Sampler(wide, high).also {
+                    copier?.release()
+                    copier = it
+                }
+            ready.ask(textureId, inputMatrix)
+        }
+
         private fun moveView(to: LensMatch.Correction) {
             val size = 1 / to.zoom
             val view = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
@@ -131,7 +150,22 @@ internal class LiveRenderer(private val match: LensMatch? = null, private val lo
         outputs.remove(key)?.let { egl.destroy(it.surface) }
     }
 
-    private inner class Sampler(private val width: Int, private val height: Int) {
+    /** A copy of a frame, just as the GPU delivers it. */
+    class Copy(private val pixels: IntArray, private val width: Int, private val height: Int) {
+        /** Takes a moment, so it is not for the drawing thread. Green is close enough to how bright something looks. */
+        fun inGreys() = LivePicture(ByteArray(pixels.size) { (pixels[it] ushr 16).toByte() }, width, height)
+    }
+
+    /** What [Input.askForPicture] asked for. */
+    fun fetchPicture(): Copy? {
+        val ready = copier ?: return null
+        egl.makeOffscreenCurrent()
+        val pixels = IntArray(ready.width * ready.height)
+        ready.fetch { it.order(ByteOrder.BIG_ENDIAN).asIntBuffer().get(pixels) }
+        return Copy(pixels, ready.width, ready.height)
+    }
+
+    private inner class Sampler(val width: Int, val height: Int) {
         private val picture = SmallPicture(width, height, levels = 1)
         private val buffer = IntArray(1)
         private var isAsked = false
@@ -144,7 +178,12 @@ internal class LiveRenderer(private val match: LensMatch? = null, private val lo
         }
 
         fun read(textureId: Int, matrix: FloatArray): IntArray? {
-            val last = if (isAsked) fetch() else null
+            val last = if (isAsked) fetch { argb(it, width * height) } else null
+            ask(textureId, matrix)
+            return last
+        }
+
+        fun ask(textureId: Int, matrix: FloatArray) {
             picture.draw(textureId, matrix)
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, picture.framebuffers[0])
             GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, buffer[0])
@@ -154,18 +193,17 @@ internal class LiveRenderer(private val match: LensMatch? = null, private val lo
             // Frames for the screen go to the default framebuffer.
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
             checkGl("sample frame")
-            return last
         }
 
-        private fun fetch(): IntArray {
+        fun <T> fetch(read: (ByteBuffer) -> T): T {
             GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, buffer[0])
             val bytes = GLES30.glMapBufferRange(
                 GLES30.GL_PIXEL_PACK_BUFFER, 0, width * height * 4, GLES30.GL_MAP_READ_BIT,
             ) as ByteBuffer
-            val pixels = argb(bytes, width * height)
+            val result = read(bytes)
             GLES30.glUnmapBuffer(GLES30.GL_PIXEL_PACK_BUFFER)
             GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
-            return pixels
+            return result
         }
 
         fun release() {
@@ -248,6 +286,7 @@ internal class LiveRenderer(private val match: LensMatch? = null, private val lo
         outputs.keys.toList().forEach(::removeOutput)
         egl.makeOffscreenCurrent()
         sampler?.release()
+        copier?.release()
         matchPictures?.release()
         program.release()
         egl.close()
@@ -256,6 +295,8 @@ internal class LiveRenderer(private val match: LensMatch? = null, private val lo
     private companion object {
         const val SAMPLE_WIDTH = 64
         const val SAMPLE_HEIGHT = 48
+        /** Enough for a code that fills a fifth of the picture's width, and quick to search. */
+        const val PICTURE_LONG_SIDE = 1280
         /** The first copy for matching is this many times twice as large as what is read from it. */
         const val FINE = 2
 

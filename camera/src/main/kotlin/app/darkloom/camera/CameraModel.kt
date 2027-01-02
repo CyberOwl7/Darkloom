@@ -65,6 +65,7 @@ import app.darkloom.core.Look
 import app.darkloom.core.NightLight
 import app.darkloom.core.Scene
 import app.darkloom.engine.LensMatchEffect
+import app.darkloom.engine.LivePicture
 import app.darkloom.engine.LookPreview
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -131,7 +132,9 @@ private class NightShot(
     val burst: BurstStart?,
     val plan: BurstPlan?,
     val phoneCan: Boolean,
-)
+) {
+    val isOurs get() = burst != null && plan != null
+}
 
 /** Runs CameraX and holds the camera screen's state. Use it on the main thread. */
 class CameraModel internal constructor(
@@ -144,6 +147,7 @@ class CameraModel internal constructor(
 
     private val resolver = context.contentResolver
     private val settings = context.getSharedPreferences("camera", Context.MODE_PRIVATE)
+    internal val guides = GuideSettings(settings)
     private val mainExecutor = ContextCompat.getMainExecutor(context)
     private val rawFiles = RawFiles(resolver) {
         context.getSystemService(CameraManager::class.java).getCameraCharacteristics(it)
@@ -174,6 +178,11 @@ class CameraModel internal constructor(
     var exposureStep by mutableStateOf(0)
         private set
 
+    /** Looks for codes in the live picture. Set it before the camera opens. */
+    var reader: FrameReader? = null
+    /** Changing it opens the camera again. RAW needs all the camera can do, so nothing is read beside it. */
+    val isReading get() = mode == CameraMode.PHOTO && reader?.isOn == true && !raw
+
     /** Whether the camera may use night mode for dark photos and another lens up close, by itself. */
     var autoNight by mutableStateOf(settings.getBoolean(AUTO_NIGHT, true))
         private set
@@ -191,6 +200,12 @@ class CameraModel internal constructor(
         private set
     /** The phone has all it needs for the night photo and is putting it together, so it may move again. */
     var canMove by mutableStateOf(false)
+        private set
+    /** How far the night photo is, for the ring around the shutter button. */
+    internal var wait by mutableStateOf<ShutterWait?>(null)
+        private set
+    /** A face fills enough of the picture for it to be a portrait. Only known while the holding guide is on. */
+    var seesPortrait by mutableStateOf(false)
         private set
 
     var surface by mutableStateOf<SurfaceRequest?>(null)
@@ -293,6 +308,8 @@ class CameraModel internal constructor(
     private var nightAdvice = NightModeIndicator.UNKNOWN
     private var nightPress: CompletableDeferred<NightShot>? = null
     private val darkness = SteadyAnswer(onMs = 800, offMs = 1_500)
+    private val portrait = SteadyAnswer(onMs = 800, offMs = 2_000)
+    private var findsFaces = false
     private val closeness = SteadyAnswer(onMs = 600, offMs = 1_000)
     private var closeUp by mutableStateOf<CloseUp?>(null)
     private var macroSinceMs = 0L
@@ -311,7 +328,7 @@ class CameraModel internal constructor(
     )
     private val developer = PhotoDeveloper(context, FOLDER)
 
-    /** Keeps the camera open until cancelled. Start it again when mode, style, lens, quality, raw or rawZoom changes. */
+    /** Keeps the camera open until cancelled. Start it again when mode, style, lens, quality, raw, rawZoom or isReading changes. */
     suspend fun run(owner: LifecycleOwner) {
         takeOver(owner)
         saving.launch { developer.saveLeftovers()?.let { lastSaved = it } }
@@ -468,6 +485,7 @@ class CameraModel internal constructor(
         if (shot.burst != null && shot.plan != null) {
             if (takeBurst(owner, shot, shot.burst, shot.plan)) return endNightPhoto()
             if (owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) burstFailed = true
+            if (shot.phoneCan) startWait(ours = false)
         }
         if (shot.phoneCan) return takeWithPhone(owner, shot)
         endNightPhoto()
@@ -487,8 +505,10 @@ class CameraModel internal constructor(
         merging?.takeIf { it.isActive }?.let {
             // Two at once would not fit in memory.
             canMove = true
+            wait = null
             it.join()
             canMove = false
+            startWait(ours = true)
         }
         val lifecycle = CameraLifecycle(owner.lifecycle)
         val burst = NightBurst(plan, shot.zoom, keepBurstIn)
@@ -504,13 +524,14 @@ class CameraModel internal constructor(
             val camera = provider.bindToLifecycle(lifecycle, selector, preview, burst.useCase(info, deviceRotation))
             camera.cameraControl.setZoomRatio(shot.zoom)
             camera.cameraControl.applySettings(
-                ManualSettings(exposure = plan.exposure, focus = start.focus), plainProcessing(info), 0f, burst.watcher, start,
-                plan.boost.takeIf { boosts(info) != null },
+                ManualSettings(exposure = plan.exposure, focus = start.focus), plainProcessing(info), 0f, burst.watcher,
+                burst = start, boost = plan.boost.takeIf { boosts(info) != null },
             )
             val enhanced = usedStyle == PhotoStyle.ENHANCED
             merging = saving.launch { saveBurst(burst, shot, enhanced) }
             val isEnough = burst.awaitPictures(BURST_LONGEST_MS)
             Log.i(TAG, "Night burst, enough $isEnough, ${SystemClock.uptimeMillis() - began} ms from opening to the last picture")
+            if (isEnough) learnNightTimes(ours = true)
             return isEnough
         } catch (e: CancellationException) {
             throw e
@@ -579,6 +600,7 @@ class CameraModel internal constructor(
             saved = withTimeoutOrNull(NIGHT_LONGEST_MS) {
                 suspendCancellableCoroutine { waiting -> shoot(capture) { if (waiting.isActive) waiting.resume(it) } }
             } == true
+            if (saved) learnNightTimes(ours = false)
             Log.i(
                 TAG,
                 "Night photo ${capture.resolutionInfo?.resolution}, formats $formats, saved $saved: " +
@@ -610,7 +632,28 @@ class CameraModel internal constructor(
         .apply { if (ultraHdr) setOutputFormat(ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR) }
         .build()
 
+    /** [ours] is a photo merged by us. It keeps a time of its own, and is merged while the camera goes on, so it is all holding still. */
+    private fun startWait(ours: Boolean) {
+        val usual = NightTimes()
+        val times = if (ours) {
+            NightTimes(settings.getLong(BURST_HOLD, usual.holdMs), 0)
+        } else {
+            NightTimes(settings.getLong(NIGHT_HOLD, usual.holdMs), settings.getLong(NIGHT_WORK, usual.workMs))
+        }
+        wait = ShutterWait(times, SystemClock.uptimeMillis())
+    }
+
+    /** The next wait is guessed from this one. */
+    private fun learnNightTimes(ours: Boolean) {
+        val times = wait?.learn(SystemClock.uptimeMillis()) ?: return
+        settings.edit().apply {
+            putLong(if (ours) BURST_HOLD else NIGHT_HOLD, times.holdMs)
+            if (!ours) putLong(NIGHT_WORK, times.workMs)
+        }.apply()
+    }
+
     private fun endNightPhoto() {
+        wait = null
         holdStill = false
         canMove = false
         takingPhoto = false
@@ -731,7 +774,7 @@ class CameraModel internal constructor(
         val uses = UseCaseGroup.Builder().addUseCase(preview).addUseCase(capture)
             .apply { if (effect != null) addEffect(effect) }
             .build()
-        val camera = bindWithLightMeter(provider, owner, use, preview, capture)
+        val camera = bindWithFrames(provider, owner, use, preview, capture)
             ?: provider.bindToLifecycle(owner, use, uses)
         this.camera = camera
         val exposure = camera.cameraInfo.exposureState
@@ -750,6 +793,7 @@ class CameraModel internal constructor(
             lenses = lenses,
         )
         closeUp = if (savesRaw) null else CloseUp.of(lenses, tuning)
+        findsFaces = mode == CameraMode.PHOTO && facing == CameraSelector.LENS_FACING_BACK && canFindFaces(camera.cameraInfo)
         isBoosting = false
         canBoost = mode == CameraMode.VIDEO && camera.cameraInfo.isLowLightBoostSupported
         // A new camera starts automatic: another lens has other limits.
@@ -759,18 +803,33 @@ class CameraModel internal constructor(
         updateBoost()
     }
 
-    /** Returns null if the picture needs no brightening, or the camera cannot measure it beside everything else. */
-    private fun bindWithLightMeter(
+    /** Returns null if nobody needs the frames themselves, or the camera cannot deliver them beside everything else. */
+    private fun bindWithFrames(
         provider: ProcessCameraProvider, owner: LifecycleOwner, selector: CameraSelector, preview: Preview, capture: UseCase,
     ): Camera? {
-        if (plain?.curve != PlainProcessing.Curve.POINTS) return null
-        return try {
-            provider.bindToLifecycle(owner, selector, preview, capture, lightMeter.useCase())
-        } catch (_: IllegalArgumentException) {
-            lightMeter.stop()
-            provider.unbindAll()
-            null
+        val needsLight = plain?.curve == PlainProcessing.Curve.POINTS
+        // The live look makes its own copies, which the camera does not notice.
+        val reads = isReading && look == null
+        // Brightness matters more than codes, so it is tried once more by itself.
+        for (large in listOf(true, false)) {
+            if (!(if (large) reads else needsLight)) continue
+            val watchers = buildList {
+                if (needsLight) add(lightMeter.start())
+                if (large) add(readingFrames(::read))
+            }
+            try {
+                return provider.bindToLifecycle(owner, selector, preview, capture, frameWatching(large, watchers))
+            } catch (_: IllegalArgumentException) {
+                Log.i(TAG, "No frames beside photos, large $large")
+                lightMeter.stop()
+                provider.unbindAll()
+            }
         }
+        return null
+    }
+
+    private fun read(picture: LivePicture) {
+        if (!takingPhoto) reader?.read(picture)
     }
 
     /** Follows the scene a little at a time, as eyes do, so the picture never jumps. */
@@ -785,6 +844,7 @@ class CameraModel internal constructor(
                 val wanted = lookFor(scene)
                 look = look?.let { AutoLook.blend(it, wanted, 0.2f) } ?: wanted
             },
+            onPicture = if (isReading) ::read else null,
         )
     }
 
@@ -946,7 +1006,15 @@ class CameraModel internal constructor(
         isDark = pretendDark ?: darkness.update(dark, now)
         val zoomRatio = camera.cameraInfo.zoomState.value?.zoomRatio ?: 1f
         isClose = closeness.update(closeUp?.isClose(lens, frame.focus, zoomRatio, macroIsOn), now)
+        // A face in the background does not make a portrait.
+        seesPortrait = portrait.update(findsFaces && guides.holding && faceShare(frame.result, camera.cameraInfo) > PORTRAIT_FACE, now)
         followMacro()
+    }
+
+    /** Shows the small phone that helps to hold the real one. */
+    fun showHoldingGuide(on: Boolean) {
+        guides.holding = on
+        sendSettings()
     }
 
     /** Hands close-ups to the lens that can focus on them, and takes them back. */
@@ -975,6 +1043,8 @@ class CameraModel internal constructor(
         liveScene = null
         darkness.reset()
         closeness.reset()
+        portrait.reset()
+        seesPortrait = false
         isDark = false
         isClose = false
         macroIsOn = false
@@ -1141,7 +1211,7 @@ class CameraModel internal constructor(
     }
 
     private fun sendSettings() {
-        camera?.cameraControl?.applySettings(manual, plain, lightMeter.brightening, frameWatcher)
+        camera?.cameraControl?.applySettings(manual, plain, lightMeter.brightening, frameWatcher, findsFaces && guides.holding)
     }
 
     /** Freezes what automatic exposure is doing now, ready to adjust by hand. */
@@ -1187,7 +1257,9 @@ class CameraModel internal constructor(
         )
         if (autoNight && isDark && canTakeNightPhoto && press != null) {
             holdStill = true
-            press.complete(nightShot())
+            val shot = nightShot()
+            startWait(shot.isOurs)
+            press.complete(shot)
             return
         }
         shoot(capture) { saved ->
@@ -1251,6 +1323,7 @@ class CameraModel internal constructor(
             override fun onCaptureProcessProgressed(progress: Int) {
                 if (holdStill && !canMove) {
                     canMove = true
+                    wait?.mayMove(SystemClock.uptimeMillis())
                     Log.i(TAG, "The phone may move, $progress% done")
                 }
             }
@@ -1406,6 +1479,11 @@ class CameraModel internal constructor(
         const val AUTO_NIGHT = "autoNight"
         const val AUTO_MACRO = "autoMacro"
         const val BRIGHT_VIDEO = "brightVideo"
+        const val NIGHT_HOLD = "nightHoldMs"
+        const val NIGHT_WORK = "nightWorkMs"
+        const val BURST_HOLD = "burstHoldMs"
+        /** A head and shoulders fill about a quarter of the picture's width, a whole person less than a tenth. */
+        const val PORTRAIT_FACE = 0.14f
         const val SCENE_EVERY_NS = 150_000_000L
         const val LENS_CHANGE_MS = 1_500L
         const val NIGHT_SETTLE_MS = 700L

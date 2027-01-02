@@ -13,7 +13,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import app.darkloom.camera.CameraMode
 import app.darkloom.camera.CameraModel
-import app.darkloom.camera.CameraScreen
 import app.darkloom.camera.RecordingState
 import app.darkloom.design.DarkloomTheme
 
@@ -22,7 +21,10 @@ private var camera: CameraModel? = null
 
 /** One for both activities, because only one can have the phone's camera. Use it on the main thread. */
 internal fun sharedCamera(context: Context) =
-    camera ?: CameraModel(context.applicationContext).also { camera = it }
+    camera ?: CameraModel(context.applicationContext).also {
+        it.reader = CodeFrames(sharedCodes(context))
+        camera = it
+    }
 
 /** The camera over the lock screen, and nothing else of the app. Everything beyond it asks to unlock the phone first. */
 class LockScreenCamera : ComponentActivity() {
@@ -33,11 +35,16 @@ class LockScreenCamera : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         // Android cannot ask for it over the lock screen.
-        if (!model.isAllowed(Manifest.permission.CAMERA)) return unlock(Intent.ACTION_MAIN)
+        if (!model.isAllowed(Manifest.permission.CAMERA)) return unlock(ownScreen(Intent.ACTION_MAIN))
         if (savedInstanceState == null) model.switchMode(CameraMode.PHOTO)
+        // What was scanned before is not for whoever holds the phone now.
+        if (savedInstanceState == null) sharedCodes(this).close()
         setContent {
             DarkloomTheme {
-                CameraScreen(model, onOpenGallery = { unlock(MainActivity.OPEN_GALLERY) }, overLockScreen = true)
+                CameraWithCodes(
+                    model, onOpenGallery = { unlock(ownScreen(MainActivity.OPEN_GALLERY)) }, overLockScreen = true,
+                    onOpen = { unlock(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
+                )
             }
         }
     }
@@ -47,19 +54,21 @@ class LockScreenCamera : ComponentActivity() {
         model.switchMode(CameraMode.PHOTO)
     }
 
-    /** Opens the app itself once the phone is unlocked. */
-    private fun unlock(action: String) {
-        val open = Intent(this, MainActivity::class.java).setAction(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    private fun ownScreen(action: String) =
+        Intent(this, MainActivity::class.java).setAction(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+    /** Opens the app itself, or what a code leads to, once the phone is unlocked. */
+    private fun unlock(open: Intent) {
         val keyguard = getSystemService(KeyguardManager::class.java)
         if (!keyguard.isKeyguardLocked) {
-            startActivity(open)
+            openOutside(open)
             finish()
             return
         }
         isUnlocking = true
         keyguard.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
             override fun onDismissSucceeded() {
-                startActivity(open)
+                openOutside(open)
                 finish()
             }
 
