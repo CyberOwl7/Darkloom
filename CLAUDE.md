@@ -7,7 +7,7 @@ Everything stays on the phone: no account, cloud or analytics.
 
 - `core`: plain Kotlin, no Android. `Look` (settings), `look.glsl` (GPU), `LookMath` (CPU reference), `TestChart`.
   `Scene` measures a picture and `AutoLook` picks a flattering look for it. `BurstMerge` makes one photo with little
-  grain from several dark ones (`BurstAlign` lines them up, `BurstClean` takes out the rest), on the processor.
+  grain from several dark ones (`BurstAlign` lines them up, `BurstClean` takes out the rest, `BurstContrast` makes things stand out), on the processor.
   `RealBurstTest` tries it on real pictures; its header says how. Android runs it over ten times slower in a debug build.
   Also `Filters` (built in), `Curves` and `Framing` (turn, straighten, crop),
   and RAW: `Dng` reads the file, `RawDeveloper` makes the picture and `RawColour` does white balance.
@@ -31,10 +31,16 @@ Everything stays on the phone: no account, cloud or analytics.
   `NightBurst` takes full-size pictures by hand for `BurstMerge` instead. It is off (`mergesOwn`) until it beats the phone's.
   Dark videos can use Android's low light boost, which is off until asked for because it leaves about 10 pictures a second. Close-ups zoom to just under 1x, which makes Android use the ultra-wide lens.
   With RAW on, each lens is opened by itself, because RAW from the combined camera always comes from the main one.
+  The app has one `CameraModel` for two screens: `MainActivity`, and `LockScreenCamera` for the phone's camera shortcut while
+  it is locked. `takeOver` hands the camera from one to the other. Nothing from before may be shown over the lock screen.
+  `HardwareButtons` makes the volume keys the shutter (or zoom, or volume) and obeys camera and zoom keys.
   `PhoneReportTest` writes to the log what a phone offers and its code name. Run it first on a new phone.
 - `gallery`: `MediaLibrary` reads MediaStore, `GalleryViewModel` joins it with the user's albums (Room, ids only),
   `Place` says what a grid shows. Thumbnails come from Android's own cache. `FolderSettings` says where each folder
   appears: camera folders are in the timeline, all others are off and only suggested. The app has a second icon that opens it.
+  `MovingPictures` plays animations: Android's decoder does all but animated PNGs, which `AnimatedPng` (`core`) reads.
+  `MovingThumbnails` moves what is on the screen once the grid rests, and only redraws. Videos show six moments, kept in the cache,
+  except those of private videos, which are never stored.
 - `photo-editor`: `Edit` is everything done to one photo. `EditorModel` holds the screen's state and undo `History`.
   `PhotoFiles` opens, saves and remembers the `Edit` behind each saved copy (`files/photo-edits`, by MediaStore id).
 - `video-editor`: `VideoEdit` is the whole edit and all its rules, in plain Kotlin. `toComposition` turns it into what Media3
@@ -96,6 +102,7 @@ Put each new part in its own module, depending on
 - Use the controls in `design` before Material's own, and add a shared one there rather than styling a button in one screen.
 - The app is always dark with untinted greys, so the colours of a photo are seen as they are. Amber marks what is chosen; red is only for recording.
 - Main controls sit at the bottom, in reach of a thumb. Settings few people need start hidden.
+- In the camera, a tap beside open controls or going back closes them, and leaving the app takes going back twice.
 - Icons are outlines on a 24 grid with round 1.8 strokes. An icon without a word beside it needs a description.
 
 ## Build and test
@@ -108,6 +115,7 @@ The version is the release tag; it is not stored in the code. Only published bui
 The release key lives in `~/.darkloom` on the user's PC. Never copy it into the repository, a log or a message.
 `tools/update_test.py` tries the updater on an emulator without publishing.
 `tools/no_google_test.py` uses the whole app on an emulator without Google Play services. CI runs it.
+`tools/moving_test.py` checks on an emulator that thumbnails and opened animations move. CI runs it.
 `tools/scroll_test.py` fills an emulator with 10,000 photos and measures the gallery grid.
 `tools/screenshots.py` takes a picture of every screen on an emulator. GitHub runs it when `design` changes and keeps the pictures.
 `tools/check_shader.py` checks the shader without an Android SDK; its header says how to run it.

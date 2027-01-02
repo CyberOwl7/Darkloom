@@ -222,6 +222,7 @@ internal class BurstCleaner(
         val grains = FloatArray(size)
         val tones = IntArray(size)
         val clean = FloatArray(size)
+        val certain = FloatArray(size)
         val low = FloatArray(size)
         val high = FloatArray(size)
     }
@@ -230,15 +231,16 @@ internal class BurstCleaner(
         val out = FloatArray(width * height)
         val across = (width - 1) / TILE + 1
         val down = (height - 1) / TILE + 1
-        rows(across * down) { tile(it % across * TILE, it / across * TILE, minOf(TILE, height - it / across * TILE), out, 0) }
+        rows(across * down) { tile(it % across * TILE, it / across * TILE, minOf(TILE, height - it / across * TILE), out, null, 0) }
         return out
     }
 
-    /** Cleans [count] rows from [top] on into [out]. */
-    fun strip(top: Int, count: Int, out: FloatArray) = rows((width - 1) / TILE + 1) { tile(it * TILE, top, count, out, top) }
+    /** Cleans [count] rows from [top] on into [out]. [certain] gets the same without sharpening and the grain that stays. */
+    fun strip(top: Int, count: Int, out: FloatArray, certain: FloatArray) =
+        rows((width - 1) / TILE + 1) { tile(it * TILE, top, count, out, certain, top) }
 
     /** Cleans a tile from [left] and [top] on into [out], which starts at the row [outTop]. Small tiles stay in the processor's cache. */
-    private fun tile(left: Int, top: Int, count: Int, out: FloatArray, outTop: Int) {
+    private fun tile(left: Int, top: Int, count: Int, out: FloatArray, certain: FloatArray?, outTop: Int) {
         val fromX = maxOf(left - margin, 0)
         val fromY = maxOf(top - margin, 0)
         val right = minOf(left + TILE, width)
@@ -257,6 +259,7 @@ internal class BurstCleaner(
             grains[i] = grain.at(at)
         }
         clean.fill(0f, 0, w * h)
+        scratch.certain.fill(0f, 0, w * h)
         val rows = top - fromY until top - fromY + count
         val columns = left - fromX until right - fromX
         for (level in 0 until cleaning.sizes) {
@@ -272,6 +275,7 @@ internal class BurstCleaner(
             for (y in rows) for (i in y * w + columns.first..y * w + columns.last) {
                 val share = kept[i]
                 clean[i] += detail[i] * (rest + (1 - rest) * share + sharpening * share * share)
+                scratch.certain[i] += detail[i] * share
             }
             scratch.current = next
             scratch.next = detail
@@ -285,7 +289,9 @@ internal class BurstCleaner(
                 val own = value.at((fromY + y) * width + fromX + x)
                 result = result.coerceIn(minOf(scratch.low[i] - beyond, own), maxOf(scratch.high[i] + beyond, own))
             }
-            out[(fromY + y - outTop) * width + fromX + x] = result
+            val at = (fromY + y - outTop) * width + fromX + x
+            out[at] = result
+            if (certain != null) certain[at] = scratch.certain[i] + scratch.current[i]
         }
         unused += scratch
     }

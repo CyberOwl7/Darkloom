@@ -53,6 +53,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -70,7 +71,12 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -149,6 +155,9 @@ class CameraModel internal constructor(
         private set
     var style by mutableStateOf(savedStyle())
         private set
+    /** What the phone's volume keys do while the camera is on the screen. */
+    var volumeKeys by mutableStateOf(savedVolumeKeys())
+        private set
     var facing by mutableStateOf(CameraSelector.LENS_FACING_BACK)
         private set
     var quality by mutableStateOf(Quality.FHD)
@@ -216,6 +225,11 @@ class CameraModel internal constructor(
     /** Why there is no picture. It stays until the camera works again. */
     var problem by mutableStateOf<String?>(null)
         private set
+
+    /** The screen that has the camera now. The app has one, and another for over the lock screen. */
+    internal var screen by mutableStateOf<LifecycleOwner?>(null)
+        private set
+    private var runner: Job? = null
 
     private var camera: Camera? = null
     private var preview: Preview? = null
@@ -299,6 +313,7 @@ class CameraModel internal constructor(
 
     /** Keeps the camera open until cancelled. Start it again when mode, style, lens, quality, raw or rawZoom changes. */
     suspend fun run(owner: LifecycleOwner) {
+        takeOver(owner)
         saving.launch { developer.saveLeftovers()?.let { lastSaved = it } }
         failedToStart = false
         try {
@@ -312,6 +327,18 @@ class CameraModel internal constructor(
             shutterWaiting = false
             if (holdStill) endNightPhoto()
         }
+    }
+
+    /** Takes the camera from another screen, but only while this one is in front, and never during a photo or recording. */
+    private suspend fun takeOver(owner: LifecycleOwner) {
+        if (screen !== owner && runner?.isActive == true) {
+            combine(snapshotFlow { isBusy }, owner.lifecycle.currentStateFlow) { busy, state ->
+                !busy && state == Lifecycle.State.RESUMED
+            }.first { it }
+        }
+        runner?.cancelAndJoin()
+        runner = currentCoroutineContext().job
+        screen = owner
     }
 
     /**
@@ -502,7 +529,7 @@ class CameraModel internal constructor(
     private suspend fun saveBurst(burst: NightBurst, shot: NightShot, enhanced: Boolean) {
         val file = developer.newFile(newName())
         try {
-            val merged = burst.merge(shot.asked, tuning)
+            val merged = burst.merge(shot.asked, tuning, if (enhanced) tuning.nightEnhancedContrast else tuning.nightNaturalContrast)
             if (merged == null) {
                 // Too few pictures, so the photo is taken another way.
                 developer.forget(file)
@@ -784,6 +811,14 @@ class CameraModel internal constructor(
     private fun savedStyle() =
         PhotoStyle.entries.find { it.name == settings.getString(STYLE, null) } ?: PhotoStyle.NATURAL
 
+    fun pickVolumeKeys(value: VolumeKeys) {
+        volumeKeys = value
+        settings.edit().putString(VOLUME_KEYS, value.name).apply()
+    }
+
+    private fun savedVolumeKeys() =
+        VolumeKeys.entries.find { it.name == settings.getString(VOLUME_KEYS, null) } ?: VolumeKeys.SHUTTER
+
     fun switchLens() {
         if (isBusy) return
         rawZoom = 1f
@@ -980,6 +1015,21 @@ class CameraModel internal constructor(
             macroNotBeforeMs = SystemClock.uptimeMillis() + 1_000
         }
         glideTo(ratio, pace)
+    }
+
+    /** A press of a zoom key, or one of the many that Android reports while it is [held]. */
+    fun zoomStep(closer: Boolean, held: Boolean) {
+        if (savesRaw) {
+            // Each step opens another lens, so holding the key must not run through them.
+            if (held) return
+            val now = shownZoom
+            val next = if (closer) zoomSteps.firstOrNull { it > now + 0.01f } else zoomSteps.lastOrNull { it < now - 0.01f }
+            next?.let(::zoomTo)
+            return
+        }
+        val from = if (gliding?.isActive == true) zoomTarget else shownZoom
+        val step = if (held) 1.05f else 1.2f
+        pinchTo(if (closer) from * step else from / step)
     }
 
     private fun glideTo(ratio: Float, pace: Float) {
@@ -1352,6 +1402,7 @@ class CameraModel internal constructor(
     private companion object {
         const val TAG = "CameraModel"
         const val STYLE = "style"
+        const val VOLUME_KEYS = "volumeKeys"
         const val AUTO_NIGHT = "autoNight"
         const val AUTO_MACRO = "autoMacro"
         const val BRIGHT_VIDEO = "brightVideo"

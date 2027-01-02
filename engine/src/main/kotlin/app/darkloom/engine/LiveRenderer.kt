@@ -5,6 +5,7 @@ import android.opengl.EGLSurface
 import android.opengl.GLES11Ext
 import android.opengl.GLES30
 import android.opengl.Matrix
+import android.util.Log
 import android.view.Surface
 import app.darkloom.core.LensMatch
 import app.darkloom.core.Look
@@ -54,10 +55,16 @@ internal class LiveRenderer(private val match: LensMatch? = null, private val lo
             surface = Surface(texture)
         }
 
-        /** Takes the newest frame and draws it to every output. */
-        fun drawFrame() {
+        /** Takes the newest frame and draws it to every output. Returns false if the frame is already gone. */
+        fun drawFrame(): Boolean {
             egl.makeOffscreenCurrent()
-            texture.updateTexImage()
+            try {
+                texture.updateTexImage()
+            } catch (e: RuntimeException) {
+                // A camera that closes can take its last frame away before it is drawn. That must not stop the app.
+                Log.w("LiveRenderer", "Skipped a frame", e)
+                return false
+            }
             texture.getTransformMatrix(inputMatrix)
             val correction = match?.let {
                 val pictures = matchPictures ?: MatchPictures().also { made -> matchPictures = made }
@@ -75,6 +82,7 @@ internal class LiveRenderer(private val match: LensMatch? = null, private val lo
                 if (!egl.swap(output.surface, texture.timestamp)) lost += key
             }
             lost.forEach(::removeOutput)
+            return true
         }
 
         /**

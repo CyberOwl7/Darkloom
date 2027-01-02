@@ -21,6 +21,7 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
+import app.darkloom.core.BurstContrast
 import app.darkloom.core.BurstFrame
 import app.darkloom.core.BurstMerge
 import app.darkloom.core.CameraTuning
@@ -189,7 +190,7 @@ internal class NightBurst(
      * Returns the upright photo once [end] was called, or null if there were too few pictures. [asked] is how many
      * stops brighter the user set the camera.
      */
-    suspend fun merge(asked: Float, tuning: CameraTuning): Merged? = withContext(Dispatchers.Default) {
+    suspend fun merge(asked: Float, tuning: CameraTuning, contrast: BurstContrast): Merged? = withContext(Dispatchers.Default) {
         // Stays open to the end, in case the others do not fit on it.
         var first: Picture? = null
         try {
@@ -214,12 +215,12 @@ internal class NightBurst(
             val brightening = NightLight.stops(Scene.of(one.image.greys()), asked, tuning).coerceIn(0f, MOST_BRIGHTENING)
             val added = SystemClock.uptimeMillis()
             val used = merge?.merged ?: 0
-            val photo = merge?.photo(one.image, brightening) ?: run {
+            val photo = merge?.photo(one.image, brightening, contrast) ?: run {
                 // Everything moved. One picture, merged with itself, is better than no photo.
                 merge = null
                 val alone = BurstMerge(one.image.width, one.image.height)
                 repeat(BurstMerge.FEWEST) { alone.add(one.frame()) }
-                alone.photo(one.image, brightening)
+                alone.photo(one.image, brightening, contrast)
             } ?: return@withContext null
             Log.i(
                 TAG,
@@ -263,9 +264,9 @@ internal class NightBurst(
         focalLength = result.get(CaptureResult.LENS_FOCAL_LENGTH)?.toDouble(),
     )
 
-    private fun BurstMerge.photo(like: ImageProxy, brightening: Float): Bitmap? {
+    private fun BurstMerge.photo(like: ImageProxy, brightening: Float, contrast: BurstContrast): Bitmap? {
         val lying = Bitmap.createBitmap(like.width, like.height, Bitmap.Config.ARGB_8888)
-        if (!finish(brightening) { y, rows, pixels -> lying.setPixels(pixels, 0, like.width, 0, y, like.width, rows) }) {
+        if (!finish(brightening, contrast) { y, rows, pixels -> lying.setPixels(pixels, 0, like.width, 0, y, like.width, rows) }) {
             lying.recycle()
             return null
         }

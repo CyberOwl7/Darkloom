@@ -25,6 +25,9 @@ data class CameraTuning(
     /** How bright the middle and the brightest parts of a night photo may get, so that night still looks like night. */
     val nightMiddle: Float = 0.24f,
     val nightBrightest: Float = 0.75f,
+    /** The contrast of night photos merged from several pictures. */
+    val nightNaturalContrast: BurstContrast = BurstContrast(curve = 1.2f, local = 0.3f),
+    val nightEnhancedContrast: BurstContrast = BurstContrast(curve = 1.25f, local = 0.5f),
     /** Close-ups begin and end at these shares of the nearest distance the main lens can focus on, in dioptres. */
     val closeFrom: Float = 0.85f,
     val closeUntil: Float = 0.6f,
@@ -54,6 +57,8 @@ data class CameraTuning(
                 brightAbove = 3.5f,
                 nightMiddle = 0.24f,
                 nightBrightest = 0.75f,
+                nightNaturalContrast = BurstContrast(curve = 1.2f, local = 0.3f),
+                nightEnhancedContrast = BurstContrast(curve = 1.25f, local = 0.5f),
                 closeFrom = 0.85f,
                 closeUntil = 0.6f,
             ),
